@@ -1275,7 +1275,15 @@ select.mute { appearance: none; -webkit-appearance: none; width: auto; padding-r
 .wv-flag { flex: none; font-size: 10px; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; padding: 1px 7px; border-radius: 999px; }
 .wv-flag-new { background: var(--done); color: var(--page); }
 .wv-flag-needs { background: var(--needs); color: var(--page); }
-.wv-sub { grid-column: 2 / -1; display: flex; align-items: center; gap: 6px 14px; flex-wrap: wrap; min-width: 0; font-size: 12px; color: var(--ink-2); }
+.wv-sub { grid-column: 2 / -1; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; column-gap: 12px; min-width: 0; font-size: 12px; color: var(--ink-2); }
+.wv-secondary { display: flex; align-items: center; gap: 4px 12px; min-width: 0; overflow: hidden; color: var(--muted); }
+.wv-secondary .wv-meta { flex: 0 1 auto; }
+.wv-trail { display: inline-flex; align-items: center; gap: 8px; justify-self: end; white-space: nowrap; }
+.wv-item { container-type: inline-size; }
+@container (max-width: 380px) {
+  .wv-sub { grid-template-columns: minmax(0, 1fr) auto; }
+  .wv-secondary { display: none; }
+}
 .wv-meta { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; }
 .wv-meta svg { color: var(--muted); flex: none; }
 .wv-meta > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1288,7 +1296,7 @@ select.mute { appearance: none; -webkit-appearance: none; width: auto; padding-r
 .wv-end { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; font-variant-numeric: tabular-nums; }
 .wv-cost { font-size: 12.5px; font-weight: 650; }
 .wv-credits { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
-.wv-credit-value { margin-left: auto; }
+.wv-credit-value { font-size: 11px; color: var(--muted); white-space: nowrap; }
 .wv-when { font-size: 11px; color: var(--muted); white-space: nowrap; }
 .wv-when-needs_you { color: var(--needs); font-weight: 650; }
 .wv-when-working { color: var(--working); font-weight: 650; }

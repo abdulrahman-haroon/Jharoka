@@ -316,19 +316,26 @@ export default function Widget() {
                             </span>
                             <span className="wv-end">
                               {s.provider === "copilot" ? (
-                                <span className="wv-cost wv-credits" title={creditsHint(s.ai_credits)} aria-label={credits(s.ai_credits)}>{s.ai_credits ? `${creditAmount(s.ai_credits)} cr` : "— cr"}</span>
+                                <>
+                                  <span className="wv-cost wv-credits" title={creditsHint(s.ai_credits)} aria-label={credits(s.ai_credits)}>{s.ai_credits ? `${creditAmount(s.ai_credits)} cr` : "— cr"}</span>
+                                  <span className="wv-credit-value" title={creditsHint(s.ai_credits)} aria-label={s.ai_credits ? `${creditValue(s.ai_credits)} credit value, not necessarily an additional charge${s.ai_credits.partial ? ", partial" : ""}` : "Credit dollar value unavailable"}>{s.ai_credits ? `${creditValue(s.ai_credits)}${s.ai_credits.partial ? " partial" : ""}` : "— USD"}</span>
+                                </>
                               ) : <span className="wv-cost">{money(s.cost)}</span>}
                             </span>
                             <span className="wv-sub">
                               <span className="wv-meta wv-project" title={`Project: ${s.project || "unknown project"}`} aria-label={`Project: ${s.project || "unknown project"}`}><FolderIcon size={14} /><span>{s.project || "unknown project"}</span></span>
-                              {s.model && <span className="wv-meta" title={`Model: ${s.model}`} aria-label={`Model: ${s.model}`}><ChipIcon size={14} /><span>{s.model.replace(/^claude-/, "")}</span></span>}
-                              <span className="wv-meta" title={`Environment: ${where(s)}`} aria-label={`Environment: ${where(s)}`}>{where(s) === "terminal" ? <TerminalIcon size={14} /> : <PinIcon size={14} />}<span>{where(s)}</span></span>
-                              {s.provider === "copilot" && <span className="wv-meta" aria-label={`${s.requests} requests`}>{s.requests} req</span>}
-                              {(s.state === "done" || s.state_since) && <span className={`wv-meta wv-when wv-when-${s.state}`}><ClockIcon size={14} />{when(s, now)}</span>}
-                              {s.closed && <ClosedChip closed={s.closed} />}
-                              {s.muted && <span>muted</span>}
-                              {twins.has(`${s.project}\n${s.title}`) && <span>started {CLOCK.format(new Date(s.started))}</span>}
-                              {s.provider === "copilot" && <span className="wv-when wv-credit-value" title={creditsHint(s.ai_credits)} aria-label={s.ai_credits ? `${creditValue(s.ai_credits)} credit value, not necessarily an additional charge${s.ai_credits.partial ? ", partial" : ""}` : "Credit dollar value unavailable"}>{s.ai_credits ? `${creditValue(s.ai_credits)} ${s.ai_credits.partial ? "partial" : "value"}` : "— USD"}</span>}
+                              <span className="wv-secondary">
+                                {s.model && <span className="wv-meta" title={`Model: ${s.model}`} aria-label={`Model: ${s.model}`}><ChipIcon size={13} /><span>{s.model.replace(/^claude-/, "")}</span></span>}
+                                <span className="wv-meta" title={`Environment: ${where(s)}`} aria-label={`Environment: ${where(s)}`}>{where(s) === "terminal" ? <TerminalIcon size={13} /> : <PinIcon size={13} />}<span>{where(s)}</span></span>
+                                {s.provider === "copilot" && <span className="wv-meta" aria-label={`${s.requests} requests`}><span>{s.requests} req</span></span>}
+                                {s.muted && <span className="wv-meta"><span>muted</span></span>}
+                                {twins.has(`${s.project}
+${s.title}`) && <span className="wv-meta"><span>started {CLOCK.format(new Date(s.started))}</span></span>}
+                              </span>
+                              <span className="wv-trail">
+                                {s.closed && <ClosedChip closed={s.closed} />}
+                                {(s.state === "done" || s.state_since) && <span className={`wv-meta wv-when wv-when-${s.state}`}><ClockIcon size={13} /><span>{when(s, now)}</span></span>}
+                              </span>
                             </span>
                             {s.state === "needs_you" && s.message && <span className="w-msg">{s.message}</span>}
                           </button>
