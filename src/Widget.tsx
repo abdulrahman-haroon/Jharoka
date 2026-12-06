@@ -1,11 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
-import { focusSession, markAllChecked, openDashboard, setSound, toggleWidget, useDashboard, type Dashboard, type Provider, type Session } from "./api";
-import { creditAmount, credits, creditsHint, creditValue, duration, money, since, tokens } from "./format";
+import { focusSession, markAllChecked, openDashboard, setSound, toggleWidget, useDashboard, type Session } from "./api";
+import { creditAmount, credits, creditsHint, creditValue, money, since } from "./format";
 import { BellIcon, BellOffIcon, ChevronIcon, ChipIcon, ClockIcon, CloseIcon, ExternalIcon, FolderIcon, GraphIcon, ListIcon, PinIcon, SlidersIcon, SpinIcon, TerminalIcon } from "./components/Icons";
 import { Graph } from "./components/Graph";
 import { AgentList, providerName } from "./components/Agents";
 import { ApprovalCard } from "./components/ApprovalCard";
+import { PlanUsage } from "./components/PlanUsage";
 import { Logo } from "./components/Logo";
 import { ClosedChip, MuteControl } from "./components/SessionCard";
 
@@ -50,27 +51,24 @@ function store(key: string, value: unknown) {
   }
 }
 
-const FOLDED_KEY = "agentpulse.widgetFolded";
-const ORDER: Provider[] = ["claude", "copilot", "codex"];
+const FOLDED_KEY = "agentpulse.widgetFoldedProjects";
 const RANK: Record<Session["state"], number> = { needs_you: 0, working: 1, done: 2, idle: 3 };
+const NO_PROJECT = "unknown project";
 
-type Group = { provider: Provider; label: string; sessions: Session[]; today: string; counts: string; limits: Dashboard["limits"] };
+type Group = { project: string; sessions: Session[]; counts: string; cost: number };
 
-function groupByAgent(d: Dashboard, unchecked: Set<string>): Group[] {
-  const label = (p: Provider) => d.sources.find((x) => x.provider === p)?.label ?? providerName(p);
+function groupByProject(sessions: Session[], unchecked: Set<string>): Group[] {
   const order = (a: Session, b: Session) =>
     RANK[a.state] - RANK[b.state] || Number(unchecked.has(b.id)) - Number(unchecked.has(a.id)) || b.last_active.localeCompare(a.last_active);
-  const rank = (g: Group) => (g.sessions.some((s) => s.state === "needs_you") ? 0 : g.sessions.some((s) => s.state === "working") ? 1 : 2);
-  return ORDER.map((p) => {
-    const sessions = d.sessions.filter((s) => s.provider === p && s.state !== "idle").sort(order);
-    const t = d.providers_today.find((n) => n.name === label(p));
-    const n = (st: Session["state"]) => sessions.filter((s) => s.state === st).length;
+  const rank = (g: Group) => RANK[g.sessions[0].state];
+  const byProject = new Map<string, Session[]>();
+  for (const s of sessions.filter((x) => x.state !== "idle")) byProject.set(s.project || NO_PROJECT, [...(byProject.get(s.project || NO_PROJECT) ?? []), s]);
+  return [...byProject].map(([project, list]) => {
+    const sorted = list.sort(order);
+    const n = (st: Session["state"]) => sorted.filter((s) => s.state === st).length;
     const counts = [n("needs_you") && `${n("needs_you")} need you`, n("working") && `${n("working")} working`, n("done") && `${n("done")} done`].filter(Boolean).join(" · ");
-    const today = !t ? "" : p !== "copilot" ? money(t.cost) : t.tokens ? `${tokens(t.tokens)} tok` : "";
-    return { provider: p, label: label(p), sessions, today, counts, limits: d.limits.filter((l) => l.provider === p) };
-  })
-    .filter((g) => g.sessions.length > 0 || g.limits.length > 0)
-    .sort((a, b) => rank(a) - rank(b));
+    return { project, sessions: sorted, counts, cost: sorted.reduce((sum, s) => sum + (s.provider === "copilot" ? 0 : s.cost), 0) };
+  }).sort((a, b) => rank(a) - rank(b) || b.sessions[0].last_active.localeCompare(a.sessions[0].last_active));
 }
 
 /** Always-on-top companion: what needs you, what's running per agent (sub-agents too), today's spend. */
@@ -79,7 +77,7 @@ export default function Widget() {
   const { data, reload } = useDashboard(fast ? 1500 : 3000);
   const [compact, setCompact] = useState(() => load(COMPACT_KEY, false));
   const [graph, setGraph] = useState(() => load(GRAPH_KEY, false));
-  const [folded, setFolded] = useState<Provider[]>(() => load(FOLDED_KEY, []));
+  const [folded, setFolded] = useState<string[]>(() => load(FOLDED_KEY, []));
   const [showLimits, setShowLimits] = useState(() => load(SHOW_LIMITS_KEY, true));
   const [failed, setFailed] = useState<{ id: string; error: string } | null>(null);
   const ref = useRef<HTMLDivElement>(null);
@@ -197,7 +195,7 @@ export default function Widget() {
     setFailed(null);
     f().then(reload).catch((e) => setFailed({ id, error: String(e) }));
   };
-  const toggleGroup = (p: Provider) => {
+  const toggleGroup = (p: string) => {
     const next = folded.includes(p) ? folded.filter((x) => x !== p) : [...folded, p];
     setFolded(next);
     store(FOLDED_KEY, next);
@@ -211,7 +209,8 @@ export default function Widget() {
   const flipSound = () => data && setSound(!data.sound_enabled).then(reload).catch(() => {});
 
   const now = Date.now();
-  const groups = data ? groupByAgent({ ...data, sessions }, unchecked).filter((g) => showLimits || g.sessions.length > 0) : [];
+  const groups = data ? groupByProject(sessions, unchecked) : [];
+  const labels = Object.fromEntries((data?.sources ?? []).map((x) => [x.provider, x.label]));
   // Same title in the same project: show the start time so they can be told apart.
   const seen = new Set<string>();
   const twins = new Set<string>();
@@ -252,6 +251,8 @@ export default function Widget() {
         </button>
       </header>
 
+      {!shrunk && data && showLimits && <PlanUsage limits={data.limits} labels={labels} now={now} />}
+
       {/* Approvals are urgent: shown even when collapsed. */}
       {data?.approvals.map((a) => <ApprovalCard key={a.request_id} a={a} compact />)}
 
@@ -275,33 +276,18 @@ export default function Widget() {
             <p className="w-empty">No active sessions in the last 8 hours.</p>
           ) : (
             groups.map((g) => {
-              const open = !folded.includes(g.provider);
+              const open = !folded.includes(g.project);
+              const fresh = g.sessions.filter((s) => unchecked.has(s.id)).length;
               return (
-                <section key={g.provider} className={`wv-group wv-group-${g.provider}`} aria-label={g.label}>
-                  <button className="wv-ghead" aria-expanded={open} onClick={() => toggleGroup(g.provider)}>
+                <section key={g.project} className="wv-group" aria-label={g.project}>
+                  <button className="wv-ghead" aria-expanded={open} onClick={() => toggleGroup(g.project)}>
                     <ChevronIcon size={12} up={open} />
-                    <span className={`wv-prov wv-prov-${g.provider}`} aria-hidden="true" />
-                    <span className="wv-gname">{g.label}</span>
+                    <FolderIcon size={14} />
+                    <span className="wv-gname">{g.project}</span>
                     <span className="wv-gcounts">{g.counts}</span>
-                    {!open && g.sessions.some((s) => unchecked.has(s.id)) && <span className="wv-flag wv-flag-new">{g.sessions.filter((s) => unchecked.has(s.id)).length} new</span>}
-                    {g.today && <span className="wv-gtoday" title="Today">{g.today}</span>}
+                    {!open && fresh > 0 && <span className="wv-flag wv-flag-new">{fresh} new</span>}
+                    {g.cost > 0 && <span className="wv-gtoday" title="Spent in these sessions">{money(g.cost)}</span>}
                   </button>
-                  {open && showLimits && g.limits.length > 0 && (
-                    <div className="wv-plan">
-                      <div className="wv-limits" aria-label={`${g.label} plan usage`}>
-                        {g.limits.map((l) => (
-                          <div key={l.window} className={`wv-limit ${l.used_percent >= 90 ? "wv-limit-high" : l.used_percent >= 70 ? "wv-limit-mid" : ""}`} title={`${l.window}${l.estimate ? " (estimate)" : ""}`}>
-                            <span className="wv-limit-head">
-                              <span className="wv-limit-name">{l.window}</span>
-                              <b>{l.estimate ? "~" : ""}{Math.round(l.used_percent)}%</b>
-                            </span>
-                            <span className="wv-meter"><i style={{ width: `${Math.max(0, Math.min(100, l.used_percent))}%` }} /></span>
-                            {l.resets_at && <span className="wv-limit-reset">resets in {duration(new Date(l.resets_at).getTime() - now)}{l.estimate ? " · est." : ""}</span>}
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
                   {open && (
                     <ul className="wv-list">
                       {g.sessions.map((s) => (
@@ -323,7 +309,7 @@ export default function Widget() {
                               ) : <span className="wv-cost">{money(s.cost)}</span>}
                             </span>
                             <span className="wv-sub">
-                              <span className="wv-meta wv-project" title={`Project: ${s.project || "unknown project"}`} aria-label={`Project: ${s.project || "unknown project"}`}><FolderIcon size={14} /><span>{s.project || "unknown project"}</span></span>
+                              <span className="wv-meta wv-project" title={`Agent: ${labels[s.provider] ?? providerName(s.provider)}`} aria-label={`Agent: ${labels[s.provider] ?? providerName(s.provider)}`}><span className={`wv-prov wv-prov-${s.provider}`} aria-hidden="true" /><span>{labels[s.provider] ?? providerName(s.provider)}</span></span>
                               <span className="wv-secondary">
                                 {s.model && <span className="wv-meta" title={`Model: ${s.model}`} aria-label={`Model: ${s.model}`}><ChipIcon size={13} /><span>{s.model.replace(/^claude-/, "")}</span></span>}
                                 <span className="wv-meta" title={`Environment: ${where(s)}`} aria-label={`Environment: ${where(s)}`}>{where(s) === "terminal" ? <TerminalIcon size={13} /> : <PinIcon size={13} />}<span>{where(s)}</span></span>
