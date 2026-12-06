@@ -2,9 +2,11 @@
 
 See your AI coding agents, sessions, and usage in one place. Jharoka runs locally as a Windows tray app for Claude Code, GitHub Copilot CLI, and OpenAI Codex CLI.
 
-![Home dashboard with agent status, recent sessions, usage, and GitHub activity](docs/screenshots/home.png)
+<video src="docs/demo.mp4" poster="docs/screenshots/home.png" controls width="100%"></video>
 
-*All screenshots use fictional data. No real sessions or GitHub accounts are shown.*
+*A 75-second tour with voice-over ([docs/demo.mp4](docs/demo.mp4)) if the player does not load.*
+
+*The video and all screenshots use fictional data. No real sessions or GitHub accounts are shown.*
 
 ## Features
 
