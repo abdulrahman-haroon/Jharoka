@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
-import { focusSession, markAllChecked, openDashboard, setSound, toggleWidget, useDashboard, type Session } from "./api";
+import { focusSession, lastReply, markAllChecked, openDashboard, setSound, toggleWidget, useDashboard, type Session } from "./api";
 import { creditAmount, credits, creditsHint, creditValue, money, since } from "./format";
-import { BellIcon, BellOffIcon, ChevronIcon, ChipIcon, ClockIcon, CloseIcon, ExternalIcon, FolderIcon, GraphIcon, ListIcon, PinIcon, SlidersIcon, SpinIcon, TerminalIcon } from "./components/Icons";
+import { BellIcon, BellOffIcon, ChevronIcon, ChipIcon, ClockIcon, CloseIcon, ExternalIcon, FolderIcon, GraphIcon, ListIcon, MessageIcon, PinIcon, SlidersIcon, SpinIcon, TerminalIcon } from "./components/Icons";
 import { Graph } from "./components/Graph";
 import { AgentList, providerName } from "./components/Agents";
 import { ApprovalCard } from "./components/ApprovalCard";
@@ -205,6 +205,33 @@ export default function Widget() {
     setFailed(null);
     focusSession(id).then(reload).catch((e) => setFailed({ id, error: String(e) }));
   };
+  // "Last output": fetched only when asked for, one row at a time, shown as plain text.
+  const [peeked, setPeeked] = useState<{ id: string; text: string | null } | null>(null);
+  const peekReply = (id: string) => {
+    if (peeked?.id === id) return setPeeked(null);
+    setPeeked({ id, text: null });
+    lastReply(id)
+      .then((text) => setPeeked((p) => (p?.id === id ? { id, text: text || "No reply from the agent yet." } : p)))
+      .catch((e) => setPeeked((p) => (p?.id === id ? { id, text: String(e) } : p)));
+  };
+  // A folded project opens by itself when one of its sessions needs you or just finished.
+  const alerting = useRef<Set<string> | null>(null);
+  const [flash, setFlash] = useState<string[]>([]);
+  useEffect(() => {
+    if (!data) return;
+    const now = new Set(sessions.filter((s) => s.state === "needs_you" || unchecked.has(s.id)).map((s) => s.id));
+    const before = alerting.current;
+    alerting.current = now; // the first load only records, so a restart doesn't reshuffle the list
+    if (!before) return;
+    const fresh = new Set(sessions.filter((s) => now.has(s.id) && !before.has(s.id)).map((s) => s.project || NO_PROJECT));
+    const opened = folded.filter((p) => fresh.has(p));
+    if (opened.length === 0) return;
+    const next = folded.filter((p) => !opened.includes(p));
+    setFolded(next);
+    store(FOLDED_KEY, next);
+    setFlash((f) => [...f, ...opened]);
+    setTimeout(() => setFlash((f) => f.filter((p) => !opened.includes(p))), 2600);
+  }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
   const clearNew = () => markAllChecked().then(reload).catch(() => {});
   const flipSound = () => data && setSound(!data.sound_enabled).then(reload).catch(() => {});
 
@@ -279,7 +306,7 @@ export default function Widget() {
               const open = !folded.includes(g.project);
               const fresh = g.sessions.filter((s) => unchecked.has(s.id)).length;
               return (
-                <section key={g.project} className="wv-group" aria-label={g.project}>
+                <section key={g.project} className={`wv-group ${flash.includes(g.project) ? "wv-flash" : ""}`} aria-label={g.project}>
                   <button className="wv-ghead" aria-expanded={open} onClick={() => toggleGroup(g.project)}>
                     <ChevronIcon size={12} up={open} />
                     <FolderIcon size={14} />
@@ -326,6 +353,9 @@ ${s.title}`) && <span className="wv-meta"><span>started {CLOCK.format(new Date(s
                             {s.state === "needs_you" && s.message && <span className="w-msg">{s.message}</span>}
                           </button>
                           <div className="w-actions">
+                            <button className="w-btn" aria-label={`Last output of ${s.title}`} aria-expanded={peeked?.id === s.id} title="Show the agent's last output" onClick={() => peekReply(s.id)}>
+                              <MessageIcon size={13} />
+                            </button>
                             <MuteControl compact s={s} run={async (f) => rowAction(s.id, f)} />
                             {s.state === "done" && (
                               <button className="w-btn" aria-label={`Dismiss ${s.title}`} title="Dismiss until it does something new" onClick={() => dismiss(s)}>
@@ -334,6 +364,11 @@ ${s.title}`) && <span className="wv-meta"><span>started {CLOCK.format(new Date(s
                             )}
                           </div>
                           {failed?.id === s.id && <p className="w-err" role="alert">{failed.error}</p>}
+                          {peeked?.id === s.id && (
+                            <div className="w-peek" role="region" aria-label="Last output" aria-live="polite">
+                              {peeked.text === null ? <span className="w-peek-load"><SpinIcon size={12} /> Reading…</span> : <pre>{peeked.text}</pre>}
+                            </div>
+                          )}
                           <AgentList agents={s.agents} total={s.agents_total} now={now} compact />
                         </li>
                       ))}

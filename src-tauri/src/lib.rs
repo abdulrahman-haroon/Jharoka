@@ -1001,6 +1001,21 @@ async fn read_session(app: AppHandle, id: String) -> Result<Transcript, String> 
     .await
 }
 
+const MAX_PEEK_CHARS: usize = 1500;
+
+/// The agent's last message in a session, for the widget's "last output" peek (maintainer decision,
+/// 2026-12-09). Only when the user asks for it, only the tail, plain text; never polled or pushed.
+#[tauri::command]
+async fn last_reply(app: AppHandle, id: String) -> Result<String, String> {
+    blocking(app, move |state| {
+        let messages = messages_of(state, session_files(state)?.get(&id), &id);
+        let text = messages.iter().rev().find(|m| m.role == "agent").map(|m| m.text.trim()).unwrap_or_default();
+        let skip = text.chars().count().saturating_sub(MAX_PEEK_CHARS);
+        Ok(if skip > 0 { format!("…{}", text.chars().skip(skip).collect::<String>()) } else { text.to_string() })
+    })
+    .await
+}
+
 #[derive(serde::Serialize)]
 struct Hit {
     id: String,
@@ -1500,6 +1515,7 @@ pub fn run() {
             decide_permission,
             session_history,
             read_session,
+            last_reply,
             search_conversations,
             handoff,
             set_marks,

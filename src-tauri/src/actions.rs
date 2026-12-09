@@ -166,10 +166,15 @@ pub fn open_in_vscode(id: &str, cwd: &str, open_chat: bool) -> Result<(), String
     Ok(())
 }
 
-/// Visual Studio titles its window "<solution> - <file> - Microsoft Visual Studio ...".
+/// Visual Studio titles its window "<solution> - <file> - Microsoft Visual Studio ...", and adds the
+/// mode after the solution while it runs: "<solution> (Running) - ...", "(Debugging)", "(Preview)".
 fn is_vs_window(title: &str, names: &[String]) -> bool {
     let t = title.to_lowercase();
-    t.contains(" - microsoft visual studio") && names.iter().any(|n| t.starts_with(&format!("{} - ", n.to_lowercase())))
+    t.contains(" - microsoft visual studio")
+        && names.iter().any(|n| {
+            let n = n.to_lowercase();
+            t.strip_prefix(&n).is_some_and(|rest| rest.starts_with(" - ") || rest.starts_with(" ("))
+        })
 }
 
 /// What a window showing this folder may be called: its solution files (often a level or two
@@ -187,6 +192,10 @@ fn solution_names(dir: &Path) -> Vec<String> {
     }
     let mut names: Vec<String> = dir.file_name().map(|s| s.to_string_lossy().into_owned()).into_iter().collect();
     walk(dir, 2, &mut names);
+    // A session started in a subfolder still belongs to the solution above it.
+    for parent in dir.ancestors().skip(1).take(3) {
+        walk(parent, 0, &mut names);
+    }
     names
 }
 
@@ -814,6 +823,9 @@ mod tests {
         assert!(!is_vs_window("Shop2 - Microsoft Visual Studio", &names));
         assert!(!is_vs_window("Shop - pay.js - Visual Studio Code", &names));
         assert!(!is_vs_window("Shop - Notepad", &names));
+        assert!(is_vs_window("Shop (Running) - pay.js - Microsoft Visual Studio Insiders (Administrator)", &names));
+        assert!(is_vs_window("Shop (Debugging) - Microsoft Visual Studio", &names));
+        assert!(!is_vs_window("Shopping (Running) - Microsoft Visual Studio", &names));
     }
 
     #[test]
@@ -821,11 +833,12 @@ mod tests {
         let root = std::env::temp_dir().join(format!("agentpulse-sln-{}", std::process::id()));
         let sub = root.join("Web").join("src");
         std::fs::create_dir_all(&sub).unwrap();
-        std::fs::write(sub.join("Shop.slnx"), "").unwrap();
+        std::fs::write(root.join("Web").join("Shop.slnx"), "").unwrap();
         let names = solution_names(&root);
+        let from_subfolder = solution_names(&sub);
         std::fs::remove_dir_all(&root).unwrap();
-        assert_eq!(names.len(), 2);
-        assert!(names.contains(&"Shop".to_string()));
+        assert!(names.contains(&"Shop".to_string()) && names.contains(&root.file_name().unwrap().to_string_lossy().into_owned()));
+        assert!(from_subfolder.contains(&"Shop".to_string()));
     }
 
     #[test]

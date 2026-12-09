@@ -1,13 +1,14 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "widget",
-  "description": "Floating widget: read the dashboard, answer approvals, open the dashboard or a session's project in VS Code, mute alert sounds or one session or project, mark finished sessions as checked, hide itself, be dragged and fit its content.",
+  "description": "Floating widget: read the dashboard, answer approvals, open the dashboard or a session's project in VS Code, read the tail of a session's last reply on request, mute alert sounds or one session or project, mark finished sessions as checked, hide itself, be dragged and fit its content.",
   "windows": ["widget"],
   "permissions": [
     "allow-dashboard",
     "allow-toggle-widget",
     "allow-open-dashboard",
     "allow-focus-session",
+    "allow-last-reply",
     "allow-set-sound",
     "allow-set-mute",
     "allow-mark-all-checked",
