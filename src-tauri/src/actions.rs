@@ -92,6 +92,23 @@ fn find_on_path(names: &[&str]) -> Option<PathBuf> {
     std::env::split_paths(&path).flat_map(|dir| names.iter().map(move |n| dir.join(n))).find(|p| p.is_file())
 }
 
+/// VS Code's launcher: on PATH, else where its installers put it. An app started from the Start menu
+/// or at login keeps the PATH Windows gave the session, which may predate the VS Code install.
+fn find_code() -> Option<PathBuf> {
+    if let Some(p) = find_on_path(if cfg!(windows) { &["code.cmd", "code.exe"] } else { &["code"] }) {
+        return Some(p);
+    }
+    if !cfg!(windows) {
+        return None;
+    }
+    // (variable, folder under it): per-user installs live in %LOCALAPPDATA%\Programs.
+    [("LOCALAPPDATA", "Programs"), ("ProgramFiles", ""), ("ProgramFiles(x86)", "")]
+        .iter()
+        .filter_map(|(v, sub)| std::env::var_os(v).map(|r| Path::new(&r).join(sub)))
+        .flat_map(|base| ["Microsoft VS Code", "Microsoft VS Code Insiders"].map(|d| base.join(d).join("bin").join("code.cmd")))
+        .find(|p| p.is_file())
+}
+
 fn claude_exe() -> Result<PathBuf, String> {
     let names: &[&str] = if cfg!(windows) { &["claude.exe", "claude.cmd"] } else { &["claude"] };
     find_on_path(names).ok_or_else(|| "Couldn't find the `claude` command on PATH.".into())
@@ -146,8 +163,7 @@ pub fn open_in_vscode(id: &str, cwd: &str, open_chat: bool) -> Result<(), String
         return Err("Invalid session id.".into());
     }
     let dir = existing_dir(cwd)?;
-    let code = find_on_path(if cfg!(windows) { &["code.cmd", "code.exe"] } else { &["code"] })
-        .ok_or("Couldn't find the `code` command on PATH.")?;
+    let code = find_code().ok_or("Couldn't find VS Code (the `code` command isn't on PATH or in its usual install folders).")?;
     let run = |args: &[&std::ffi::OsStr]| -> Result<(), String> {
         let mut cmd = command(&code);
         cmd.args(args);
