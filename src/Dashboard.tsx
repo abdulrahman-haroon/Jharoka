@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { autoCheckEnabled, backgroundTasks, checkUpdate, hookStatus, toggleWidget, useDashboard, type BackgroundTask, type HookStatus, type UpdateInfo } from "./api";
-import { ChartIcon, CheckIcon, InboxIcon, PrIcon, ListIcon, FolderIcon, GraphIcon, PinIcon, PulseIcon, RefreshIcon, SlidersIcon, SparkIcon, PlusIcon, SpinIcon } from "./components/Icons";
+import { ChartIcon, CheckIcon, InboxIcon, ReportIcon, PrIcon, ListIcon, FolderIcon, GraphIcon, PinIcon, PulseIcon, RefreshIcon, SlidersIcon, SparkIcon, PlusIcon, SpinIcon } from "./components/Icons";
 import { Logo } from "./components/Logo";
 import { SessionsView } from "./views/SessionsView";
 import { ProjectsView } from "./views/ProjectsView";
@@ -13,6 +13,7 @@ import { InsightsView } from "./views/InsightsView";
 import { HistoryView } from "./views/HistoryView";
 import { SetupView } from "./views/SetupView";
 import { RecapView } from "./views/RecapView";
+import { ReportView } from "./views/ReportView";
 import { ReviewView } from "./views/ReviewView";
 import { StartView } from "./views/StartView";
 import { UpdatesCard } from "./components/UpdatesCard";
@@ -29,6 +30,7 @@ const PAGES = [
   { id: "graph", group: "Build", label: "Graph", icon: <GraphIcon />, subtitle: "Projects, sessions and sub-agents, connected" },
   { id: "insights", group: "Analyze", label: "Insights", icon: <SparkIcon />, subtitle: "What today is costing, and where it goes" },
   { id: "github", group: "Analyze", label: "GitHub", icon: <PrIcon />, subtitle: "Pull requests and issues, and how many your agents made" },
+  { id: "report", group: "Analyze", label: "Report", icon: <ReportIcon />, subtitle: "Hours and spend per project, for a client or an expense report" },
   { id: "history", group: "Analyze", label: "History", icon: <ChartIcon />, subtitle: "Trends, projects and your working hours" },
   { id: "setup", group: "System", label: "Settings", icon: <SlidersIcon />, subtitle: "Agents, hooks, alerts and startup" },
   { id: "updates", group: "System", label: "Updates", icon: <RefreshIcon />, subtitle: "Your version of Jharoka and new releases" },
@@ -179,6 +181,8 @@ export default function Dashboard() {
           <GithubView />
         ) : page === "recap" ? (
           <RecapView />
+        ) : page === "report" ? (
+          <ReportView />
         ) : page === "projects" ? (
           <ProjectsView data={data} selected={openProject} onSelect={setOpenProject} onOpenSession={setOpenSessionId} />
         ) : !data ? (
