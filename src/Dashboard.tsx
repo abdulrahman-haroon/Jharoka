@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { autoCheckEnabled, backgroundTasks, checkUpdate, hookStatus, toggleWidget, useDashboard, type BackgroundTask, type HookStatus, type UpdateInfo } from "./api";
-import { ChartIcon, CheckIcon, PrIcon, ListIcon, FolderIcon, GraphIcon, PinIcon, PulseIcon, RefreshIcon, SlidersIcon, SparkIcon, PlusIcon, SpinIcon } from "./components/Icons";
+import { ChartIcon, CheckIcon, InboxIcon, PrIcon, ListIcon, FolderIcon, GraphIcon, PinIcon, PulseIcon, RefreshIcon, SlidersIcon, SparkIcon, PlusIcon, SpinIcon } from "./components/Icons";
 import { Logo } from "./components/Logo";
 import { SessionsView } from "./views/SessionsView";
 import { ProjectsView } from "./views/ProjectsView";
@@ -13,6 +13,7 @@ import { InsightsView } from "./views/InsightsView";
 import { HistoryView } from "./views/HistoryView";
 import { SetupView } from "./views/SetupView";
 import { RecapView } from "./views/RecapView";
+import { ReviewView } from "./views/ReviewView";
 import { StartView } from "./views/StartView";
 import { UpdatesCard } from "./components/UpdatesCard";
 import { HomeView } from "./views/HomeView";
@@ -20,6 +21,7 @@ import { HomeView } from "./views/HomeView";
 const PAGES = [
   { id: "home", group: "Watch", label: "Home", icon: <ChartIcon />, subtitle: "Your agents and activity at a glance" },
   { id: "live", group: "Watch", label: "Live", icon: <PulseIcon />, subtitle: "Every agent session and sub-agent, right now" },
+  { id: "review", group: "Watch", label: "Review", icon: <InboxIcon />, subtitle: "Look at what finished, one session at a time" },
   { id: "sessions", group: "Watch", label: "Sessions", icon: <ListIcon />, subtitle: "Find, organize and hand off your conversations" },
   { id: "recap", group: "Watch", label: "Recap", icon: <CheckIcon size={18} />, subtitle: "What got done on a day, and how long it waited for you" },
   { id: "start", group: "Build", label: "New project", icon: <PlusIcon />, subtitle: "Describe an idea; your agent researches, proposes and sets up the repo" },
@@ -181,6 +183,8 @@ export default function Dashboard() {
           <ProjectsView data={data} selected={openProject} onSelect={setOpenProject} onOpenSession={setOpenSessionId} />
         ) : !data ? (
           <PageSkeleton />
+        ) : page === "review" ? (
+          <ReviewView data={data} onReload={reload} />
         ) : page === "home" ? (
           <HomeView data={data} onNavigate={navigate} onOpenSession={setOpenSessionId} />
         ) : page === "live" ? (

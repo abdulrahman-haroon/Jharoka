@@ -517,6 +517,23 @@ async fn open_session(app: AppHandle, id: String) -> Result<(), String> {
     .await
 }
 
+/// What changed in the session's project folder (git diff against HEAD), for the Review screen.
+/// The folder comes from our log index, never from the UI.
+#[tauri::command]
+async fn session_diff(app: AppHandle, id: String) -> Result<actions::Changes, String> {
+    blocking(app, move |s| {
+        let cwd = s.cache.lock().map_err(|e| e.to_string())?.meta().get(id.as_str()).map(|m| m.cwd.clone()).ok_or("Unknown session.")?;
+        actions::git_changes(&cwd)
+    })
+    .await
+}
+
+/// Marks one finished session as checked (it leaves the "new" count).
+#[tauri::command]
+fn mark_session_checked(state: TauriState<'_, AppState>, id: String) {
+    mark_checked(&state, &id);
+}
+
 #[derive(serde::Serialize)]
 struct ShortcutInfo {
     action: &'static str,
@@ -1575,6 +1592,8 @@ pub fn run() {
             open_session,
             focus_session,
             continue_after_limit,
+            session_diff,
+            mark_session_checked,
             shortcuts,
             send_reply,
             cancel_reply,

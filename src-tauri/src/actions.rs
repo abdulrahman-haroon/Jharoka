@@ -535,6 +535,9 @@ fn capture(exe: &Path, args: &[&str], token: Option<&str>, timeout: std::time::D
         .env("GH_NO_UPDATE_NOTIFIER", "1")
         .env("GH_PAGER", "cat")
         .env("NO_COLOR", "1")
+        .env("GIT_PAGER", "cat")
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -582,6 +585,44 @@ pub fn run_gh_as(args: &[&str], token: Option<&str>) -> Result<String, String> {
     } else {
         Err(stderr.lines().next().unwrap_or("gh failed").chars().take(200).collect())
     }
+}
+
+/// What changed in a project's working tree, for the review screen. Read-only.
+#[derive(serde::Serialize, Debug, Default, PartialEq)]
+pub struct Changes {
+    pub stat: String,
+    pub patch: String,
+    pub truncated: bool,
+    pub untracked: Vec<String>,
+}
+
+const MAX_PATCH_CHARS: usize = 100_000;
+
+/// `git diff` of the session's folder against HEAD, with fixed arguments only. External diff and
+/// text conversion programs a repository might configure are switched off, so reading someone
+/// else's repository can't run anything from it.
+pub fn git_changes(cwd: &str) -> Result<Changes, String> {
+    let dir = existing_dir(cwd)?;
+    let dir = dir.to_str().ok_or("This folder's path can't be read.")?;
+    let git = find_on_path(if cfg!(windows) { &["git.exe"] } else { &["git"] }).ok_or("Git isn't installed.")?;
+    let run = |args: &[&str]| -> Result<String, String> {
+        let mut full = vec!["-C", dir, "-c", "core.fsmonitor=false", "-c", "core.quotepath=off"];
+        full.extend_from_slice(args);
+        let (ok, out, err) = capture(&git, &full, None, std::time::Duration::from_secs(20))?;
+        if ok { Ok(out) } else { Err(err.lines().next().unwrap_or("git failed").chars().take(200).collect()) }
+    };
+    run(&["rev-parse", "--is-inside-work-tree"]).map_err(|_| "This folder isn't a git repository.".to_string())?;
+    // A repository with no commit yet has no HEAD to compare with.
+    let base: &[&str] = if run(&["rev-parse", "--verify", "-q", "HEAD"]).is_ok() { &["HEAD"] } else { &[] };
+    let diff = |extra: &[&str]| run(&[&["diff", "--no-ext-diff", "--no-textconv", "--no-color"], extra, base].concat());
+    let stat = diff(&["--stat"])?;
+    let mut patch = diff(&[])?;
+    let truncated = patch.chars().count() > MAX_PATCH_CHARS;
+    if truncated {
+        patch = patch.chars().take(MAX_PATCH_CHARS).collect();
+    }
+    let untracked = run(&["ls-files", "--others", "--exclude-standard"])?.lines().take(50).map(String::from).collect();
+    Ok(Changes { stat: stat.chars().take(8_000).collect(), patch, truncated, untracked })
 }
 
 /// A host alias from a git remote (`git@personal:...`): letters, digits, `.`, `-`, `_`; never a flag.
@@ -829,6 +870,27 @@ mod tests {
         assert!(!is_uuid("12345678-90ab-4cde-8f01-23456789abcg"));
         assert!(!is_uuid("--dangerously-skip-permissions-xxxxxx"));
         assert!(!is_uuid("12345678 90ab-4cde-8f01-23456789abc8"));
+    }
+
+    #[test]
+    fn git_changes_shows_edits_and_new_files_and_refuses_non_repositories() {
+        let Some(git) = find_on_path(if cfg!(windows) { &["git.exe"] } else { &["git"] }) else { return }; // no git here: nothing to test
+        let dir = std::env::temp_dir().join(format!("jharoka-diff-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.to_string_lossy().into_owned();
+        assert!(git_changes(&path).unwrap_err().contains("isn't a git repository"));
+        let g = |args: &[&str]| assert!(Command::new(&git).args(["-C", &path, "-c", "user.name=t", "-c", "user.email=t@example.com"]).args(args).output().unwrap().status.success());
+        g(&["init", "-q"]);
+        std::fs::write(dir.join("a.txt"), "one\n").unwrap();
+        g(&["add", "."]);
+        g(&["commit", "-q", "-m", "first"]);
+        std::fs::write(dir.join("a.txt"), "two\n").unwrap();
+        std::fs::write(dir.join("b.txt"), "new\n").unwrap();
+        let c = git_changes(&path).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(c.stat.contains("a.txt") && c.patch.contains("+two") && !c.truncated);
+        assert_eq!(c.untracked, vec!["b.txt".to_string()]);
     }
 
     #[test]
