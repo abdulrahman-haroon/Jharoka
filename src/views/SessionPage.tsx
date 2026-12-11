@@ -3,11 +3,13 @@ import { continueSession, focusSession, forkSession, handoff, openSession, sessi
 import { ProviderTag } from "../components/Agents";
 import { EditPanel, FilesPanel, HistoryPanel } from "../components/SessionPanels";
 import { StatusBadge } from "../components/StatusBadge";
+import { InfoTip } from "../components/InfoTip";
+import { EditIcon } from "../components/Icons";
 import { credits, creditsHint, creditValue, duration, money, tokens } from "../format";
 
-type Tab = "history" | "summary" | "files" | "notes";
+type Tab = "history" | "summary" | "files";
 const AGENTS: [StartAgent, string][] = [["claude", "Claude Code"], ["codex", "Codex"], ["copilot", "Copilot CLI"]];
-const WHEN = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+const WHEN = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 const LONG_SESSION = 150;
 
 type Notice = { ok: boolean; text: string } | null;
@@ -21,6 +23,9 @@ export function SessionPage({ id, data, onBack }: { id: string; data: Dashboard 
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<Notice>(null);
   const [copied, setCopied] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [freshOpen, setFreshOpen] = useState(false); // always starts collapsed
+  useEffect(() => { setFreshOpen(false); setEditing(false); }, [id]);
   const summaryRef = useRef<HTMLTextAreaElement>(null);
   const reviewRequested = useRef(false);
 
@@ -78,40 +83,61 @@ export function SessionPage({ id, data, onBack }: { id: string; data: Dashboard 
     <div className="session-page">
       <button type="button" className="back-link" onClick={onBack}>← Back</button>
       <header className="card sp-head">
-        <div className="sp-title">
-          <h2>{row.title}</h2>
-          <p className="sp-meta">
-            <ProviderTag provider={row.provider} />
-            <span className="gh-owner">{row.project}</span>
-            {live && <StatusBadge state={live.state} />}
-            <span>{WHEN.format(new Date(row.last_active))}</span>
-            <span>{duration(row.active_secs * 1000)} active</span>
-            {row.model && <span>{row.model.replace(/^claude-/, "")}</span>}
-            <span>{row.requests} requests · {tokens(row.tokens)} tokens</span>
-            <span title={row.provider === "copilot" ? creditsHint(row.ai_credits) : undefined}>{row.provider === "copilot" ? credits(row.ai_credits) : money(row.cost)}</span>
-            {row.provider === "copilot" && row.ai_credits && <span title={creditsHint(row.ai_credits)}>{creditValue(row.ai_credits)} credit value{row.ai_credits.partial ? " · partial" : ""}</span>}
-          </p>
-          {row.provider === "copilot" && <p className="footnote">Credit value is a USD equivalent, not necessarily an extra charge. 1 credit = $0.01.</p>}
-        </div>
-      </header>
-
-      {notice && <p className={notice.ok ? "callout" : "callout callout-error"} role={notice.ok ? "status" : "alert"}>{notice.text}</p>}
-
-      <section className="card sp-continue">
-        <div className="sp-continue-head">
-          <div>
-            <h3>Continue this work</h3>
-            <p>Resume the conversation or start a new one from its context.</p>
+        <div className="sp-top">
+          <div className="sp-title">
+            <p className="sp-tags">
+              <ProviderTag provider={row.provider} />
+              <span className="gh-owner">{row.project}</span>
+              {live && <StatusBadge state={live.state} />}
+            </p>
+            <h2>{row.title}<button type="button" className="sp-edit" aria-label="Rename and add notes" aria-expanded={editing} title="Rename, tag and add notes" onClick={() => setEditing(!editing)}><EditIcon size={15} /></button></h2>
+            {!editing && (row.marks.note || row.marks.tags.length > 0) && (
+              <p className="sp-note">
+                {row.marks.tags.map((t) => <span key={t} className="tag">{t}</span>)}
+                {row.marks.note && <span>{row.marks.note}</span>}
+              </p>
+            )}
           </div>
           <div className="sp-actions">
-            <button type="button" className="ghost" disabled={busy || row.saved} onClick={() => act(() => (claude ? openSession(id) : focusSession(id)), "Opened.")}>{resumeLabel}</button>
+            <button type="button" className="primary" disabled={busy || row.saved} onClick={() => act(() => (claude ? openSession(id) : focusSession(id)), "Opened.")}>{resumeLabel}</button>
             {claude && <button type="button" className="ghost" disabled={busy || row.saved} onClick={() => act(() => forkSession(id), "A terminal opened with a branch of this session.")}>Branch in terminal</button>}
           </div>
         </div>
+        {editing && (
+          <div className="sp-editing">
+            <p className="muted">Your own name, tags and notes for this session. They stay on this computer and are included when you hand the session to another agent.</p>
+            <EditPanel s={row} onSaved={() => { load(); writeSummary(); setEditing(false); }} />
+          </div>
+        )}
+        <dl className="sp-stats">
+          <div><dt>Last active</dt><dd>{WHEN.format(new Date(row.last_active))}</dd></div>
+          <div><dt>Active time</dt><dd>{duration(row.active_secs * 1000)}</dd></div>
+          {row.model && <div><dt>Model</dt><dd>{row.model.replace(/^claude-/, "")}</dd></div>}
+          <div><dt>Requests</dt><dd>{row.requests}</dd></div>
+          {live?.context_pct != null && (
+            <div title="How much of the model's context window this session fills. The window size is an estimate (200k, or 1M once a session is larger).">
+              <dt>Context</dt>
+              <dd className={live.context_pct >= 90 ? "ctx-high" : live.context_pct >= 70 ? "ctx-mid" : ""}>~{live.context_pct}%</dd>
+            </div>
+          )}
+          <div><dt>Tokens</dt><dd>{tokens(row.tokens)}</dd></div>
+          <div title={row.provider === "copilot" ? creditsHint(row.ai_credits) : undefined}>
+            <dt>{row.provider === "copilot" ? "Credits" : "Cost"}</dt>
+            <dd>{row.provider === "copilot" ? credits(row.ai_credits) : money(row.cost)}{row.provider === "copilot" && row.ai_credits && <small> ≈ {creditValue(row.ai_credits)}{row.ai_credits.partial ? " · partial" : ""}</small>}</dd>
+          </div>
+        </dl>
+        {live?.context_pct != null && live.context_pct >= 70 && <p className="sp-ctx-tip">The context is {live.context_pct}% full, so answers get slower and the agent forgets earlier details. Starting fresh from a summary (below) keeps the goal and drops the weight.</p>}
         <p className="sp-action-note">
-          {row.saved ? (claude ? "Resume and branch are unavailable for saved-only sessions." : "Opening is unavailable for saved-only sessions.") : claude ? "Resume keeps the same conversation. Branch creates a copy with its full history." : `Open the project in ${row.entrypoint === "visual-studio" ? "Visual Studio" : "VS Code"}.`}
+          {row.saved ? (claude ? "Resume and branch are unavailable for saved-only sessions." : "Opening is unavailable for saved-only sessions.") : claude ? "Resume keeps the same conversation. Branch creates a copy with its full history." : `Opens the project in ${row.entrypoint === "visual-studio" ? "Visual Studio" : "VS Code"}.`}
+          {row.provider === "copilot" && " Credit value is a USD equivalent, not necessarily an extra charge. 1 credit = $0.01."}
         </p>
-        <details className="sp-fresh">
+      </header>
+
+
+      {notice && <p className={notice.ok ? "callout" : "callout callout-error"} role={notice.ok ? "status" : "alert"}>{notice.text}</p>}
+
+      <section className="sp-continue">
+        <details className="sp-fresh" open={freshOpen} onToggle={(e) => setFreshOpen(e.currentTarget.open)}>
           <summary>
             <span className="sp-fresh-heading">
               <strong>Start fresh from a summary</strong>
@@ -132,7 +158,7 @@ export function SessionPage({ id, data, onBack }: { id: string; data: Dashboard 
             </div>
             <textarea className="sp-next" rows={2} maxLength={2000} value={next} onChange={(e) => setNext(e.target.value)} placeholder="What should the new session do next? (optional)" aria-label="What the new session should do next" />
             <div className="composer-buttons">
-              <button type="button" className="primary" disabled={busy || !summaryReady} onClick={() => act(() => continueSession(id, agent, summary ?? "", next), "A terminal opened with the new session. It reads the summary first.")}>Start new session</button>
+              <button type="button" className="primary" disabled={busy || !summaryReady} onClick={() => act(() => continueSession(id, agent, summary ?? "", next).then((r) => { setFreshOpen(false); return r; }), "A terminal opened with the new session. It reads the summary first.")}>Start new session</button>
               <button type="button" className="link-btn" onClick={reviewSummary}>Review or edit the summary</button>
             </div>
           </div>
@@ -140,9 +166,15 @@ export function SessionPage({ id, data, onBack }: { id: string; data: Dashboard 
       </section>
 
       <div className="tabs" role="tablist" aria-label="Session sections">
-        {([["history", "Conversation"], ["summary", "Summary"], ...(claude && !row.saved ? [["files", "Files changed"]] : []), ["notes", "Name and notes"]] as [Tab, string][]).map(([t, label]) => (
+        {([["history", "Conversation"], ["summary", "Summary"], ...(claude && !row.saved ? [["files", "Files changed"]] : [])] as [Tab, string][]).map(([t, label]) => (
           <button key={t} type="button" role="tab" aria-selected={tab === t} className={`tab ${tab === t ? "tab-on" : ""}`} onClick={() => setTab(t)}>{label}</button>
         ))}
+        <InfoTip label="What these tabs show" align="right">
+          <strong>Conversation</strong> is the full chat, searchable.<br />
+          <strong>Summary</strong> is a short brief of the session. A new session starts from it, and you can edit it first.<br />
+          {claude && !row.saved && <><strong>Files changed</strong> lists files the agent edited.<br /></>}
+          Use the pencil by the title to rename the session or add tags and notes.
+        </InfoTip>
       </div>
 
       <section className="card">
@@ -163,7 +195,6 @@ export function SessionPage({ id, data, onBack }: { id: string; data: Dashboard 
           </>
         )}
         {tab === "files" && <FilesPanel id={id} />}
-        {tab === "notes" && <EditPanel s={row} onSaved={() => { load(); writeSummary(); }} />}
       </section>
     </div>
   );

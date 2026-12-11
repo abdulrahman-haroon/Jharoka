@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { startProject, startPrompt, type StartAgent, type StartAnswers } from "../api";
 import { CheckIcon } from "../components/Icons";
+import { InfoTip } from "../components/InfoTip";
 
 const PLATFORMS = [
   ["web", "Web app"], ["desktop", "Desktop"], ["mobile", "Mobile"], ["api", "API"], ["cli", "CLI tool"], ["library", "Library"],
@@ -14,9 +15,9 @@ const AGENTS: [StartAgent, string, string][] = [
   ["copilot", "Copilot CLI", "GitHub"],
 ];
 const STEPS = [
-  ["Interview", "Confirms what you told us, asks only what is missing."],
+  ["Interview", "Restates what you told us and asks only what is missing. You confirm it."],
   ["Research", "Checks current versions and official docs. Every choice cites a source and a date."],
-  ["Propose", "Offers 2 or 3 designs with honest trade-offs. You pick one."],
+  ["Propose", "Offers 2 or 3 designs with honest trade-offs. You pick one, or ask for changes."],
   ["Scaffold", "Creates the repo, tests, lint and CI with pinned versions."],
   ["Record", "Writes why each choice was made into a blueprint every agent keeps current."],
 ];
@@ -38,6 +39,9 @@ export function StartView() {
   const [idea, setIdea] = useState("");
   const [platforms, setPlatforms] = useState<string[]>([]);
   const [experience, setExperience] = useState("");
+  const [constraints, setConstraints] = useState("");
+  const [preview, setPreview] = useState<string | null>(null);
+  const [reviewing, setReviewing] = useState(false);
   const [extras, setExtras] = useState<string[]>(["ci", "tests", "notes"]);
   const [folder, setFolder] = useState("");
   const [agent, setAgent] = useState<StartAgent>("claude");
@@ -45,7 +49,7 @@ export function StartView() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
 
-  const answers: StartAnswers = { idea, platforms, experience, extras };
+  const answers: StartAnswers = { idea, platforms, experience, extras, constraints };
   const checks = [
     ["Idea", idea.trim().length >= 10],
     ["Platform", platforms.length > 0],
@@ -67,6 +71,18 @@ export function StartView() {
     }
   };
 
+  const showPreview = async () => {
+    setMessage(null);
+    try {
+      setPreview(await startPrompt(answers));
+    } catch (e) {
+      setMessage({ ok: false, text: String(e) });
+    }
+  };
+
+  // Open preview follows what is typed, so it never shows an older prompt.
+  useEffect(() => { if (reviewing) void showPreview(); else setPreview(null); }, [reviewing, idea, platforms, experience, extras, constraints]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const copy = () =>
     run(
       async () => {
@@ -81,13 +97,13 @@ export function StartView() {
     <form className="start" onSubmit={(e) => e.preventDefault()}>
       <div className="start-main">
         <section className="card start-step">
-          <header><span className="step-no">1</span><h2>What are you building?</h2></header>
+          <header><span className="step-no">1</span><h2>What are you building?</h2><InfoTip label="Why Jharoka asks this">Your agent starts from this. The clearer the user and the goal, the fewer questions it asks and the better its designs fit.</InfoTip></header>
           <textarea rows={3} maxLength={1000} value={idea} onChange={(e) => setIdea(e.target.value)} aria-label="Your idea" placeholder="One or two sentences: who uses it, and what they do with it." />
           <span className="field-hint">{idea.trim().length < 10 ? "A sentence or two is enough." : `${idea.length} / 1000`}</span>
         </section>
 
         <section className="card start-step">
-          <header><span className="step-no">2</span><h2>Where will it run?</h2></header>
+          <header><span className="step-no">2</span><h2>Where will it run?</h2><InfoTip label="Why Jharoka asks this">The platform decides which tools and designs the agent researches. Pick more than one if it spans several.</InfoTip></header>
           <div className="pills" role="group" aria-label="Platform">
             {PLATFORMS.map(([id, name]) => (
               <Pill key={id} type="checkbox" name="platform" checked={platforms.includes(id)} onChange={() => setPlatforms(toggle(platforms, id))}>{name}</Pill>
@@ -95,10 +111,12 @@ export function StartView() {
           </div>
           <label className="field-label" htmlFor="experience">What do you already know? <span className="muted">Optional, helps tailor suggestions</span></label>
           <textarea id="experience" rows={2} maxLength={500} value={experience} onChange={(e) => setExperience(e.target.value)} placeholder="For example: strong backend, new to mobile." />
+          <label className="field-label" htmlFor="constraints">Any limits or must-haves? <span className="muted">Optional, saves the agent asking</span></label>
+          <textarea id="constraints" rows={2} maxLength={500} value={constraints} onChange={(e) => setConstraints(e.target.value)} placeholder="For example: free hosting only, TypeScript, must work offline, about 50 users." />
         </section>
 
         <section className="card start-step">
-          <header><span className="step-no">3</span><h2>What should be set up?</h2></header>
+          <header><span className="step-no">3</span><h2>What should be set up?</h2><InfoTip label="What these options do">Each one is created for you in step 4 of the plan, with pinned versions. Project notes keep a record of why each choice was made.</InfoTip></header>
           <div className="pills" role="group" aria-label="Extras">
             {EXTRAS.map(([id, name]) => (
               <Pill key={id} type="checkbox" name="extra" checked={extras.includes(id)} onChange={() => setExtras(toggle(extras, id))}>{name}</Pill>
@@ -107,7 +125,7 @@ export function StartView() {
         </section>
 
         <section className="card start-step">
-          <header><span className="step-no">4</span><h2>Where, and who builds it?</h2></header>
+          <header><span className="step-no">4</span><h2>Where, and who builds it?</h2><InfoTip label="About the folder and the agent">The agent works only inside this new folder, on your own subscription. Jharoka itself makes no AI calls.</InfoTip></header>
           <label className="field-label" htmlFor="folder">New folder</label>
           <input id="folder" className="text" type="text" value={folder} onChange={(e) => setFolder(e.target.value)} placeholder="C:\path\to\new-project" spellCheck={false} />
           <span className="field-hint">It must not exist yet, or be empty.</span>
@@ -121,6 +139,18 @@ export function StartView() {
             ))}
           </div>
         </section>
+
+        <section className="card start-review">
+        <details className="start-preview" onToggle={(e) => setReviewing(e.currentTarget.open)}>
+          <summary>Preview the prompt <span className="muted">what your agent receives</span></summary>
+          {preview === null ? <p className="field-hint">{checks[0][1] && checks[1][1] ? "Writing it…" : "Add your idea and a platform to see it."}</p> : (
+            <>
+              <p className="field-hint">Your answers, tagged as data, then the 5-step playbook. About {Math.round(preview.length / 4).toLocaleString()} tokens. The agent can refine it with you before building.</p>
+              <textarea className="start-preview-text" readOnly rows={12} value={preview} aria-label="Prompt your agent receives" />
+            </>
+          )}
+        </details>
+        </section>
       </div>
 
       <aside className="start-side">
@@ -131,6 +161,7 @@ export function StartView() {
               <li key={title}><span className="tl-dot">{i + 1}</span><div><strong>{title}</strong><p className="muted">{text}</p></div></li>
             ))}
           </ol>
+          <p className="start-gates"><CheckIcon size={13} /> You stay in control: the agent waits for your OK after the interview and again after it proposes designs. Nothing is built before you choose.</p>
           <p className="field-hint">Jharoka makes no AI calls itself. Your agent does the work, on your own subscription, and asks before running anything.</p>
         </section>
 

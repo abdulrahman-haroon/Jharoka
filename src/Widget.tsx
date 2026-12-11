@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
 import { focusSession, lastReply, markAllChecked, openDashboard, setSound, toggleWidget, useDashboard, type Session } from "./api";
 import { creditAmount, credits, creditsHint, creditValue, money, since } from "./format";
-import { BellIcon, BellOffIcon, ChevronIcon, ChipIcon, ClockIcon, CloseIcon, ExternalIcon, FolderIcon, GraphIcon, ListIcon, MessageIcon, PinIcon, SlidersIcon, SpinIcon, TerminalIcon } from "./components/Icons";
+import { BellIcon, BellOffIcon, ChevronIcon, CloseIcon, ExternalIcon, GraphIcon, ListIcon, MessageIcon, SlidersIcon, SpinIcon } from "./components/Icons";
 import { Graph } from "./components/Graph";
 import { AgentList, providerName } from "./components/Agents";
 import { ApprovalCard } from "./components/ApprovalCard";
@@ -309,7 +309,6 @@ export default function Widget() {
                 <section key={g.project} className={`wv-group ${flash.includes(g.project) ? "wv-flash" : ""}`} aria-label={g.project}>
                   <button className="wv-ghead" aria-expanded={open} onClick={() => toggleGroup(g.project)}>
                     <ChevronIcon size={12} up={open} />
-                    <FolderIcon size={14} />
                     <span className="wv-gname">{g.project}</span>
                     <span className="wv-gcounts">{g.counts}</span>
                     {!open && fresh > 0 && <span className="wv-flag wv-flag-new">{fresh} new</span>}
@@ -322,9 +321,8 @@ export default function Widget() {
                           <button className="wv-row" onClick={() => reveal(s.id)} title={`${s.title} · open ${s.project || "the project"} in ${s.entrypoint === "visual-studio" ? "Visual Studio" : "VS Code"}`}>
                             <span className={`wv-state wv-state-${s.state}`} aria-hidden="true" />
                             <span className="wv-line">
-                              {s.state === "working" && <span className="wv-flag wv-flag-working">working</span>}
-                              {s.state === "needs_you" && <span className="wv-flag wv-flag-needs">needs you</span>}
-                              {unchecked.has(s.id) && <span className="wv-flag wv-flag-new">new</span>}
+                              {s.state === "needs_you" && <span className="wv-flag wv-flag-needs">{s.limit ? "limit" : "needs you"}</span>}
+                              {unchecked.has(s.id) && <span className="sr-only">New: </span>}
                               <span className="wv-title">{s.title}</span>
                             </span>
                             <span className="wv-end">
@@ -338,8 +336,8 @@ export default function Widget() {
                             <span className="wv-sub">
                               <span className="wv-meta wv-project" title={`Agent: ${labels[s.provider] ?? providerName(s.provider)}`} aria-label={`Agent: ${labels[s.provider] ?? providerName(s.provider)}`}><span className={`wv-prov wv-prov-${s.provider}`} aria-hidden="true" /><span>{labels[s.provider] ?? providerName(s.provider)}</span></span>
                               <span className="wv-secondary">
-                                {s.model && <span className="wv-meta" title={`Model: ${s.model}`} aria-label={`Model: ${s.model}`}><ChipIcon size={13} /><span>{s.model.replace(/^claude-/, "")}</span></span>}
-                                <span className="wv-meta" title={`Environment: ${where(s)}`} aria-label={`Environment: ${where(s)}`}>{where(s) === "terminal" ? <TerminalIcon size={13} /> : <PinIcon size={13} />}<span>{where(s)}</span></span>
+                                {s.model && <span className="wv-meta" title={`Model: ${s.model}`} aria-label={`Model: ${s.model}`}><span>{s.model.replace(/^claude-/, "")}</span></span>}
+                                <span className="wv-meta" title={`Environment: ${where(s)}`} aria-label={`Environment: ${where(s)}`}><span>{where(s)}</span></span>
                                 {s.provider === "copilot" && <span className="wv-meta" aria-label={`${s.requests} requests`}><span>{s.requests} req</span></span>}
                                 {s.muted && <span className="wv-meta"><span>muted</span></span>}
                                 {twins.has(`${s.project}
@@ -347,10 +345,11 @@ ${s.title}`) && <span className="wv-meta"><span>started {CLOCK.format(new Date(s
                               </span>
                               <span className="wv-trail">
                                 {s.closed && <ClosedChip closed={s.closed} />}
-                                {(s.state === "done" || s.state_since) && <span className={`wv-meta wv-when wv-when-${s.state}`}><ClockIcon size={13} /><span>{when(s, now)}</span></span>}
+                                {s.context_pct != null && s.context_pct >= 50 && <span className={`wv-ctx ${s.context_pct >= 90 ? "wv-ctx-high" : s.context_pct >= 70 ? "wv-ctx-mid" : ""}`} title={`Context about ${s.context_pct}% full. Past ~70% an agent gets slower and forgets more: consider starting fresh from a summary.`}>ctx {s.context_pct}%</span>}
+                                {(s.state === "done" || s.state_since) && <span className={`wv-meta wv-when wv-when-${s.state}`}><span>{when(s, now)}</span></span>}
                               </span>
                             </span>
-                            {s.state === "needs_you" && s.message && <span className="w-msg">{s.message}</span>}
+                            {s.state === "needs_you" && s.message && !s.limit && <span className="w-msg">{s.message}</span>}
                           </button>
                           <div className="w-actions">
                             <button className="w-btn" aria-label={`Last output of ${s.title}`} aria-expanded={peeked?.id === s.id} title="Show the agent's last output" onClick={() => peekReply(s.id)}>

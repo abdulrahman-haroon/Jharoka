@@ -19,6 +19,7 @@ const EXTRAS: [(&str, &str); 5] = [
 ];
 const MAX_IDEA: usize = 1000;
 const MAX_EXPERIENCE: usize = 500;
+const MAX_CONSTRAINTS: usize = 500;
 const MAX_NAME: usize = 64;
 const RESERVED: [&str; 22] = [
     "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9", "lpt1", "lpt2", "lpt3",
@@ -46,6 +47,9 @@ pub struct Answers {
     pub platforms: Vec<String>,
     pub experience: String,
     pub extras: Vec<String>,
+    /// Hosting budget, languages to use or avoid, offline needs, expected users. Optional.
+    #[serde(default)]
+    pub constraints: String,
 }
 
 fn plain(text: &str, max: usize) -> String {
@@ -70,6 +74,7 @@ pub fn clean(a: &Answers) -> Result<Answers, String> {
         platforms,
         experience: plain(&a.experience, MAX_EXPERIENCE),
         extras: pick(&a.extras, EXTRAS.iter().map(|e| e.0).collect()),
+        constraints: plain(&a.constraints, MAX_CONSTRAINTS),
     })
 }
 
@@ -92,8 +97,10 @@ Do not turn off permission checks. Delete this file (JHAROKA-BRIEF.md) when step
     out.push_str(&format!("Idea:\n\n{}\n\n", fenced(&a.idea)));
     out.push_str(&format!("Platform: {}\n\n", a.platforms.join(", ")));
     out.push_str(&format!("Experience:\n\n{}\n\n", fenced(&experience)));
+    let constraints = if a.constraints.is_empty() { "none given".to_string() } else { a.constraints.clone() };
+    out.push_str(&format!("Constraints:\n\n{}\n\n", fenced(&constraints)));
     out.push_str(&format!("Extras wanted: {}\n\n", if extras.is_empty() { "none".to_string() } else { extras.join(", ") }));
-    out.push_str("The interview (step 1) is answered above. Confirm it in one short message, ask only what is still missing, then continue.\n");
+    out.push_str("The interview (step 1) is answered above. Restate it in one short list and ask only what is still missing (licence, visibility, anything unclear). Wait for the user to confirm before you research. After step 3, wait for the user to pick a design before you build.\n");
     for (name, text) in PLAYBOOK {
         out.push_str(&format!("\n---\n\n<!-- {name} -->\n\n{text}\n"));
     }
@@ -251,6 +258,7 @@ mod tests {
             platforms: vec!["web".into(), "bogus".into()],
             experience: "strong backend".into(),
             extras: vec!["ci".into(), "evil".into()],
+            constraints: "free hosting only".into(),
         }
     }
 
@@ -306,6 +314,7 @@ mod tests {
     fn brief_contains_answers_and_every_playbook_file() {
         let b = brief(&clean(&answers()).unwrap());
         assert!(b.contains("receipts") && b.contains("Platform: web") && b.contains("CI/CD"));
+        assert!(b.contains("free hosting only") && b.contains("wait for the user to pick a design"));
         for (name, _) in PLAYBOOK {
             assert!(b.contains(name));
         }

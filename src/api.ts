@@ -52,6 +52,10 @@ export type Session = {
   closed: "closed" | "stopped" | "quiet" | null;
   /** Jharoka can end this terminal session's Claude Code process. */
   can_stop: boolean;
+  /** The agent stopped because a usage limit ran out. `reset`: the window is over, so it can go on. */
+  limit: { kind: string; resets_at: string | null; reset: boolean } | null;
+  /** How full the context window is (Claude), in percent; the window size is an estimate. */
+  context_pct: number | null;
 };
 export type Reply = {
   session_id: string;
@@ -287,7 +291,7 @@ export type ProjectBlueprint = {
 export const projectBlueprint = (project: string) => invoke<ProjectBlueprint>("project_blueprint", { project });
 
 export type StartAgent = "claude" | "codex" | "copilot";
-export type StartAnswers = { idea: string; platforms: string[]; experience: string; extras: string[] };
+export type StartAnswers = { idea: string; platforms: string[]; experience: string; extras: string[]; constraints: string };
 export const startPrompt = (answers: StartAnswers) => invoke<string>("start_prompt", { answers });
 export const startProject = (answers: StartAnswers, folder: string, agent: StartAgent) =>
   invoke<string>("start_project", { answers, folder, agent });
