@@ -67,6 +67,37 @@ pub struct SessionView {
     pub closed: Option<&'static str>,
     /// Jharoka can end this session's Claude Code process (terminal session, still running, process known).
     pub can_stop: bool,
+    /// The agent stopped because a usage limit ran out: what, and when it resets.
+    pub limit: Option<LimitView>,
+    /// How full the model's context window is, in percent (Claude only; an estimate of the window size).
+    pub context_pct: Option<u8>,
+}
+
+/// 200k tokens, or 1M for the long-context models. The log doesn't say which a session has, so a
+/// session that already holds more than 200k must be on the larger window.
+pub fn context_pct(tokens: u64) -> Option<u8> {
+    if tokens == 0 {
+        return None;
+    }
+    let window = if tokens > 200_000 { 1_000_000.0 } else { 200_000.0 };
+    Some(((tokens as f64 / window) * 100.0).round().min(100.0) as u8)
+}
+
+/// "You've hit your 5-hour limit": `reset` turns true once the window is over and work can resume.
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct LimitView {
+    pub kind: String,
+    pub resets_at: Option<String>,
+    pub reset: bool,
+}
+
+fn limit_message(l: &LimitView) -> String {
+    let what = match l.kind.as_str() {
+        "five_hour" => "5-hour limit",
+        "seven_day" => "Weekly limit",
+        _ => "Usage limit",
+    };
+    if l.reset { format!("{what} has reset. Ready to continue.") } else { format!("{what} reached.") }
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq)]
@@ -545,6 +576,13 @@ pub fn build<'a>(
             // it runs, so it stays Working for a while; that also keeps Reply/Resume off live sessions.
             None => inferred_state(m, last, now_ts),
         };
+        // The newest thing in the log is Claude's "limit reached" message: the work stopped, whatever the hooks say.
+        let limit = m.and_then(|m| m.limit_hit.as_ref()).filter(|h| main_last.is_none_or(|t| h.at >= t)).map(|h| LimitView {
+            kind: h.kind.clone(),
+            resets_at: h.resets_at.map(|t| t.to_string()),
+            reset: h.resets_at.is_some_and(|t| t <= now_ts),
+        });
+        let state = if limit.is_some() { "needs_you" } else { state };
         let mut agents: Vec<AgentView> = agents_of.get(id).into_iter().flatten().map(|a| agent_view(a, now_ts)).collect();
         agents.sort_by(|a, b| b.running.cmp(&a.running).then(b.last_active.cmp(&a.last_active)));
         let (agents_total, agents_running) = (agents.len(), agents.iter().filter(|a| a.running).count());
@@ -558,7 +596,10 @@ pub fn build<'a>(
                 .or(hook.map(|h| h.project.clone()))
                 .unwrap_or_default(),
             state,
-            message: hook.filter(|_| state == "needs_you").map(|h| h.message.clone()).unwrap_or_default(),
+            message: match &limit {
+                Some(l) => limit_message(l),
+                None => hook.filter(|_| state == "needs_you").map(|h| h.message.clone()).unwrap_or_default(),
+            },
             started: agg.map(|a| a.first).unwrap_or(last).to_string(),
             last_active: last.to_string(),
             // When the current state began; only known when hooks report it.
@@ -577,6 +618,8 @@ pub fn build<'a>(
             muted: None,
             closed: None,
             can_stop: false,
+            limit,
+            context_pct: m.filter(|m| m.provider == Provider::Claude).and_then(|m| context_pct(m.context_tokens)),
         });
     }
     let rank = |s: &str| match s {
@@ -823,6 +866,8 @@ mod tests {
             has_terminal: false,
             closed: None,
             can_stop: false,
+            limit: None,
+            context_pct: None,
         };
         let mut all = vec![
             view("new", "needs_you", "2026-06-15T11:00:00Z", None),
@@ -851,6 +896,39 @@ mod tests {
         assert_eq!(d.sessions[0].state, "needs_you");
         assert_eq!(d.sessions[0].model, "claude-opus-5-5"); // not the sub-agent's haiku
         assert_eq!(history(reqs.iter(), &HashMap::new(), &meta, &now)[0].model, "claude-opus-5-5");
+    }
+
+    #[test]
+    fn context_fill_assumes_200k_until_a_session_outgrows_it() {
+        assert_eq!(context_pct(0), None);
+        assert_eq!(context_pct(150_000), Some(75));
+        assert_eq!(context_pct(300_000), Some(30)); // must be on the 1M window
+        assert_eq!(context_pct(5_000_000), Some(100));
+    }
+
+    #[test]
+    fn a_limit_message_as_the_last_thing_overrides_working_until_new_activity() {
+        let now = noon();
+        let reqs = [req("1", "s", ago(&now, 120), 1.0, 1)];
+        let hit = |at: Timestamp, resets: Timestamp| crate::logs::LimitHit { at, resets_at: Some(resets), kind: "five_hour".into() };
+        // Hooks still say working; the last log line is the limit message, reset an hour away.
+        let m = SessionMeta { last_ts: Some(ago(&now, 60)), limit_hit: Some(hit(ago(&now, 60), now.timestamp() + SignedDuration::from_hours(1))), ..Default::default() };
+        let meta = HashMap::from([("s", &m)]);
+        let l = HashMap::from([("s".to_string(), live(State::Working, ago(&now, 120)))]);
+        let d = build(reqs.iter(), &HashMap::new(), &meta, &[], &l, &now);
+        let s = &d.sessions[0];
+        assert_eq!((s.state, s.message.as_str()), ("needs_you", "5-hour limit reached."));
+        assert!(s.limit.as_ref().is_some_and(|x| !x.reset));
+        // After the reset time it says so, so the UI can offer Continue.
+        let m2 = SessionMeta { limit_hit: Some(hit(ago(&now, 60), ago(&now, 5))), ..m.clone() };
+        let meta2 = HashMap::from([("s", &m2)]);
+        let d2 = build(reqs.iter(), &HashMap::new(), &meta2, &[], &l, &now);
+        assert_eq!(d2.sessions[0].message, "5-hour limit has reset. Ready to continue.");
+        // New activity after the message clears it.
+        let m3 = SessionMeta { last_ts: Some(ago(&now, 10)), ..m2.clone() };
+        let meta3 = HashMap::from([("s", &m3)]);
+        let d3 = build(reqs.iter(), &HashMap::new(), &meta3, &[], &l, &now);
+        assert!(d3.sessions[0].limit.is_none());
     }
 
     fn agent(id: &str, finished: bool, last_secs_ago: i64, now: &ZonedDateTime) -> SubAgent {

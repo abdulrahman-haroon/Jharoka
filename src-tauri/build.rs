@@ -52,6 +52,7 @@ fn main() {
         "open_dashboard",
         "open_session",
         "focus_session",
+        "continue_after_limit",
         "send_reply",
         "cancel_reply",
         "dismiss_reply",

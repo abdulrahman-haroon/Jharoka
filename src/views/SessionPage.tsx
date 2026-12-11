@@ -4,6 +4,7 @@ import { ProviderTag } from "../components/Agents";
 import { EditPanel, FilesPanel, HistoryPanel } from "../components/SessionPanels";
 import { StatusBadge } from "../components/StatusBadge";
 import { InfoTip } from "../components/InfoTip";
+import { LimitNotice } from "../components/LimitNotice";
 import { EditIcon } from "../components/Icons";
 import { credits, creditsHint, creditValue, duration, money, tokens } from "../format";
 
@@ -133,6 +134,7 @@ export function SessionPage({ id, data, onBack }: { id: string; data: Dashboard 
         </p>
       </header>
 
+      {live && <LimitNotice s={live} />}
 
       {notice && <p className={notice.ok ? "callout" : "callout callout-error"} role={notice.ok ? "status" : "alert"}>{notice.text}</p>}
 

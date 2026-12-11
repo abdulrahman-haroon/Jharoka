@@ -13,6 +13,8 @@ use std::collections::{HashMap, HashSet};
 const STUCK_STALE: SignedDuration = SignedDuration::from_mins(60);
 /// A gap longer than this between two requests is a break, not work (for the digest).
 const BREAK_SECS: i64 = 10 * 60;
+/// A limit that reset longer ago than this no longer gets a "ready to continue" ping.
+const LIMIT_RESET_STALE: SignedDuration = SignedDuration::from_hours(12);
 
 pub struct Input<'a> {
     /// Already deduped.
@@ -33,6 +35,7 @@ pub fn due(s: &AlertSettings, i: &Input, sent: &HashSet<String>) -> Vec<(String,
     stuck(s, i, &mut out);
     budgets(s, i, &mut out);
     limits(s, i, &mut out);
+    limit_reset(i, &mut out);
     if s.weekly_digest {
         digest(i, &mut out);
     }
@@ -105,6 +108,20 @@ fn limits(s: &AlertSettings, i: &Input, out: &mut Vec<(String, Alert)>) {
         let title = format!("{agent} {} limit at {:.0}%", l.window.to_lowercase(), l.used_percent);
         let body = if l.estimate { "Estimate from this computer's usage." } else { "As last reported by the agent." };
         out.push((format!("limit:{agent}:{}:{window}:{}", l.window, s.limit_percent), notice(title, body.into(), "", "")));
+    }
+}
+
+/// A session stopped by a usage limit whose window is now over: tell the user it can go on.
+/// Always on: the user got "limit reached" for this very session, so this is the follow-up.
+fn limit_reset(i: &Input, out: &mut Vec<(String, Alert)>) {
+    for v in i.sessions {
+        let Some(l) = v.limit.as_ref().filter(|l| l.reset) else { continue };
+        let Some(at) = l.resets_at.as_deref().and_then(|t| t.parse::<Timestamp>().ok()) else { continue };
+        if i.now.timestamp().duration_since(at) > LIMIT_RESET_STALE {
+            continue; // over long ago; nobody is waiting for it
+        }
+        let title = format!("{} limit has reset: {}", v.provider.label(), v.project);
+        out.push((format!("limit-reset:{}:{at}", v.id), notice(title, "Open Jharoka and press Continue to pick up where it stopped.".into(), &v.project, &v.id)));
     }
 }
 
@@ -192,10 +209,29 @@ mod tests {
     }
 
     #[test]
+    fn a_reset_limit_pings_once_and_not_when_it_is_old_or_still_closed() {
+        let v = |reset: &str, done: bool| SessionView {
+            id: "s".into(), title: String::new(), project: "web".into(), state: "needs_you", message: String::new(), started: "x".into(), last_active: "x".into(),
+            state_since: None, cost: 0.0, requests: 1, ai_credits: None, model: String::new(), entrypoint: String::new(), provider: Provider::Claude, agents: vec![], agents_running: 0, agents_total: 0, background: 0, has_terminal: false, muted: None, closed: None, can_stop: false,
+            limit: Some(crate::stats::LimitView { kind: "five_hour".into(), resets_at: Some(reset.into()), reset: done }),
+            context_pct: None,
+        };
+        let fresh = [v("2026-06-16T11:00:00Z", true)];
+        let got = run(&AlertSettings::default(), &[], &fresh, &[], &HashSet::new());
+        assert_eq!(got.len(), 1);
+        assert!(got[0].1.title.contains("limit has reset"));
+        let sent = got.into_iter().map(|(k, _)| k).collect();
+        assert!(run(&AlertSettings::default(), &[], &fresh, &[], &sent).is_empty());
+        assert!(run(&AlertSettings::default(), &[], &[v("2026-06-16T13:00:00Z", false)], &[], &HashSet::new()).is_empty());
+        assert!(run(&AlertSettings::default(), &[], &[v("2026-06-15T10:00:00Z", true)], &[], &HashSet::new()).is_empty());
+    }
+
+    #[test]
     fn stuck_only_for_silent_working_sessions() {
         let view = |id: &str, state: &'static str, last: &str| SessionView {
             id: id.into(), title: String::new(), project: "web".into(), state, message: String::new(), started: last.into(), last_active: last.into(),
-            state_since: None, cost: 0.0, requests: 1, ai_credits: None, model: String::new(), entrypoint: String::new(), provider: Provider::Claude, agents: vec![], agents_running: 0, agents_total: 0, background: 0, has_terminal: false, muted: None, closed: None, can_stop: false,
+            state_since: None, cost: 0.0, requests: 1, ai_credits: None, model: String::new(), entrypoint: String::new(), provider: Provider::Claude, agents: vec![], agents_running: 0, agents_total: 0, background: 0, has_terminal: false, muted: None, closed: None, can_stop: false, limit: None,
+            context_pct: None,
         };
         let sessions = [
             view("silent", "working", "2026-06-16T11:30:00Z"),

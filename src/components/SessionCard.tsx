@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { LimitNotice } from "./LimitNotice";
 import { cancelReply, dismissReply, focusSession, markSessionIdle, openSession, sendReply, setMute, stopSession, type PermissionMode, type Reply, type Session } from "../api";
 import { credits, creditsHint, creditValue, money, since } from "../format";
 import { StatusBadge } from "./StatusBadge";
@@ -158,7 +159,8 @@ export function SessionCard({ s, reply, now, onOpen }: { s: Session; reply?: Rep
           {s.closed ? <ClosedChip closed={s.closed} /> : <span>{timeLabel(s, now)}</span>}
           <AgentChip running={s.agents_running} total={s.agents_total} />
         </p>
-        {s.state === "needs_you" && s.message && <p className="session-message">{s.message}</p>}
+        {s.state === "needs_you" && s.message && !s.limit && <p className="session-message">{s.message}</p>}
+        <LimitNotice s={s} />
         {s.background > 0 && (
           <p className="live-meta"><span><SpinIcon /> {s.background} background command{s.background === 1 ? "" : "s"} still running</span></p>
         )}

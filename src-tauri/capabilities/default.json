@@ -50,6 +50,7 @@
     "allow-toggle-widget",
     "allow-open-session",
     "allow-focus-session",
+    "allow-continue-after-limit",
     "allow-send-reply",
     "allow-cancel-reply",
     "allow-dismiss-reply"

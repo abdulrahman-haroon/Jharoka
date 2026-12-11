@@ -51,6 +51,16 @@ pub struct Request {
     pub ai_credits: Option<f64>,
 }
 
+/// Claude Code's own "You've hit your 5-hour limit" message: a synthetic assistant line that says
+/// which window ran out and when it resets. It is the real signal, unlike a spend-based estimate.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LimitHit {
+    pub at: Timestamp,
+    pub resets_at: Option<Timestamp>,
+    /// "five_hour", "seven_day" or whatever Claude names it.
+    pub kind: String,
+}
+
 /// Where a session lives and how its last reply ended.
 #[derive(Debug, Clone, Default)]
 pub struct SessionMeta {
@@ -68,6 +78,10 @@ pub struct SessionMeta {
     pub provider: Provider,
     /// The agent says the session closed (Copilot's `session.shutdown`). Claude uses the SessionEnd hook.
     pub ended: bool,
+    /// The latest "limit reached" message in the main thread, if any.
+    pub limit_hit: Option<LimitHit>,
+    /// Tokens the latest main-thread request sent to the model (prompt + cached context): how full the context is.
+    pub context_tokens: u64,
 }
 
 /// A sub-agent (Claude Code Task/Agent tool, Copilot subagent) working for a session.
@@ -253,8 +267,42 @@ impl FileData {
         }
     }
 
+    /// A "limit reached" line. Checks the real fields, so a message that only quotes the words
+    /// (this very file, a tool result) doesn't count. Returns whether the line was one.
+    fn ingest_limit(&mut self, line: &str, fallback_session: &str) -> bool {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { return false };
+        if v["type"] != "assistant" || v["isApiErrorMessage"] != true || v["apiError"] != "usage_limit_reached" || v["isSidechain"] == true {
+            return false;
+        }
+        let Some(at) = v["timestamp"].as_str().and_then(|t| t.parse::<Timestamp>().ok()) else { return false };
+        let info = if v["quotaLimits"].is_object() { &v["quotaLimits"] } else { &v["apiErrorParams"]["rate_limit_info"] };
+        let session = v["sessionId"].as_str().unwrap_or(fallback_session).to_string();
+        let meta = self.meta.entry(session).or_default();
+        if meta.cwd.is_empty() {
+            meta.cwd = v["cwd"].as_str().unwrap_or_default().to_string();
+        }
+        if meta.entrypoint.is_empty() {
+            meta.entrypoint = v["entrypoint"].as_str().unwrap_or_default().to_string();
+        }
+        if meta.last_ts.is_none_or(|t| at >= t) {
+            meta.last_ts = Some(at);
+            meta.last_stop = None;
+        }
+        if meta.limit_hit.as_ref().is_none_or(|h| at >= h.at) {
+            meta.limit_hit = Some(LimitHit {
+                at,
+                resets_at: info["resetsAt"].as_i64().and_then(|t| Timestamp::from_second(t).ok()),
+                kind: info["rateLimitType"].as_str().unwrap_or("five_hour").to_string(),
+            });
+        }
+        true
+    }
+
     /// Adds one log line. `fallback_session` is the file stem, used when a line has no sessionId.
     pub fn ingest(&mut self, line: &str, fallback_session: &str) {
+        if line.contains("usage_limit_reached") && self.ingest_limit(line, fallback_session) {
+            return;
+        }
         if ["\"backgroundTaskId\"", "<task-notification>", "\"task_id\""].iter().any(|k| line.contains(k)) {
             self.ingest_background(line, fallback_session);
         }
@@ -298,7 +346,9 @@ impl FileData {
             if meta.last_ts.is_none_or(|t| ts > t) || (Some(ts) == meta.last_ts && m.stop_reason.is_some()) {
                 meta.last_ts = Some(ts);
                 meta.last_stop = m.stop_reason.clone();
-                meta.model = m.model.clone();
+                if !m.model.as_deref().is_some_and(|x| x.starts_with('<')) {
+                    meta.model = m.model.clone(); // "<synthetic>" is an error stand-in, not the model
+                }
             }
         }
 
@@ -317,6 +367,12 @@ impl FileData {
             cache_write_5m: w5,
             cache_write_1h: w1h,
         };
+        if l.is_sidechain != Some(true) && !m.model.as_deref().is_some_and(|x| x.starts_with('<')) {
+            let meta = self.meta.entry(session.clone()).or_default();
+            if meta.last_ts == Some(ts) {
+                meta.context_tokens = t.input + t.cache_read + t.cache_write_5m + t.cache_write_1h;
+            }
+        }
         let model = m.model.unwrap_or_else(|| "unknown".into());
         let fast = u.speed.as_deref() == Some("fast");
         let key = match (&m.id, &l.request_id) {
@@ -699,6 +755,25 @@ pub mod tests {
         d.ingest(r#"{"type":"user","usage":{}}"#, "f");
         assert_eq!(d.titles.get("s9").map(String::as_str), Some("Fix login bug"));
         assert!(d.requests.is_empty());
+    }
+
+    #[test]
+    fn reads_the_limit_message_and_ignores_text_that_only_quotes_it() {
+        let mut d = FileData::default();
+        let hit = r#"{"type":"assistant","isApiErrorMessage":true,"apiError":"usage_limit_reached","error":"rate_limit","timestamp":"2026-06-15T12:30:00Z","sessionId":"s1","cwd":"C:\\code\\demo","quotaLimits":{"status":"rejected","resetsAt":1781526000,"rateLimitType":"five_hour"},"message":{"model":"<synthetic>","usage":{"input_tokens":0,"output_tokens":0}}}"#;
+        d.ingest(&line("m1", "r1", "2026-06-15T12:00:00Z", "claude-opus-5-5", 10, 5), "f");
+        d.ingest(hit, "f");
+        let m = &d.meta["s1"];
+        let h = m.limit_hit.as_ref().unwrap();
+        assert_eq!((h.kind.as_str(), h.resets_at.map(|t| t.as_second())), ("five_hour", Some(1_781_526_000)));
+        assert_eq!(m.model.as_deref(), Some("claude-opus-5-5")); // <synthetic> doesn't replace the model
+        assert_eq!(m.context_tokens, 10); // from the last real request
+        assert_eq!(m.last_ts, Some("2026-06-15T12:30:00Z".parse().unwrap()));
+        // A user message that merely contains the words is not a limit.
+        let mut q = FileData::default();
+        q.ingest(r#"{"type":"user","timestamp":"2026-06-15T12:00:00Z","sessionId":"s2","message":{"content":"what is usage_limit_reached"}}"#, "f");
+        q.ingest(r#"{"type":"assistant","isApiErrorMessage":false,"apiError":"usage_limit_reached","timestamp":"2026-06-15T12:00:00Z","sessionId":"s2"}"#, "f");
+        assert!(q.meta.get("s2").is_none_or(|m| m.limit_hit.is_none()));
     }
 
     #[test]

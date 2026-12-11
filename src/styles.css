@@ -1411,3 +1411,23 @@ select.mute { appearance: none; -webkit-appearance: none; width: auto; padding-r
 .start-preview > :not(summary) { margin: 0 22px 18px; }
 .start .start-preview-text { width: calc(100% - 44px); box-sizing: border-box; font-family: var(--mono); font-size: 11.5px; line-height: 1.5; max-height: 260px; }
 
+/* ---------- Usage limit notice ---------- */
+.limit-note { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; padding: 9px 12px; border-radius: var(--radius-sm); background: var(--needs-soft); color: var(--ink); font-size: 13px; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--needs) 35%, transparent); }
+.limit-note > svg { color: var(--needs); flex: none; }
+.limit-text { flex: 1; min-width: 0; font-weight: 600; }
+.limit-when { font-weight: 450; color: var(--ink-2); }
+.limit-ready { background: var(--done-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--done) 40%, transparent); }
+.limit-ready > svg { color: var(--done); }
+.limit-go { padding: 4px 12px; font-size: 12.5px; }
+.limit-err { flex-basis: 100%; color: var(--error); font-size: 12px; }
+.limit-compact { margin: 0 12px 10px 36px; padding: 6px 10px; font-size: 12px; }
+.limit-compact .limit-go { padding: 3px 10px; font-size: 12px; }
+
+/* ---------- Context meter ---------- */
+.wv-ctx { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 11px; padding: 0 6px; border-radius: 999px; box-shadow: inset 0 0 0 1px var(--border); }
+.wv-ctx-mid { color: var(--needs); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--needs) 45%, transparent); }
+.wv-ctx-high { color: var(--up); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--up) 55%, transparent); }
+.ctx-mid { color: var(--needs) !important; }
+.ctx-high { color: var(--up) !important; }
+.sp-ctx-tip { margin: 0; padding: 9px 12px; border-radius: 10px; background: var(--needs-soft); color: var(--ink-2); font-size: 12.5px; line-height: 1.5; }
+

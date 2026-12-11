@@ -62,6 +62,39 @@ pub fn claude(snapshot: &str, now: Timestamp) -> Vec<PlanLimit> {
     out
 }
 
+/// Claude's own "limit reached" messages beat any number from the status line or an estimate while
+/// their window is still open: that window is at 100%, and the log says when it resets.
+pub fn apply_hits<'a>(limits: &mut Vec<PlanLimit>, hits: impl Iterator<Item = &'a crate::logs::LimitHit>, now: Timestamp) {
+    let mut newest: Vec<&crate::logs::LimitHit> = Vec::new();
+    for h in hits.filter(|h| h.resets_at.is_some_and(|t| t > now)) {
+        match newest.iter_mut().find(|n| n.kind == h.kind) {
+            Some(slot) if h.at > slot.at => *slot = h,
+            Some(_) => {}
+            None => newest.push(h),
+        }
+    }
+    for h in newest {
+        let window = match h.kind.as_str() {
+            "five_hour" => "5-hour",
+            "seven_day" => "Weekly",
+            _ => continue,
+        };
+        let limit = PlanLimit {
+            provider: Provider::Claude,
+            window: window.into(),
+            used_percent: 100.0,
+            resets_at: h.resets_at.map(|t| t.to_string()),
+            detail: Some("Limit reached".into()),
+            as_of: Some(h.at.to_string()),
+            estimate: false,
+        };
+        match limits.iter_mut().find(|l| l.provider == Provider::Claude && l.window == window) {
+            Some(slot) => *slot = limit,
+            None => limits.push(limit),
+        }
+    }
+}
+
 /// One limit per agent and window: when two sources report the same one, the later in the list wins
 /// (the status line is added after the logs, so its number is the newer).
 pub fn one_per_window(limits: Vec<PlanLimit>) -> Vec<PlanLimit> {
@@ -221,6 +254,21 @@ mod tests {
 
     fn ts(s: &str) -> Timestamp {
         s.parse().unwrap()
+    }
+
+    #[test]
+    fn a_limit_message_pins_its_window_at_100_until_it_resets() {
+        use crate::logs::LimitHit;
+        let now: Timestamp = "2026-06-15T12:00:00Z".parse().unwrap();
+        let reset: Timestamp = "2026-06-15T14:00:00Z".parse().unwrap();
+        let hit = LimitHit { at: now, resets_at: Some(reset), kind: "five_hour".into() };
+        let mut l = vec![PlanLimit { provider: Provider::Claude, window: "5-hour".into(), used_percent: 66.0, resets_at: None, detail: None, as_of: None, estimate: true }];
+        apply_hits(&mut l, [&hit].into_iter(), now);
+        assert_eq!((l.len(), l[0].used_percent, l[0].estimate), (1, 100.0, false));
+        assert_eq!(l[0].resets_at.as_deref(), Some("2026-06-15T14:00:00Z"));
+        let mut after = vec![];
+        apply_hits(&mut after, [&hit].into_iter(), reset); // window over: nothing is pinned
+        assert!(after.is_empty());
     }
 
     #[test]

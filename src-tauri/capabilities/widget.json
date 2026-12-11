@@ -8,6 +8,7 @@
     "allow-toggle-widget",
     "allow-open-dashboard",
     "allow-focus-session",
+    "allow-continue-after-limit",
     "allow-last-reply",
     "allow-set-sound",
     "allow-set-mute",

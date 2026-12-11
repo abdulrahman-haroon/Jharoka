@@ -517,6 +517,23 @@ async fn open_session(app: AppHandle, id: String) -> Result<(), String> {
     .await
 }
 
+/// Resumes a session that stopped on a usage limit, once the limit's window is over. The UI sends
+/// only the id; whether the session really stopped on a limit, and whether it has reset, is
+/// checked here from the log. The message is fixed and the permission mode is the plain default.
+#[tauri::command]
+async fn continue_after_limit(app: AppHandle, id: String) -> Result<(), String> {
+    blocking(app, move |s| {
+        let (m, _) = session_info(s, &id)?;
+        let hit = m.limit_hit.as_ref().filter(|h| m.last_ts.is_none_or(|t| h.at >= t)).ok_or("This session didn't stop on a usage limit.")?;
+        if hit.resets_at.is_some_and(|t| t > Timestamp::now()) {
+            return Err("The limit hasn't reset yet.".into());
+        }
+        mark_checked(s, &id);
+        actions::start_reply(&s.replies, &id, &m.cwd, m.model.as_deref(), "Continue where you left off.", "default")
+    })
+    .await
+}
+
 /// Brings up the session's project where it lives (VS Code, or the Visual Studio window), for any
 /// agent (widget row click, Codex/Copilot cards). The folder comes from our log index, never from the UI.
 #[tauri::command]
@@ -577,6 +594,7 @@ fn build_dashboard(state: &AppState) -> Result<stats::Dashboard, String> {
     if !d.limits.iter().any(|l| l.provider == logs::Provider::Claude) {
         d.limits.extend(limits::claude_estimate(cache.requests(), &cal, now.timestamp()));
     }
+    limits::apply_hits(&mut d.limits, cache.meta().values().filter_map(|m| m.limit_hit.as_ref()), now.timestamp());
     d.claude_calibrated = cal.five_hour_usd > 0.0 || cal.weekly_usd > 0.0;
     d.claude_status = std::fs::read_to_string(state.claude_limits_path.with_file_name("claude-statusline-seen.json"))
         .ok()
@@ -1537,6 +1555,7 @@ pub fn run() {
             open_dashboard,
             open_session,
             focus_session,
+            continue_after_limit,
             send_reply,
             cancel_reply,
             dismiss_reply

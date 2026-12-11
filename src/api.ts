@@ -200,6 +200,7 @@ export const setSound = (enabled: boolean) => invoke<boolean>("set_sound", { ena
 export const markAllChecked = () => invoke("mark_all_checked");
 export const openSession = (id: string) => invoke("open_session", { id });
 /** Project folder in VS Code (brings an open window forward). Any agent; never starts one. */
+export const continueAfterLimit = (id: string) => invoke("continue_after_limit", { id });
 export const focusSession = (id: string) => invoke("focus_session", { id });
 export const sendReply = (id: string, message: string, mode: PermissionMode) => invoke("send_reply", { id, message, mode });
 export const cancelReply = (id: string) => invoke("cancel_reply", { id });

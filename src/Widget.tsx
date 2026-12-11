@@ -9,6 +9,7 @@ import { ApprovalCard } from "./components/ApprovalCard";
 import { PlanUsage } from "./components/PlanUsage";
 import { Logo } from "./components/Logo";
 import { ClosedChip, MuteControl } from "./components/SessionCard";
+import { LimitNotice } from "./components/LimitNotice";
 
 const COMPACT_KEY = "agentpulse.widgetCompact";
 const WIDENED_KEY = "agentpulse.widgetWidened";
@@ -362,6 +363,7 @@ ${s.title}`) && <span className="wv-meta"><span>started {CLOCK.format(new Date(s
                               </button>
                             )}
                           </div>
+                          <LimitNotice s={s} compact onDone={reload} />
                           {failed?.id === s.id && <p className="w-err" role="alert">{failed.error}</p>}
                           {peeked?.id === s.id && (
                             <div className="w-peek" role="region" aria-label="Last output" aria-live="polite">
