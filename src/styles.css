@@ -515,7 +515,8 @@ button:disabled { opacity: 0.5; cursor: default; filter: none; }
 .graph-tools button { min-width: 30px; height: 28px; padding: 0 8px; border: 0; border-radius: 7px; background: transparent; color: var(--ink-2); font-weight: 650; }
 .graph-tools button:hover { background: var(--card-3); color: var(--ink); }
 .graph-legend { position: absolute; left: 12px; bottom: 12px; padding: 6px 10px; border-radius: 10px; background: color-mix(in srgb, var(--card) 88%, transparent); border: 1px solid var(--border); display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 11.5px; color: var(--muted); }
-.g-link { stroke: var(--axis); stroke-width: 1.2; vector-effect: non-scaling-stroke; opacity: 0.8; }
+/* Ink-based so the lines show on both the dark and the light background. */
+.g-link { stroke: color-mix(in srgb, var(--ink) 34%, transparent); stroke-width: 1.4; vector-effect: non-scaling-stroke; opacity: 1; }
 .g-link.g-lit { stroke: var(--accent); stroke-width: 2; opacity: 1; }
 .g-node { cursor: pointer; outline: none; }
 .g-node .g-dot { vector-effect: non-scaling-stroke; stroke: var(--card); stroke-width: 2.5; transition: opacity 0.12s; }
