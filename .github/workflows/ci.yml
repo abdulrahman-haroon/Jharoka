@@ -61,7 +61,7 @@ jobs:
         run: cargo test --manifest-path src-tauri/Cargo.toml
 
       - name: Install cargo-audit
-        run: cargo install cargo-audit --locked
+        run: cargo install cargo-audit --locked --force
 
       - name: Audit Rust dependencies
         run: cargo audit --file src-tauri/Cargo.lock
