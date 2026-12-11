@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-bakeoff-finish"
+description = "Enables the bakeoff_finish command without any pre-configured scope."
+commands.allow = ["bakeoff_finish"]
+
+[[permission]]
+identifier = "deny-bakeoff-finish"
+description = "Denies the bakeoff_finish command without any pre-configured scope."
+commands.deny = ["bakeoff_finish"]

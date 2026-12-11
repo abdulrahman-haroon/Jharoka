@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-bakeoff-list"
+description = "Enables the bakeoff_list command without any pre-configured scope."
+commands.allow = ["bakeoff_list"]
+
+[[permission]]
+identifier = "deny-bakeoff-list"
+description = "Denies the bakeoff_list command without any pre-configured scope."
+commands.deny = ["bakeoff_list"]

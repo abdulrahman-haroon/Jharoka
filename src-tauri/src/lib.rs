@@ -1,5 +1,6 @@
 mod actions;
 mod alerts;
+mod bakeoff;
 mod blueprint;
 mod codex;
 mod copilot;
@@ -69,6 +70,8 @@ struct AppState {
     mutes_path: PathBuf,
     /// Saved conversation copies ("Keep history").
     saved_dir: PathBuf,
+    /// Bake-offs the user started (one task, several agents, one git worktree each).
+    bakeoff_path: PathBuf,
 }
 
 /// The user's own session names win over the agent's titles, everywhere titles are shown.
@@ -513,6 +516,203 @@ async fn open_session(app: AppHandle, id: String) -> Result<(), String> {
         let (m, running) = session_info(s, &id)?;
         mark_checked(s, &id);
         actions::open_session(&id, &m.cwd, &m.entrypoint, running)
+    })
+    .await
+}
+
+/// Starts one task in several agents at once, each in its own git worktree on its own branch.
+/// The UI sends a project name, the task and the agents; the folder comes from our log index and
+/// must be a git repository with nothing uncommitted, so every agent starts from the same code.
+#[tauri::command]
+async fn bakeoff_start(app: AppHandle, project: String, task: String, agents: Vec<actions::StartAgent>) -> Result<bakeoff::Bakeoff, String> {
+    blocking(app, move |state| {
+        let mut chosen: Vec<actions::StartAgent> = Vec::new();
+        for a in agents {
+            if !chosen.contains(&a) {
+                chosen.push(a);
+            }
+        }
+        if !(2..=3).contains(&chosen.len()) {
+            return Err("Pick two or three agents to compare.".into());
+        }
+        let brief = starter::task_brief(&task)?;
+        let folder = project_folder(state, &project)?.ok_or("This project's folder is unknown.")?;
+        let dir = starter::existing_dir(&folder)?;
+        let dir_text = dir.to_string_lossy().into_owned();
+        let top = actions::git_in(&dir_text, &["rev-parse", "--show-toplevel"]).map_err(|_| "This project isn't a git repository.".to_string())?;
+        let repo = starter::existing_dir(top.trim())?;
+        let repo_text = repo.to_string_lossy().into_owned();
+        if !actions::git_in(&repo_text, &["status", "--porcelain"])?.trim().is_empty() {
+            return Err("This project has uncommitted changes. Commit or stash them first, so every agent starts from the same code.".into());
+        }
+        let base = actions::git_in(&repo_text, &["rev-parse", "HEAD"]).map_err(|_| "This repository has no commit yet.".to_string())?.trim().to_string();
+        let exes = chosen.iter().map(|a| actions::agent_available(*a)).collect::<Result<Vec<_>, _>>()?;
+
+        let id = bakeoff::new_id();
+        let mut runs: Vec<bakeoff::Run> = Vec::new();
+        let mut failures: Vec<String> = Vec::new();
+        for (agent, exe) in chosen.iter().zip(&exes) {
+            let (branch, path) = bakeoff::run_names(&repo, &id, agent.id());
+            let path_text = path.to_string_lossy().into_owned();
+            let started = actions::git_in(&repo_text, &["worktree", "add", "-q", "-b", &branch, &path_text, &base])
+                .and_then(|_| starter::prepare_as(&path, bakeoff::TASK_FILE, &brief))
+                .and_then(|_| actions::start_agent(*agent, exe, &path, bakeoff::TASK_LAUNCH_LINE));
+            match started {
+                Ok(()) => runs.push(bakeoff::Run { agent: agent.id().into(), branch, path: path_text }),
+                Err(e) => {
+                    let _ = actions::git_in(&repo_text, &["worktree", "remove", "--force", &path_text]);
+                    let _ = actions::git_in(&repo_text, &["branch", "-D", &branch]);
+                    failures.push(format!("{}: {e}", agent.id()));
+                }
+            }
+        }
+        if runs.is_empty() {
+            return Err(failures.join("; "));
+        }
+        let b = bakeoff::Bakeoff {
+            id,
+            task: task.trim().chars().take(120).collect(),
+            repo: repo_text,
+            base,
+            created: Timestamp::now().to_string(),
+            runs,
+            kept: None,
+        };
+        let mut all = bakeoff::load(&state.bakeoff_path);
+        all.insert(0, b.clone());
+        bakeoff::save(&state.bakeoff_path, &all)?;
+        Ok(b)
+    })
+    .await
+}
+
+#[derive(serde::Serialize)]
+struct RunView {
+    agent: String,
+    branch: String,
+    path: String,
+    exists: bool,
+    /// working | needs_you | done | idle | "" (no session found yet)
+    state: String,
+    sessions: usize,
+    cost: f64,
+    credits: Option<f64>,
+    active_secs: i64,
+    requests: u64,
+    files: u32,
+    insertions: u32,
+    deletions: u32,
+}
+
+#[derive(serde::Serialize)]
+struct BakeoffView {
+    #[serde(flatten)]
+    record: bakeoff::Bakeoff,
+    runs_view: Vec<RunView>,
+}
+
+fn same_dir(a: &str, b: &str) -> bool {
+    let n = |s: &str| s.replace('\\', "/").trim_end_matches('/').to_lowercase();
+    n(a) == n(b)
+}
+
+/// Every bake-off with, per run: the agent's state, spend and time (from its sessions in that
+/// worktree) and how much its code differs from the starting commit.
+#[tauri::command]
+async fn bakeoff_list(app: AppHandle) -> Result<Vec<BakeoffView>, String> {
+    blocking(app, |state| {
+        let all = bakeoff::load(&state.bakeoff_path);
+        if all.is_empty() {
+            return Ok(vec![]);
+        }
+        let rows = all_sessions(state)?;
+        let cwds: Vec<(String, String)> = state.cache.lock().map_err(|e| e.to_string())?.meta().iter().map(|(id, m)| (id.to_string(), m.cwd.clone())).collect();
+        let states = state.states.lock().map_err(|e| e.to_string())?.clone();
+        Ok(all
+            .into_iter()
+            .map(|b| {
+                let runs_view = b
+                    .runs
+                    .iter()
+                    .map(|r| {
+                        let ids: Vec<&str> = cwds.iter().filter(|(_, c)| same_dir(c, &r.path)).map(|(id, _)| id.as_str()).collect();
+                        let mine: Vec<&stats::SessionRow> = rows.iter().filter(|x| ids.contains(&x.id.as_str())).collect();
+                        let live = ids.iter().filter_map(|id| states.get(*id)).copied();
+                        let st = ["needs_you", "working", "done", "idle"].into_iter().find(|w| live.clone().any(|s| s == *w)).unwrap_or("");
+                        let exists = std::path::Path::new(&r.path).is_dir();
+                        let (files, insertions, deletions) = if exists { bakeoff::parse_shortstat(&actions::git_in(&r.path, &["diff", "--shortstat", &b.base]).unwrap_or_default()) } else { (0, 0, 0) };
+                        RunView {
+                            agent: r.agent.clone(),
+                            branch: r.branch.clone(),
+                            path: r.path.clone(),
+                            exists,
+                            state: st.into(),
+                            sessions: mine.len(),
+                            cost: mine.iter().filter(|x| x.provider != Provider::Copilot).map(|x| x.cost).sum(),
+                            credits: mine.iter().filter_map(|x| x.ai_credits.as_ref().map(|c| c.used)).reduce(|a, c| a + c),
+                            active_secs: mine.iter().map(|x| x.active_secs).sum(),
+                            requests: mine.iter().map(|x| x.requests).sum(),
+                            files,
+                            insertions,
+                            deletions,
+                        }
+                    })
+                    .collect();
+                BakeoffView { record: b, runs_view }
+            })
+            .collect())
+    })
+    .await
+}
+
+/// Opens one run's folder in VS Code. The folder is looked up from our own record by id and agent.
+#[tauri::command]
+async fn bakeoff_open(app: AppHandle, id: String, agent: String) -> Result<(), String> {
+    blocking(app, move |state| {
+        let all = bakeoff::load(&state.bakeoff_path);
+        let b = all.iter().find(|b| b.id == id).ok_or("Unknown comparison.")?;
+        let r = b.runs.iter().find(|r| r.agent == agent && bakeoff::removable(b, r)).ok_or("Unknown run.")?;
+        actions::open_folder_in_vscode(&r.path)
+    })
+    .await
+}
+
+/// Keeps one run's branch and removes the others (folders and branches); or, with no agent, all of
+/// them. Only folders and branches this feature created, by name, are ever removed. Work in a
+/// removed folder that was never committed is lost, which is why the UI asks first.
+#[tauri::command]
+async fn bakeoff_finish(app: AppHandle, id: String, keep: Option<String>) -> Result<String, String> {
+    blocking(app, move |state| {
+        let mut all = bakeoff::load(&state.bakeoff_path);
+        let at = all.iter().position(|b| b.id == id).ok_or("Unknown comparison.")?;
+        let b = all[at].clone();
+        if let Some(k) = &keep {
+            if !b.runs.iter().any(|r| &r.agent == k) {
+                return Err("Unknown run.".into());
+            }
+        }
+        for r in b.runs.iter().filter(|r| keep.as_deref() != Some(r.agent.as_str())) {
+            if !bakeoff::removable(&b, r) {
+                continue;
+            }
+            let _ = actions::git_in(&b.repo, &["worktree", "remove", "--force", &r.path]);
+            let _ = actions::git_in(&b.repo, &["branch", "-D", &r.branch]);
+        }
+        let _ = actions::git_in(&b.repo, &["worktree", "prune"]);
+        let message = match &keep {
+            Some(k) => {
+                let r = b.runs.iter().find(|r| &r.agent == k).ok_or("Unknown run.")?;
+                all[at].kept = Some(k.clone());
+                all[at].runs.retain(|x| &x.agent == k);
+                format!("git -C \"{}\" merge --no-ff {}", b.repo, r.branch)
+            }
+            None => {
+                all.remove(at);
+                String::new()
+            }
+        };
+        bakeoff::save(&state.bakeoff_path, &all)?;
+        Ok(message)
     })
     .await
 }
@@ -1593,6 +1793,10 @@ pub fn run() {
             focus_session,
             continue_after_limit,
             session_diff,
+            bakeoff_start,
+            bakeoff_list,
+            bakeoff_open,
+            bakeoff_finish,
             mark_session_checked,
             shortcuts,
             send_reply,
@@ -1646,6 +1850,7 @@ pub fn run() {
                 organize: Mutex::new(library::load(&data.join("organize.json"))),
                 organize_path: data.join("organize.json"),
                 saved_dir: data.join("saved"),
+                bakeoff_path: data.join("bakeoffs.json"),
             });
             if !std::env::args().any(|a| a == MINIMIZED_FLAG) {
                 show_main(app.handle());

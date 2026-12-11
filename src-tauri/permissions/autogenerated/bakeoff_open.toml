@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-bakeoff-open"
+description = "Enables the bakeoff_open command without any pre-configured scope."
+commands.allow = ["bakeoff_open"]
+
+[[permission]]
+identifier = "deny-bakeoff-open"
+description = "Denies the bakeoff_open command without any pre-configured scope."
+commands.deny = ["bakeoff_open"]

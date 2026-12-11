@@ -467,6 +467,14 @@ impl StartAgent {
         }
     }
 
+    pub fn id(self) -> &'static str {
+        match self {
+            StartAgent::Claude => "claude",
+            StartAgent::Codex => "codex",
+            StartAgent::Copilot => "copilot",
+        }
+    }
+
     fn args(self, line: &'static str) -> Vec<&'static str> {
         match self {
             StartAgent::Copilot => vec!["-i", line],
@@ -585,6 +593,26 @@ pub fn run_gh_as(args: &[&str], token: Option<&str>) -> Result<String, String> {
     } else {
         Err(stderr.lines().next().unwrap_or("gh failed").chars().take(200).collect())
     }
+}
+
+/// Runs git with arguments written in our own code, in a folder we already checked. Output and
+/// time are capped; repository-configured helpers (fsmonitor) are off.
+pub fn git_in(dir: &str, args: &[&str]) -> Result<String, String> {
+    let git = find_on_path(if cfg!(windows) { &["git.exe"] } else { &["git"] }).ok_or("Git isn't installed.")?;
+    let mut full = vec!["-C", dir, "-c", "core.fsmonitor=false", "-c", "core.quotepath=off"];
+    full.extend_from_slice(args);
+    let (ok, out, err) = capture(&git, &full, None, std::time::Duration::from_secs(60))?;
+    if ok { Ok(out) } else { Err(err.lines().next().unwrap_or("git failed").chars().take(300).collect()) }
+}
+
+/// Opens a folder in VS Code (the bake-off's worktrees have no session to open yet).
+pub fn open_folder_in_vscode(dir: &str) -> Result<(), String> {
+    let dir = existing_dir(dir)?;
+    let code = find_code().ok_or("Couldn't find VS Code (the `code` command isn't on PATH or in its usual install folders).")?;
+    let mut cmd = command(&code);
+    cmd.arg(dir.as_os_str());
+    allow_foreground();
+    flags(&mut cmd, CREATE_NO_WINDOW).status().map(|_| ()).map_err(|e| e.to_string())
 }
 
 /// What changed in a project's working tree, for the review screen. Read-only.
@@ -891,6 +919,36 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(c.stat.contains("a.txt") && c.patch.contains("+two") && !c.truncated);
         assert_eq!(c.untracked, vec!["b.txt".to_string()]);
+    }
+
+    #[test]
+    fn a_bakeoff_worktree_starts_from_the_base_shows_its_own_changes_and_goes_away() {
+        if find_on_path(if cfg!(windows) { &["git.exe"] } else { &["git"] }).is_none() {
+            return;
+        }
+        let root = std::env::temp_dir().join(format!("jharoka-wt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let repo = root.join("shop");
+        std::fs::create_dir_all(&repo).unwrap();
+        let r = repo.to_string_lossy().into_owned();
+        let g = |args: &[&str]| git_in(&r, &["-c", "user.name=t", "-c", "user.email=t@example.com"].iter().chain(args).copied().collect::<Vec<_>>().as_slice()).unwrap();
+        g(&["init", "-q"]);
+        std::fs::write(repo.join("a.txt"), "one\n").unwrap();
+        g(&["add", "."]);
+        g(&["commit", "-q", "-m", "first"]);
+        let base = g(&["rev-parse", "HEAD"]).trim().to_string();
+        let (branch, path) = crate::bakeoff::run_names(&repo, "0a1b2c3d", "claude");
+        let p = path.to_string_lossy().into_owned();
+        g(&["worktree", "add", "-q", "-b", &branch, &p, &base]);
+        assert!(path.join("a.txt").is_file()); // starts from the same code
+        std::fs::write(path.join("a.txt"), "one\ntwo\n").unwrap();
+        let stat = git_in(&p, &["diff", "--shortstat", &base]).unwrap();
+        assert_eq!(crate::bakeoff::parse_shortstat(&stat), (1, 1, 0));
+        assert_eq!(std::fs::read_to_string(repo.join("a.txt")).unwrap(), "one\n"); // the original is untouched
+        git_in(&r, &["worktree", "remove", "--force", &p]).unwrap();
+        git_in(&r, &["branch", "-D", &branch]).unwrap();
+        assert!(!path.exists());
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

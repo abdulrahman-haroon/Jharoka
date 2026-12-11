@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { autoCheckEnabled, backgroundTasks, checkUpdate, hookStatus, toggleWidget, useDashboard, type BackgroundTask, type HookStatus, type UpdateInfo } from "./api";
-import { ChartIcon, CheckIcon, InboxIcon, ReportIcon, PrIcon, ListIcon, FolderIcon, GraphIcon, PinIcon, PulseIcon, RefreshIcon, SlidersIcon, SparkIcon, PlusIcon, SpinIcon } from "./components/Icons";
+import { ChartIcon, CheckIcon, InboxIcon, ReportIcon, CompareIcon, PrIcon, ListIcon, FolderIcon, GraphIcon, PinIcon, PulseIcon, RefreshIcon, SlidersIcon, SparkIcon, PlusIcon, SpinIcon } from "./components/Icons";
 import { Logo } from "./components/Logo";
 import { SessionsView } from "./views/SessionsView";
 import { ProjectsView } from "./views/ProjectsView";
@@ -15,6 +15,7 @@ import { SetupView } from "./views/SetupView";
 import { RecapView } from "./views/RecapView";
 import { ReportView } from "./views/ReportView";
 import { ReviewView } from "./views/ReviewView";
+import { CompareView } from "./views/CompareView";
 import { StartView } from "./views/StartView";
 import { UpdatesCard } from "./components/UpdatesCard";
 import { HomeView } from "./views/HomeView";
@@ -26,6 +27,7 @@ const PAGES = [
   { id: "sessions", group: "Watch", label: "Sessions", icon: <ListIcon />, subtitle: "Find, organize and hand off your conversations" },
   { id: "recap", group: "Watch", label: "Recap", icon: <CheckIcon size={18} />, subtitle: "What got done on a day, and how long it waited for you" },
   { id: "start", group: "Build", label: "New project", icon: <PlusIcon />, subtitle: "Describe an idea; your agent researches, proposes and sets up the repo" },
+  { id: "compare", group: "Build", label: "Compare", icon: <CompareIcon />, subtitle: "Give one task to several agents and keep the best result" },
   { id: "projects", group: "Build", label: "Projects", icon: <FolderIcon />, subtitle: "Every agent's work, grouped by project" },
   { id: "graph", group: "Build", label: "Graph", icon: <GraphIcon />, subtitle: "Projects, sessions and sub-agents, connected" },
   { id: "insights", group: "Analyze", label: "Insights", icon: <SparkIcon />, subtitle: "What today is costing, and where it goes" },
@@ -179,6 +181,8 @@ export default function Dashboard() {
           <StartView />
         ) : page === "github" ? (
           <GithubView />
+        ) : page === "compare" ? (
+          <CompareView data={data} />
         ) : page === "recap" ? (
           <RecapView />
         ) : page === "report" ? (
