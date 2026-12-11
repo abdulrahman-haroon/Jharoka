@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.8.0
+
+- **Usage limits:** When Claude Code stops on its 5-hour or weekly limit, Jharoka now says so: the session shows the real reset time, the plan bar reads 100%, and you get an alert when the limit resets, with a Continue button to pick up where it stopped.
+- **Review:** A new screen that walks through finished sessions one at a time, with the agent's last message and a read-only git diff. Keys: J/K to move, C to mark checked, O to open.
+- **Compare:** Give one task to two or three agents, each in its own git worktree, then compare what they changed, spent and how long they took, and keep the best one.
+- **Report:** Hours, requests and spend per project for any period, with an optional hourly rate, CSV download and print or save as PDF.
+- **Context meter:** Sessions show how full the model's context is, with a hint to start fresh from a summary when it gets high.
+- **Keyboard shortcuts:** Settings now lists every shortcut and whether each could be registered.
+- **Calmer design:** The floating widget uses flat rows and one status dot, the session page has a stat strip and inline rename and notes, and graph lines now show in the light theme.
+- **New project:** Add limits and must-haves, preview the exact prompt your agent receives, and see where the agent waits for your approval.
+
 ## 0.7.1
 
 - **Floating widget:** Show or hide plan usage in widget options; plan tiles no longer have a separate collapse control.
