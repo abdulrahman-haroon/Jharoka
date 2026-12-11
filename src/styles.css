@@ -1423,6 +1423,14 @@ select.mute { appearance: none; -webkit-appearance: none; width: auto; padding-r
 .limit-compact { margin: 0 12px 10px 36px; padding: 6px 10px; font-size: 12px; }
 .limit-compact .limit-go { padding: 3px 10px; font-size: 12px; }
 
+/* ---------- Keyboard shortcuts card ---------- */
+.keys { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; }
+.keys li { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 9px 0; border-top: 1px solid var(--border); font-size: 13.5px; }
+.keys li:first-child { border-top: 0; }
+.keys kbd { font-family: var(--mono); font-size: 12px; padding: 3px 8px; border-radius: 7px; background: var(--card-3); box-shadow: inset 0 -1px 0 var(--border-strong); color: var(--ink); white-space: nowrap; }
+.keys-sub { margin: 20px 0 0; font-size: 12px; font-weight: 650; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.key-warn { color: var(--needs); font-size: 12.5px; }
+
 /* ---------- Context meter ---------- */
 .wv-ctx { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 11px; padding: 0 6px; border-radius: 999px; box-shadow: inset 0 0 0 1px var(--border); }
 .wv-ctx-mid { color: var(--needs); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--needs) 45%, transparent); }

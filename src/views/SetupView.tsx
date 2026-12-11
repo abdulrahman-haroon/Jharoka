@@ -8,6 +8,7 @@ import { PhoneCard } from "../components/PhoneCard";
 import { ApprovalsSettingsCard } from "../components/ApprovalsSettingsCard";
 import { SoundCard } from "../components/SoundCard";
 import { AlertsCard } from "../components/AlertsCard";
+import { ShortcutsCard } from "../components/ShortcutsCard";
 import { PlanLimitsCard } from "../components/PlanLimitsCard";
 import { ProviderTag } from "../components/Agents";
 import { GithubCard } from "../components/GithubCard";
@@ -166,6 +167,7 @@ export function SetupView({ initialTab = "general", status, setStatus, recheck, 
       </section>}
 
       {tab === "general" && <AppearanceCard />}
+      {tab === "general" && <ShortcutsCard />}
 
       {tab === "general" && <section className="card">
         <div className="card-head">

@@ -201,6 +201,8 @@ export const markAllChecked = () => invoke("mark_all_checked");
 export const openSession = (id: string) => invoke("open_session", { id });
 /** Project folder in VS Code (brings an open window forward). Any agent; never starts one. */
 export const continueAfterLimit = (id: string) => invoke("continue_after_limit", { id });
+export type ShortcutInfo = { action: string; keys: string; active: boolean };
+export const shortcuts = () => invoke<ShortcutInfo[]>("shortcuts");
 export const focusSession = (id: string) => invoke("focus_session", { id });
 export const sendReply = (id: string, message: string, mode: PermissionMode) => invoke("send_reply", { id, message, mode });
 export const cancelReply = (id: string) => invoke("cancel_reply", { id });

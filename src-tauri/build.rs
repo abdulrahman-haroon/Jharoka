@@ -53,6 +53,7 @@ fn main() {
         "open_session",
         "focus_session",
         "continue_after_limit",
+        "shortcuts",
         "send_reply",
         "cancel_reply",
         "dismiss_reply",

@@ -517,6 +517,25 @@ async fn open_session(app: AppHandle, id: String) -> Result<(), String> {
     .await
 }
 
+#[derive(serde::Serialize)]
+struct ShortcutInfo {
+    action: &'static str,
+    keys: &'static str,
+    /// Registered with Windows. False when another program already owns the combination.
+    active: bool,
+}
+
+/// The system-wide keyboard shortcuts, for the Settings page.
+#[tauri::command]
+fn shortcuts(app: AppHandle) -> Vec<ShortcutInfo> {
+    use tauri_plugin_global_shortcut::GlobalShortcutExt;
+    let g = app.global_shortcut();
+    vec![
+        ShortcutInfo { action: "Show or hide the floating widget", keys: WIDGET_HOTKEY, active: g.is_registered(WIDGET_HOTKEY) },
+        ShortcutInfo { action: "Jump to the session that is waiting for you", keys: JUMP_HOTKEY, active: g.is_registered(JUMP_HOTKEY) },
+    ]
+}
+
 /// Resumes a session that stopped on a usage limit, once the limit's window is over. The UI sends
 /// only the id; whether the session really stopped on a limit, and whether it has reset, is
 /// checked here from the log. The message is fixed and the permission mode is the plain default.
@@ -1556,6 +1575,7 @@ pub fn run() {
             open_session,
             focus_session,
             continue_after_limit,
+            shortcuts,
             send_reply,
             cancel_reply,
             dismiss_reply

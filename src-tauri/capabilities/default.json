@@ -51,6 +51,7 @@
     "allow-open-session",
     "allow-focus-session",
     "allow-continue-after-limit",
+    "allow-shortcuts",
     "allow-send-reply",
     "allow-cancel-reply",
     "allow-dismiss-reply"
