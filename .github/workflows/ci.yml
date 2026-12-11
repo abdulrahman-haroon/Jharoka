@@ -60,9 +60,8 @@ jobs:
       - name: Rust tests
         run: cargo test --manifest-path src-tauri/Cargo.toml
 
-      - uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e # v2.90.10
-        with:
-          tool: cargo-audit
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked
 
       - name: Audit Rust dependencies
         run: cargo audit --file src-tauri/Cargo.lock
