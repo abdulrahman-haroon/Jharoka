@@ -324,8 +324,18 @@ impl Voice {
         }
         let (mut view, mut step) = settled(seq, outcome, projects, started.elapsed().as_millis() as u64, &callbacks.refine, pending);
         if matches!(view.intent, Some(Intent::Unknown { .. })) && view.phase == Phase::Ready {
+            let text = match &view.intent {
+                Some(Intent::Unknown { text }) => text.clone(),
+                _ => String::new(),
+            };
             if context.dictate && context.focused {
                 view = View { dictate: true, confirm: false, choices: Vec::new(), ..view };
+            } else if let (crate::names::Match::Maybe(close), _) = crate::names::find_in_sentence(&text, projects) {
+                let mut ordered: Vec<String> = close.iter().map(|i| projects[*i].clone()).collect();
+                let rest: Vec<String> = projects.iter().filter(|p| !ordered.contains(p)).cloned().collect();
+                ordered.extend(rest);
+                view.suggest = ordered[0].clone();
+                view.choices = ordered;
             } else if let Some(project) = context.project.as_ref().filter(|p| projects.contains(p)) {
                 view.suggest = project.clone();
             }

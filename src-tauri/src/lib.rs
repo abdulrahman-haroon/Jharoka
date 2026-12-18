@@ -18,6 +18,7 @@ mod library;
 mod limits;
 mod logs;
 mod mutes;
+mod names;
 mod piper;
 mod policy;
 mod pricing;

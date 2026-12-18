@@ -196,7 +196,10 @@ pub fn parse(transcript: &str, project_names: &[String]) -> Intent {
     let Some((index, start, end)) = find_project(&ws, &projects) else {
         return match named_anywhere(&ws, &projects) {
             Some(index) => Intent::Run { project: projects[index].0.clone(), prompt: text },
-            None => Intent::Unknown { text },
+            None => match crate::names::find_in_sentence(&text, project_names) {
+                (crate::names::Match::Sure(index), _) => Intent::Run { project: project_names[index].clone(), prompt: text },
+                _ => Intent::Unknown { text },
+            },
         };
     };
     let project = projects[index].0.clone();
@@ -230,6 +233,14 @@ mod tests {
 
     fn run(project: &str, prompt: &str) -> Intent {
         Intent::Run { project: project.into(), prompt: prompt.into() }
+    }
+
+    #[test]
+    fn a_long_sentence_naming_a_project_loosely_still_runs_there() {
+        let all: Vec<String> = ["BudgetTrackerSystem", "AgentPulse", "ExpenseTrackerSystem"].iter().map(|s| s.to_string()).collect();
+        let said = "Okay so what I want you to do is to first ask Claude to open the project of Budget Tracker and add some more graphs in the dashboard";
+        assert_eq!(parse(said, &all), run("BudgetTrackerSystem", said));
+        assert!(matches!(parse("make the charts bigger in the tracker system", &all), Intent::Unknown { .. }));
     }
 
     #[test]
