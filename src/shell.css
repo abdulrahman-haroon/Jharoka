@@ -679,3 +679,31 @@ html, body, #root { height: 100%; overflow: hidden; }
 
 .files-search { width: 100%; box-sizing: border-box; margin: 0 0 8px; padding: 6px 10px; border-radius: 6px; border: 1px solid var(--sh-hair2); background: var(--sh-raise); color: var(--sh-t1); font: inherit; font-size: 12px; }
 .files-search:focus-visible { outline: 2px solid var(--sh-accent); outline-offset: 1px; }
+
+.orbit-eye { display: block; overflow: visible; filter: drop-shadow(0 0 22px color-mix(in srgb, var(--orb-glow, var(--sh-accent)) 32%, transparent)); transition: transform 0.1s ease-out; }
+.orbit-eye-fill { fill: color-mix(in srgb, var(--sh-accent) 7%, #060a0b); }
+.orbit-eye-lid { transform-box: fill-box; transform-origin: center; animation: eye-blink 6s ease-in-out infinite; }
+.orbit-eye-look, .orbit-bars rect, .orbit-iris { transform-box: fill-box; transform-origin: center; }
+.orbit-iris { animation: eye-glow 4.5s ease-in-out infinite; }
+.orbit-core-work .orbit-eye-lid { animation-duration: 4s; }
+.orbit-core-need .orbit-eye-lid { animation-duration: 3s; }
+.orbit-core-need .orbit-iris { filter: drop-shadow(0 0 6px var(--sh-need)); }
+.orbit-core-listening .orbit-eye-lid { animation: none; transform: scaleY(1.08); }
+.orbit-core-listening .orbit-bars rect { animation: eye-bars 0.7s ease-in-out infinite; }
+.orbit-core-listening .orbit-bars rect:nth-child(2) { animation-delay: 0.15s; }
+.orbit-core-listening .orbit-bars rect:nth-child(3) { animation-delay: 0.3s; }
+.orbit-core-working .orbit-eye-lid { animation: none; }
+.orbit-core-working .orbit-eye-look { animation: eye-scan 1.8s ease-in-out infinite; }
+@keyframes eye-blink { 0%, 90%, 100% { transform: scaleY(1); } 94% { transform: scaleY(0.04); } }
+@keyframes eye-glow { 0%, 100% { filter: brightness(1); } 50% { filter: brightness(1.18); } }
+@keyframes eye-bars { 0%, 100% { transform: scaleY(1); } 50% { transform: scaleY(0.55); } }
+@keyframes eye-scan { 0%, 100% { transform: translateX(-16px); } 50% { transform: translateX(16px); } }
+:root[data-motion="reduced"] :is(.orbit-eye-lid, .orbit-eye-look, .orbit-iris, .orbit-bars rect) { animation: none !important; }
+
+.ck-thread { container-type: inline-size; }
+.ck-head { overflow: hidden; }
+.ck-head > * { flex-shrink: 0; }
+.ck-head > .ck-title, .ck-head > .ck-state { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ck-head > .ck-title { min-width: 4ch; }
+@container (max-width: 760px) { .ck-meta { display: none; } }
+@container (max-width: 560px) { .ck-state { display: none; } }

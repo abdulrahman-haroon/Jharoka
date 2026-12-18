@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { decidePermission, taskDecide, voiceClear, voiceConfirm, voiceSubmitText, type AgentTask, type Approval, type Dashboard, type Session } from "../api";
 import { providerName } from "../components/Agents";
 import { CheckIcon, PlusIcon, SpinIcon } from "../components/Icons";
@@ -55,6 +55,42 @@ function Ring({ tone, size }: { tone: Tone; size: number }) {
     <svg className={`orbit-ring orbit-ring-${tone}`} width={size} height={size} aria-hidden="true">
       <circle className="orbit-ring-track" cx={size / 2} cy={size / 2} r={r} />
       <circle className="orbit-ring-arc" cx={size / 2} cy={size / 2} r={r} strokeDasharray={tone === "work" ? `${c * 0.62} ${c * 0.38}` : undefined} />
+    </svg>
+  );
+}
+
+function Eye({ width, level }: { width: number; level: number }) {
+  const id = useId();
+  const lens = "M4 60 A120 120 0 0 1 196 60 A120 120 0 0 1 4 60 Z";
+  return (
+    <svg className="orbit-eye" width={width} height={width * 0.6} viewBox="0 0 200 120" style={{ transform: level > 0 ? `scale(${1 + Math.min(1, level * 4) * 0.06})` : undefined }} aria-hidden="true">
+      <defs>
+        <linearGradient id={`${id}l`} x1="0" y1="10" x2="0" y2="110" gradientUnits="userSpaceOnUse">
+          <stop offset="0" stopColor="#b4fbef" />
+          <stop offset="0.5" stopColor="#5eead4" />
+          <stop offset="1" stopColor="#22c3ae" />
+        </linearGradient>
+        <radialGradient id={`${id}i`} cx="36%" cy="30%" r="78%">
+          <stop offset="0" stopColor="#d9fff8" />
+          <stop offset="0.4" stopColor="#3fe0cc" />
+          <stop offset="1" stopColor="#0b6f68" />
+        </radialGradient>
+        <clipPath id={`${id}c`}><path d={lens} /></clipPath>
+      </defs>
+      <g className="orbit-eye-lid">
+        <path d={lens} className="orbit-eye-fill" />
+        <g clipPath={`url(#${id}c)`}>
+          <g className="orbit-eye-look">
+            <circle className="orbit-iris" cx="100" cy="60" r="34" fill={`url(#${id}i)`} />
+            <g className="orbit-bars" fill="#06211e" fillOpacity="0.72">
+              <rect x="95.5" y="42" width="9" height="36" rx="4.5" />
+              <rect x="80" y="50" width="9" height="20" rx="4.5" />
+              <rect x="111" y="50" width="9" height="20" rx="4.5" />
+            </g>
+          </g>
+        </g>
+        <path d={lens} fill="none" stroke={`url(#${id}l)`} strokeWidth="6" strokeLinejoin="round" />
+      </g>
     </svg>
   );
 }
@@ -176,7 +212,7 @@ export function OrbitHome({ data, tasks, projects, voice, onProject, onTask, onO
   const cx = w / 2;
   const cy = h / 2;
   const reach = Math.max(Math.min(w / 2 - 90, h / 2 - LABEL_ROOM), 120);
-  const orb = Math.round(Math.max(56, Math.min(128, reach * 0.34)));
+  const orb = Math.round(Math.max(72, Math.min(150, reach * 0.4)));
   const rIn = Math.max(reach * 0.62, orb / 2 + 64);
   const R = Math.max(rIn + 72, reach);
   const capIn = Math.max(3, Math.floor((2 * Math.PI * rIn) / 128));
@@ -282,7 +318,7 @@ export function OrbitHome({ data, tasks, projects, voice, onProject, onTask, onO
                   <circle className="orbit-core-track" cx="50" cy="50" r="48" />
                   <circle className="orbit-core-arc" cx="50" cy="50" r="48" pathLength="100" strokeDasharray="14 86" />
                 </svg>
-                <span className="orbit-orb" style={{ width: orb, height: orb, transform: phase === "listening" ? `scale(${1 + Math.min(1, (view?.level ?? 0) * 4) * 0.06})` : undefined }} aria-hidden="true" />
+                <Eye width={orb} level={phase === "listening" ? view?.level ?? 0 : 0} />
                 <span className="sr-only" role="status">{phase === "listening" ? "Listening" : phase === "working" ? "Understanding what you said" : needing ? "Something needs you" : working ? "Agents are working" : "All quiet"}</span>
               </div>
               {nodes.map(({ p, x, y }) => (
