@@ -148,6 +148,12 @@ export function VoiceCard({ voice, save }: Props) {
           </label>
           <p className="field-hint">Off by default. When a sentence isn't a command Jharoka knows, one very short message goes to Claude on your own plan (a fraction of a cent) to work out what you meant. You still confirm before anything runs.</p>
 
+          <label className="check-row">
+            <input type="checkbox" checked={voice.auto_start} onChange={(e) => update({ auto_start: e.target.checked })} />
+            Start spoken tasks without asking
+          </label>
+          <p className="field-hint">Off by default. When on, a task you speak goes straight to the project you are looking at (or the one you name), and continues that project's open chat if there is one. Jharoka keeps working in the background and tells you when it finishes. Edits inside the project still happen on their own; commands and anything outside the folder still wait for your click. Stop, clone and compare always ask first.</p>
+
           {voice.enabled && installed && (
             <div className="voice-test">
               {voice.mode === "toggle" ? (

@@ -72,6 +72,7 @@ struct Context {
     project: Option<String>,
     local: bool,
     dictate: bool,
+    auto: bool,
     /// Jharoka's own window had the keyboard when the key went down.
     focused: bool,
 }
@@ -260,12 +261,24 @@ impl Voice {
     }
 
     fn complete(&self, seq: u64, outcome: Result<String, String>, projects: &[String], started: Instant, callbacks: &Callbacks, pending: Option<&Intent>, context: &Context) {
-        let (mut view, step) = settled(seq, outcome, projects, started.elapsed().as_millis() as u64, &callbacks.refine, pending);
+        let (mut view, mut step) = settled(seq, outcome, projects, started.elapsed().as_millis() as u64, &callbacks.refine, pending);
         if matches!(view.intent, Some(Intent::Unknown { .. })) && view.phase == Phase::Ready {
             if context.dictate && context.focused {
                 view = View { dictate: true, confirm: false, choices: Vec::new(), ..view };
             } else if let Some(project) = context.project.as_ref().filter(|p| projects.contains(p)) {
                 view.suggest = project.clone();
+            }
+        }
+        if context.auto && step == Step::Show && view.phase == Phase::Ready && !view.dictate {
+            let task = match &view.intent {
+                Some(Intent::Run { project, prompt }) => Some((project.clone(), prompt.clone())),
+                Some(Intent::Unknown { text }) if !view.suggest.is_empty() && !text.is_empty() => Some((view.suggest.clone(), text.clone())),
+                _ => None,
+            };
+            if let Some((project, prompt)) = task {
+                let intent = Intent::Run { project, prompt };
+                view.intent = Some(intent.clone());
+                step = Step::Execute(intent);
             }
         }
         {
@@ -327,6 +340,10 @@ impl Voice {
         inner.context.local = local;
     }
 
+    pub fn set_auto_start(&self, on: bool) {
+        self.lock().context.auto = on;
+    }
+
     pub fn set_dictation(&self, on: bool) {
         self.lock().context.dictate = on;
     }
@@ -379,6 +396,31 @@ mod tests {
         let view = voice.view();
         assert!(view.dictate && !view.confirm && view.choices.is_empty());
         assert!(voice.pending().is_none());
+    }
+
+    #[test]
+    fn auto_start_runs_a_spoken_task_in_the_suggested_project_without_asking() {
+        let voice = Voice::default();
+        voice.set_context(Some("web".into()), false);
+        voice.set_auto_start(true);
+        let context = voice.lock().context.clone();
+        voice.complete(1, Ok("fix the login bug".into()), &names(), Instant::now(), &quiet_callbacks(), None, &context);
+        assert_eq!(voice.view().phase, Phase::Working);
+        assert!(voice.pending().is_none());
+        let other = Voice::default();
+        other.set_context(Some("web".into()), false);
+        let context = other.lock().context.clone();
+        other.complete(1, Ok("fix the login bug".into()), &names(), Instant::now(), &quiet_callbacks(), None, &context);
+        assert_eq!(other.view().phase, Phase::Ready);
+    }
+
+    #[test]
+    fn auto_start_never_skips_the_confirm_for_stop_or_clone() {
+        let voice = Voice::default();
+        voice.set_auto_start(true);
+        let context = voice.lock().context.clone();
+        voice.complete(1, Ok("stop Jharoka".into()), &names(), Instant::now(), &quiet_callbacks(), None, &context);
+        assert!(voice.view().confirm);
     }
 
     #[test]

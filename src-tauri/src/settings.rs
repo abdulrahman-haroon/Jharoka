@@ -48,11 +48,13 @@ pub struct VoiceSettings {
     pub mode: String,
     /// Off by default. Unclear sentences go to Claude (the user's own plan) to work out the command.
     pub smart: bool,
+    /// Off by default. A spoken task for a project starts at once, or goes to that project's open chat, with no card to confirm.
+    pub auto_start: bool,
 }
 
 impl Default for VoiceSettings {
     fn default() -> Self {
-        Self { enabled: false, hotkey: "Ctrl+Shift+Alt+Space".into(), model: "fast".into(), mode: "hold".into(), smart: false }
+        Self { enabled: false, hotkey: "Ctrl+Shift+Alt+Space".into(), model: "fast".into(), mode: "hold".into(), smart: false, auto_start: false }
     }
 }
 
@@ -349,7 +351,7 @@ mod tests {
 
     #[test]
     fn the_talk_key_needs_a_modifier_and_a_key() {
-        let voice = |hotkey: &str, model: &str| VoiceSettings { enabled: true, hotkey: hotkey.into(), model: model.into(), mode: "hold".into(), smart: false };
+        let voice = |hotkey: &str, model: &str| VoiceSettings { enabled: true, hotkey: hotkey.into(), model: model.into(), mode: "hold".into(), smart: false, auto_start: false };
         for ok in ["Ctrl+Shift+Alt+Space", "Ctrl+Alt+V", "Alt+F9", "Shift+Ctrl+K"] {
             assert!(validate_voice(&voice(ok, "fast")).is_ok(), "{ok}");
         }

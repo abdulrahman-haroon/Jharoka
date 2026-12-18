@@ -157,6 +157,14 @@ pub fn run_intent(app: &AppHandle, intent: Intent) -> Result<String, String> {
     let state = app.state::<AppState>();
     match intent {
         Intent::Run { project, prompt } => {
+            if state.settings.lock().is_ok_and(|s| s.voice.auto_start) {
+                if let Some(open) = state.tasks.list().into_iter().rev().find(|t| t.status == Status::Idle && t.project == project) {
+                    state.tasks.send(&open.id, &prompt, &[])?;
+                    return Ok(format!("Sent to the open chat in {project}."));
+                }
+                start_task(app, &state, &project, &prompt, None, None, &[])?;
+                return Ok(format!("Started a task in {project}."));
+            }
             start_task(app, &state, &project, &prompt, None, None, &[])?;
             request_nav(&state, Nav { page: "work".into(), project: project.clone(), prompt: String::new() });
             crate::show_main(app);

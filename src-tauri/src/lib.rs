@@ -932,6 +932,7 @@ fn spawn_voice_worker(app: AppHandle, keys: std::sync::mpsc::Receiver<bool>) {
     std::thread::spawn(move || {
         let end = |state: &AppState| {
             let (model, projects) = (state.settings.lock().map(|s| s.voice.model.clone()).unwrap_or_default(), assistant::project_names(state));
+            state.voice.set_auto_start(state.settings.lock().is_ok_and(|s| s.voice.auto_start));
             state.voice.end(state.speech.clone(), model, projects, assistant::callbacks(&app));
         };
         let (mut down, mut last) = (false, std::time::Instant::now());
