@@ -83,6 +83,52 @@ pub fn list(root: &Path, relative: &str) -> Result<Vec<Entry>, String> {
     Ok(entries)
 }
 
+const SKIP_DIRS: [&str; 6] = ["node_modules", "target", "dist", "build", ".next", "__pycache__"];
+const MAX_FOUND: usize = 100;
+const MAX_VISITED: usize = 30_000;
+const MAX_DEPTH: usize = 10;
+
+#[derive(Serialize, Debug, PartialEq)]
+pub struct Found {
+    pub path: String,
+    pub dir: bool,
+}
+
+/// Files and folders whose name contains every word of `query`, found anywhere under the project
+/// (shallowest first). Hidden names, dependency folders and symlinks that leave the project are skipped.
+pub fn find(root: &Path, query: &str) -> Vec<Found> {
+    let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+    if words.is_empty() {
+        return Vec::new();
+    }
+    let mut found = Vec::new();
+    let mut queue = std::collections::VecDeque::from([(PathBuf::new(), 0usize)]);
+    let mut visited = 0;
+    while let Some((rel, depth)) = queue.pop_front() {
+        let Ok(read) = std::fs::read_dir(root.join(&rel)) else { continue };
+        for entry in read.filter_map(Result::ok) {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            visited += 1;
+            if hidden(&name) || visited > MAX_VISITED {
+                continue;
+            }
+            let Some(meta) = entry.path().canonicalize().ok().filter(|p| p.starts_with(root)).and_then(|p| std::fs::metadata(p).ok()) else { continue };
+            let path = rel.join(&name);
+            let lower = name.to_lowercase();
+            if words.iter().all(|w| lower.contains(w)) {
+                found.push(Found { path: path.to_string_lossy().replace('\\', "/"), dir: meta.is_dir() });
+                if found.len() >= MAX_FOUND {
+                    return found;
+                }
+            }
+            if meta.is_dir() && depth < MAX_DEPTH && !SKIP_DIRS.contains(&lower.as_str()) && !entry.file_type().is_ok_and(|t| t.is_symlink()) {
+                queue.push_back((path, depth + 1));
+            }
+        }
+    }
+    found
+}
+
 pub fn read(root: &Path, relative: &str) -> Result<FileView, String> {
     let file = resolve(root, relative)?;
     let meta = std::fs::metadata(&file).map_err(|e| e.to_string())?;
@@ -122,6 +168,24 @@ mod tests {
         std::fs::write(base.join("outside").join("passwd"), "root").unwrap();
         let canonical = root.canonicalize().unwrap();
         (base, canonical)
+    }
+
+    #[test]
+    fn find_matches_names_anywhere_and_skips_secrets_and_dependencies() {
+        let (_, root) = project("find");
+        std::fs::create_dir_all(root.join("node_modules").join("main-dep")).unwrap();
+        std::fs::write(root.join("src").join("Main_Helper.rs"), "x").unwrap();
+        std::fs::write(root.join(".env.local"), "x").unwrap();
+        let root = root.canonicalize().unwrap();
+        let paths = |q: &str| {
+            let mut p = find(&root, q).into_iter().map(|f| f.path).collect::<Vec<_>>();
+            p.sort();
+            p
+        };
+        assert_eq!(paths("main"), ["src/Main_Helper.rs", "src/main.rs"]);
+        assert_eq!(paths("MAIN helper"), ["src/Main_Helper.rs"]);
+        assert_eq!((paths("env"), paths("dep"), paths("  ")), (vec![".env.example".to_string()], Vec::new(), Vec::new()));
+        assert_eq!(paths("src"), ["src"]);
     }
 
     #[test]

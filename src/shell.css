@@ -676,3 +676,6 @@ html, body, #root { height: 100%; overflow: hidden; }
 .ck-agents-row:hover .ck-agents-open, .ck-agents-row:focus-visible .ck-agents-open { opacity: 1; }
 .ck-agent-bar { display: flex; align-items: center; gap: 8px; padding: 8px 24px; border-top: 1px solid var(--sh-hair); background: color-mix(in srgb, var(--sh-work) 6%, transparent); font-size: 12px; line-height: 16px; min-width: 0; }
 .ck-task { display: block; margin-bottom: 4px; }
+
+.files-search { width: 100%; box-sizing: border-box; margin: 0 0 8px; padding: 6px 10px; border-radius: 6px; border: 1px solid var(--sh-hair2); background: var(--sh-raise); color: var(--sh-t1); font: inherit; font-size: 12px; }
+.files-search:focus-visible { outline: 2px solid var(--sh-accent); outline-offset: 1px; }

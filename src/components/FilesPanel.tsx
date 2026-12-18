@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { projectFile, projectTree, type FileEntry, type FileView } from "../api";
+import { projectFile, projectFind, projectTree, type FileEntry, type FileHit, type FileView } from "../api";
 import { FolderIcon } from "./Icons";
 import { useLightbox } from "./Lightbox";
 
@@ -12,9 +12,18 @@ export function FilesPanel({ project, focusView = false }: { project: string; fo
   const [file, setFile] = useState<FileView | null>(null);
   const [error, setError] = useState("");
   const [wrap, setWrap] = useState(false);
+  const [query, setQuery] = useState("");
+  const [hits, setHits] = useState<FileHit[] | null>(null);
   const lightbox = useLightbox();
 
-  useEffect(() => { setDir(""); setFile(null); }, [project]);
+  useEffect(() => { setDir(""); setFile(null); setQuery(""); }, [project]);
+  useEffect(() => {
+    const q = query.trim();
+    if (!q) { setHits(null); return; }
+    let live = true;
+    const t = setTimeout(() => projectFind(project, q).then((h) => live && setHits(h)).catch((e) => live && setError(String(e))), 150);
+    return () => { live = false; clearTimeout(t); };
+  }, [project, query]);
   useEffect(() => {
     let live = true;
     setError("");
@@ -27,6 +36,11 @@ export function FilesPanel({ project, focusView = false }: { project: string; fo
     setError("");
     if (entry.dir) { setFile(null); setDir(join(dir, entry.name)); return; }
     projectFile(project, join(dir, entry.name)).then(setFile).catch((e) => setError(String(e)));
+  };
+  const openHit = (hit: FileHit) => {
+    setError("");
+    if (hit.dir) { setFile(null); setQuery(""); setDir(hit.path); return; }
+    projectFile(project, hit.path).then(setFile).catch((e) => setError(String(e)));
   };
   const up = () => { setFile(null); setDir(dir.includes("/") ? dir.slice(0, dir.lastIndexOf("/")) : ""); };
 
@@ -49,9 +63,23 @@ export function FilesPanel({ project, focusView = false }: { project: string; fo
           </>
         )}
       </div>
+      {!reading && <input type="search" className="files-search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search files and folders by name" aria-label="Search files and folders" />}
       {error && <p className="reply-error" role="alert">{error}</p>}
       <div className="files-body">
-        {!reading && <ul className="files-list" aria-label="Files">
+        {!reading && hits !== null && (
+          <ul className="files-list" aria-label="Search results">
+            {hits.length === 0 && <li className="muted">Nothing matches.</li>}
+            {hits.map((h) => (
+              <li key={h.path}>
+                <button type="button" className={`files-entry ${file?.path === h.path ? "files-on" : ""}`} onClick={() => openHit(h)}>
+                  {h.dir ? <FolderIcon size={14} /> : <span className="files-dot" aria-hidden="true" />}
+                  <span>{h.path}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {!reading && hits === null && <ul className="files-list" aria-label="Files">
           {entries === null && !error && <li className="muted">Loading…</li>}
           {entries?.length === 0 && <li className="muted">Empty folder.</li>}
           {entries?.map((e) => (

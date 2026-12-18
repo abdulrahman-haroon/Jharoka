@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { Attachment } from "../../api";
+import { voiceClear, type Attachment } from "../../api";
 import { AttachmentList, IMAGE_TYPES, MAX_ATTACHMENTS, useAttachments, useImageDrop } from "../Attachments";
 import { StopIcon, VolumeIcon } from "../Icons";
 import { rememberImages } from "../../features/sentImages";
@@ -41,6 +41,13 @@ export function Composer({ placeholder, canSend, working, commands, voice, label
     el.style.height = `${Math.min(MAX_HEIGHT, el.scrollHeight)}px`;
   }, [text]);
   useEffect(() => { if (autoFocus) area.current?.focus(); }, [autoFocus]);
+  const heard = voice.view;
+  useEffect(() => {
+    if (!heard || heard.phase !== "ready" || heard.intent?.kind !== "unknown" || !heard.transcript || !canSend || busy || !document.hasFocus()) return;
+    setText((current) => (current.trim() ? `${current.trimEnd()} ${heard.transcript}` : heard.transcript));
+    area.current?.focus();
+    voiceClear().catch(() => {});
+  }, [heard?.seq, heard?.phase]);
 
   const names = [...new Set(commands.map((c) => c.replace(/^\//, "")))];
   const slash = /^\/(\S*)$/.exec(text);

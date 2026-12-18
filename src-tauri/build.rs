@@ -89,6 +89,7 @@ fn main() {
         "workspace_add_root",
         "workspace_remove_root",
         "project_tree",
+        "project_find",
         "project_file",
         "task_changes",
         "project_branch",

@@ -1961,56 +1961,45 @@ fn show_main(app: &AppHandle) {
     }
 }
 
-fn rect_cover(cx: f32, cy: f32, x0: f32, y0: f32, x1: f32, y1: f32, r: f32) -> f32 {
-    let (hx, hy) = ((x1 - x0) / 2.0, (y1 - y0) / 2.0);
-    let (qx, qy) = ((cx - (x0 + hx)).abs() - hx + r, (cy - (y0 + hy)).abs() - hy + r);
-    let sd = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - r;
-    (0.5 - sd).clamp(0.0, 1.0)
-}
+const LENS_HALF_WIDTH: f32 = 13.0;
+const LENS_HALF_HEIGHT: f32 = 8.4;
+const LENS_STROKE: f32 = 2.6;
+const IRIS_RADIUS: f32 = 5.6;
+const IRIS_STROKE: f32 = 1.8;
+const CORE_RADIUS: f32 = 3.2;
 
-const ORBIT_TILT_DEG: f32 = -28.0;
-const ORBIT_A: f32 = 11.4;
-const ORBIT_B: f32 = 4.5;
-const ORBIT_HALF_WIDTH: f32 = 1.2;
-
-fn orbit_cover(x: f32, y: f32) -> (f32, f32) {
-    let theta = ORBIT_TILT_DEG.to_radians();
-    let (dx, dy) = (x - 16.0, y - 16.0);
-    let xr = dx * theta.cos() + dy * theta.sin();
-    let yr = -dx * theta.sin() + dy * theta.cos();
-    let f = (xr / ORBIT_A).powi(2) + (yr / ORBIT_B).powi(2);
-    let g = ((xr / (ORBIT_A * ORBIT_A)).powi(2) + (yr / (ORBIT_B * ORBIT_B)).powi(2)).sqrt().max(1e-6);
-    let cover = (ORBIT_HALF_WIDTH + 0.5 - ((f - 1.0) / (2.0 * g)).abs()).clamp(0.0, 1.0);
-    if yr > 0.0 { (0.0, cover) } else { (cover, 0.0) }
+fn lens_cover(x: f32, y: f32) -> f32 {
+    let radius = (LENS_HALF_WIDTH.powi(2) + LENS_HALF_HEIGHT.powi(2)) / (2.0 * LENS_HALF_HEIGHT);
+    let offset = radius - LENS_HALF_HEIGHT;
+    let inside = (radius - (x - 16.0).hypot(y - 16.0 - offset)).min(radius - (x - 16.0).hypot(y - 16.0 + offset));
+    (inside + 0.5).clamp(0.0, 1.0) * (LENS_STROKE + 0.5 - inside).clamp(0.0, 1.0)
 }
 
 fn tray_icon(light: [u8; 3], badge: bool) -> Image<'static> {
     const N: usize = 32;
-    const BG: [f32; 3] = [13.0, 23.0, 31.0];
-    const RING: [f32; 3] = [79.0, 224.0, 208.0];
-    const SATELLITE: [f32; 3] = [255.0, 211.0, 122.0];
-    const SATELLITE_AT: (f32, f32) = (23.6, 9.0);
+    const BG: [f32; 3] = [11.0, 23.0, 23.0];
+    const LINE: [f32; 3] = [94.0, 234.0, 212.0];
     const DOT: [f32; 3] = [52.0, 211.0, 153.0];
     const DOT_AT: (f32, f32) = (25.5, 6.5);
     let mut px = Vec::with_capacity(N * N * 4);
     for y in 0..N {
         for x in 0..N {
             let (cx, cy) = (x as f32 + 0.5, y as f32 + 0.5);
-            let tile = rect_cover(cx, cy, 0.0, 0.0, 32.0, 32.0, 8.0);
-            let (back, front) = orbit_cover(cx, cy);
-            let core = (5.8 - (cx - 16.0).hypot(cy - 16.0) + 0.5).clamp(0.0, 1.0);
-            let satellite = (2.3 - (cx - SATELLITE_AT.0).hypot(cy - SATELLITE_AT.1) + 0.5).clamp(0.0, 1.0);
+            let d_centre = (cx - 16.0).hypot(cy - 16.0);
+            let disc = (16.0 - d_centre).clamp(0.0, 1.0);
+            let lens = lens_cover(cx, cy);
+            let iris = (IRIS_STROKE / 2.0 + 0.5 - (d_centre - IRIS_RADIUS).abs()).clamp(0.0, 1.0) * (1.0 - lens);
+            let core = (CORE_RADIUS + 0.5 - d_centre).clamp(0.0, 1.0);
             let d = (cx - DOT_AT.0).hypot(cy - DOT_AT.1);
             let (dot, gap) = if badge { ((5.5 - d).clamp(0.0, 1.0), (7.5 - d).clamp(0.0, 1.0)) } else { (0.0, 0.0) };
             let c = |i: usize| {
                 let mut v = BG[i];
-                v = v * (1.0 - back * 0.6) + RING[i] * back * 0.6;
+                v = v * (1.0 - lens) + LINE[i] * lens;
+                v = v * (1.0 - iris) + LINE[i] * iris;
                 v = v * (1.0 - core) + light[i] as f32 * core;
-                v = v * (1.0 - front) + RING[i] * front;
-                v = v * (1.0 - satellite) + SATELLITE[i] * satellite;
                 (v * (1.0 - dot) + DOT[i] * dot) as u8
             };
-            px.extend_from_slice(&[c(0), c(1), c(2), ((tile * (1.0 - gap)).max(dot) * 255.0) as u8]);
+            px.extend_from_slice(&[c(0), c(1), c(2), ((disc * (1.0 - gap)).max(dot) * 255.0) as u8]);
         }
     }
     Image::new_owned(px, N as u32, N as u32)
@@ -2269,6 +2258,7 @@ pub fn run() {
             assistant::workspace_add_root,
             assistant::workspace_remove_root,
             assistant::project_tree,
+            assistant::project_find,
             assistant::project_file,
             assistant::task_changes,
             assistant::project_branch,
@@ -2441,16 +2431,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tray_icon_is_an_orbit_with_the_status_as_its_core() {
+    fn tray_icon_is_a_round_lens_with_the_status_as_its_pupil() {
         let px = tray_icon(WORKING, false).rgba().to_vec();
         let at = |x: usize, y: usize| &px[(y * 32 + x) * 4..(y * 32 + x) * 4 + 4];
         assert_eq!(at(0, 0)[3], 0);
         assert_eq!(at(16, 2)[3], 255);
         assert_eq!(&at(16, 16)[..3], &WORKING);
-        assert_eq!(&at(24, 9)[..3], &[255, 211, 122]);
-        let ring = (0..32).flat_map(|y| (0..32).map(move |x| (x, y))).filter(|&(x, y)| matches!(at(x, y), [r, g, b, 255] if (*r as i32 - 79).abs() < 12 && (*g as i32 - 224).abs() < 12 && (*b as i32 - 208).abs() < 12)).count();
-        assert!(ring > 15, "the orbit ring is drawn: {ring}");
-        assert_eq!(&at(25, 6)[..3], &[13, 23, 31]);
+        let line = (0..32).flat_map(|y| (0..32).map(move |x| (x, y))).filter(|&(x, y)| matches!(at(x, y), [r, g, b, 255] if (*r as i32 - 94).abs() < 12 && (*g as i32 - 234).abs() < 12 && (*b as i32 - 212).abs() < 12)).count();
+        assert!(line > 40, "the lens and iris are drawn: {line}");
+        assert_eq!(&at(25, 6)[..3], &[11, 23, 23]);
     }
 
     #[test]

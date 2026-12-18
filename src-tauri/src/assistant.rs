@@ -243,6 +243,11 @@ pub async fn project_tree(app: AppHandle, project: String, path: String) -> Resu
 }
 
 #[tauri::command]
+pub async fn project_find(app: AppHandle, project: String, query: String) -> Result<Vec<crate::browse::Found>, String> {
+    blocking(app, move |state| Ok(crate::browse::find(&project_root(state, &project)?, &query))).await
+}
+
+#[tauri::command]
 pub async fn project_file(app: AppHandle, project: String, path: String) -> Result<crate::browse::FileView, String> {
     blocking(app, move |state| crate::browse::read(&project_root(state, &project)?, &path)).await
 }

@@ -440,6 +440,8 @@ export const openMicrophoneSettings = () => invoke("open_microphone_settings");
 export type FileEntry = { name: string; dir: boolean; size: number };
 export type FileView = { path: string; text: string; truncated: boolean; binary: boolean; image: { media_type: string; data: string } | null };
 export const projectTree = (project: string, path: string) => invoke<FileEntry[]>("project_tree", { project, path });
+export type FileHit = { path: string; dir: boolean };
+export const projectFind = (project: string, query: string) => invoke<FileHit[]>("project_find", { project, query });
 export const projectFile = (project: string, path: string) => invoke<FileView>("project_file", { project, path });
 export const projectBranch = (project: string) => invoke<string | null>("project_branch", { project });
 export const taskChanges = (id: string) => invoke<Changes>("task_changes", { id });

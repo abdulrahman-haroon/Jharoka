@@ -87,6 +87,7 @@
     "allow-workspace-add-root",
     "allow-workspace-remove-root",
     "allow-project-tree",
+    "allow-project-find",
     "allow-project-file",
     "allow-task-changes",
     "allow-project-branch",
