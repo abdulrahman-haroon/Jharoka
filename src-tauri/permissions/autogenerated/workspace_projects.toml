@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-workspace-projects"
+description = "Enables the workspace_projects command without any pre-configured scope."
+commands.allow = ["workspace_projects"]
+
+[[permission]]
+identifier = "deny-workspace-projects"
+description = "Denies the workspace_projects command without any pre-configured scope."
+commands.deny = ["workspace_projects"]

@@ -4,16 +4,9 @@ import { since } from "../format";
 import { CheckIcon } from "../components/Icons";
 import { LimitNotice } from "../components/LimitNotice";
 import { ProviderTag } from "../components/Agents";
+import { Diff } from "../components/Diff";
 
 const RANK = { needs_you: 0, working: 1, done: 2, idle: 3 } as const;
-
-function Diff({ patch }: { patch: string }) {
-  return (
-    <pre className="diff" aria-label="Changes">
-      {patch.split("\n").map((line, i) => <span key={i} className={line.startsWith("+") && !line.startsWith("+++") ? "d-add" : line.startsWith("-") && !line.startsWith("---") ? "d-del" : line.startsWith("@@") || line.startsWith("diff ") ? "d-hunk" : ""}>{line + "\n"}</span>)}
-    </pre>
-  );
-}
 
 /** Finished work waiting for a look, one at a time: what the agent said, what it changed, then done. */
 export function ReviewView({ data, onReload }: { data: Dashboard; onReload: () => void }) {

@@ -18,7 +18,11 @@ export function describeIntent(intent: Intent | null): string {
     case "open": return `Open the project ${intent.project}`;
     case "clone": return `Clone ${intent.repo} from GitHub`;
     case "status": return "Show what is running";
-    case "unknown": return "Heard as plain text. Say “ask Claude in <project> to …” to start a task in a project.";
+    case "stop": return `Stop the running task in ${intent.project}`;
+    case "compare": return `Open Compare for ${intent.project}${intent.prompt ? `: ${intent.prompt}` : ""}`;
+    case "confirm": return "Yes";
+    case "cancel": return "Cancel";
+    case "unknown": return "Not a command I know. Pick a project to use these words as a task, or say “ask Claude in <project> to …”.";
     default: return "";
   }
 }
@@ -119,6 +123,12 @@ export function VoiceCard({ voice, save }: Props) {
               </label>
             ))}
           </div>
+
+          <label className="check-row">
+            <input type="checkbox" checked={voice.smart} onChange={(e) => update({ smart: e.target.checked })} />
+            Understand loose sentences with Claude
+          </label>
+          <p className="field-hint">Off by default. When a sentence isn't a command Jharoka knows, one very short message goes to Claude on your own plan (a fraction of a cent) to work out what you meant. You still confirm before anything runs.</p>
 
           {voice.enabled && installed && (
             <div className="voice-test">

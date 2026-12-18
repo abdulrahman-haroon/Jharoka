@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-tts-test"
+description = "Enables the tts_test command without any pre-configured scope."
+commands.allow = ["tts_test"]
+
+[[permission]]
+identifier = "deny-tts-test"
+description = "Denies the tts_test command without any pre-configured scope."
+commands.deny = ["tts_test"]

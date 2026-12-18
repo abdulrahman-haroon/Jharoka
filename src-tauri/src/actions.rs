@@ -601,6 +601,92 @@ pub fn open_microphone_settings() -> Result<(), String> {
     Err("Open your system's microphone privacy settings.".into())
 }
 
+const SPEAK_SCRIPT: &str = "Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; if ($env:JHAROKA_VOICE) { try { $s.SelectVoice($env:JHAROKA_VOICE) } catch { } }; $s.Rate = [int]$env:JHAROKA_RATE; $s.Speak($env:JHAROKA_SAY)";
+const VOICES_SCRIPT: &str = "Add-Type -AssemblyName System.Speech; (New-Object System.Speech.Synthesis.SpeechSynthesizer).GetInstalledVoices() | Where-Object { $_.Enabled } | ForEach-Object { $_.VoiceInfo.Name }";
+
+#[cfg(windows)]
+pub fn spawn_speech(text: &str, voice: &str, rate: i32) -> Result<Child, String> {
+    let exe = find_on_path(&["powershell.exe"]).ok_or("PowerShell isn't available.")?;
+    let mut cmd = command(&exe);
+    cmd.args(["-NoProfile", "-NonInteractive", "-Command", SPEAK_SCRIPT])
+        .env("JHAROKA_SAY", text)
+        .env("JHAROKA_VOICE", voice)
+        .env("JHAROKA_RATE", rate.clamp(-10, 10).to_string())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    flags(&mut cmd, CREATE_NO_WINDOW).spawn().map_err(|e| e.to_string())
+}
+
+#[cfg(not(windows))]
+pub fn spawn_speech(_text: &str, _voice: &str, _rate: i32) -> Result<Child, String> {
+    Err("Spoken replies are only available on Windows for now.".into())
+}
+
+#[cfg(windows)]
+pub fn installed_voices() -> Vec<String> {
+    let Some(exe) = find_on_path(&["powershell.exe"]) else { return Vec::new() };
+    let Ok((true, out, _)) = capture(&exe, &["-NoProfile", "-NonInteractive", "-Command", VOICES_SCRIPT], None, std::time::Duration::from_secs(20)) else { return Vec::new() };
+    out.lines().map(str::trim).filter(|l| !l.is_empty()).take(30).map(String::from).collect()
+}
+
+#[cfg(not(windows))]
+pub fn installed_voices() -> Vec<String> {
+    Vec::new()
+}
+
+pub fn claude_oneshot(system: &str, input: &str, timeout: std::time::Duration) -> Result<String, String> {
+    let mut cmd = command(&claude_exe()?);
+    cmd.args([
+        "-p",
+        "--model",
+        "haiku",
+        "--tools",
+        "",
+        "--no-session-persistence",
+        "--output-format",
+        "json",
+        "--settings",
+        "{\"disableAllHooks\":true}",
+        "--disable-slash-commands",
+        "--strict-mcp-config",
+        "--mcp-config",
+        "{\"mcpServers\":{}}",
+        "--system-prompt",
+        system,
+    ])
+    .current_dir(std::env::temp_dir())
+    .stdin(Stdio::piped())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::null());
+    let mut child = flags(&mut cmd, CREATE_NO_WINDOW).spawn().map_err(|e| format!("Couldn't start Claude Code: {e}"))?;
+    let (mut stdin, mut stdout) = (child.stdin.take().ok_or("no stdin")?, child.stdout.take().ok_or("no stdout")?);
+    let input = input.to_string();
+    std::thread::spawn(move || {
+        let _ = stdin.write_all(input.as_bytes());
+    });
+    let reader = std::thread::spawn(move || {
+        let mut text = String::new();
+        let _ = (&mut stdout).take(1_000_000).read_to_string(&mut text);
+        text
+    });
+    let deadline = std::time::Instant::now() + timeout;
+    while child.try_wait().map_err(|e| e.to_string())?.is_none() {
+        if std::time::Instant::now() > deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("Claude didn't answer in time.".into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(40));
+    }
+    let output = reader.join().unwrap_or_default();
+    let value: serde_json::Value = serde_json::from_str(&output).map_err(|_| "Claude's answer couldn't be read.".to_string())?;
+    if value["is_error"] == true {
+        return Err("Claude reported an error.".into());
+    }
+    value["result"].as_str().map(String::from).ok_or_else(|| "Claude gave no answer.".into())
+}
+
 pub fn run_tool(exe: &Path, args: &[&str], timeout: std::time::Duration) -> Result<(bool, String, String), String> {
     capture(exe, args, None, timeout)
 }

@@ -6,6 +6,8 @@
   "permissions": [
     "allow-voice-state",
     "allow-voice-clear",
+    "allow-voice-confirm",
+    "allow-voice-overlay-height",
     "core:window:allow-hide"
   ]
 }

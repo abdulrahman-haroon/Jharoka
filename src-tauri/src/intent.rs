@@ -5,6 +5,8 @@ const TRIGGERS: [&str; 7] = ["in", "on", "for", "inside", "into", "open", "proje
 const OPENERS: [&str; 5] = ["open", "launch", "switch", "go", "select"];
 const LEADING_FILLER: [&str; 14] = ["please", "can", "could", "you", "ask", "tell", "have", "get", "claude", "to", "and", "then", "that", "just"];
 const JOINERS: [&str; 6] = ["and", "then", "to", "that", "please", "so"];
+const CONFIRM_PHRASES: [&str; 14] = ["yes", "yeah", "yep", "confirm", "go ahead", "do it", "start", "start it", "start the task", "okay", "ok", "sure", "proceed", "go"];
+const CANCEL_PHRASES: [&str; 9] = ["no", "nope", "cancel", "cancel that", "never mind", "nevermind", "forget it", "abort", "stop"];
 const STATUS_PHRASES: [&str; 8] = ["status", "whats running", "what is running", "whats running right now", "what is running right now", "what is happening", "whats happening", "anything running"];
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -13,6 +15,10 @@ pub enum Intent {
     Run { project: String, prompt: String },
     Open { project: String },
     Clone { repo: String },
+    Stop { project: String },
+    Compare { project: String, prompt: String },
+    Confirm,
+    Cancel,
     Status,
     Unknown { text: String },
 }
@@ -84,30 +90,31 @@ fn match_project(heard: &str, projects: &[(String, String)]) -> Option<usize> {
     }
 }
 
-fn find_project(ws: &[Word], projects: &[(String, String)]) -> Option<(usize, usize, usize)> {
-    for start in 0..ws.len() {
-        if !TRIGGERS.contains(&ws[start].key.as_str()) {
-            continue;
-        }
-        let mut from = start + 1;
-        while ws.get(from).is_some_and(|w| matches!(w.key.as_str(), "the" | "project" | "my")) {
-            from += 1;
-        }
-        let mut best: Option<(usize, usize, usize)> = None;
-        for len in 1..=MAX_PHRASE_WORDS.min(ws.len().saturating_sub(from)) {
-            let heard: String = ws[from..from + len].iter().map(|w| w.key.as_str()).collect();
-            if let Some(i) = match_project(&heard, projects) {
-                let score = distance(&heard, &projects[i].1);
-                if best.is_none_or(|(_, _, s)| score < s) {
-                    best = Some((i, from + len, score));
-                }
+fn skip_articles(ws: &[Word], mut from: usize) -> usize {
+    while ws.get(from).is_some_and(|w| matches!(w.key.as_str(), "the" | "project" | "my")) {
+        from += 1;
+    }
+    from
+}
+
+fn best_phrase(ws: &[Word], from: usize, projects: &[(String, String)]) -> Option<(usize, usize)> {
+    let mut best: Option<(usize, usize, usize)> = None;
+    for len in 1..=MAX_PHRASE_WORDS.min(ws.len().saturating_sub(from)) {
+        let heard: String = ws[from..from + len].iter().map(|w| w.key.as_str()).collect();
+        if let Some(i) = match_project(&heard, projects) {
+            let score = distance(&heard, &projects[i].1);
+            if best.is_none_or(|(_, _, s)| score < s) {
+                best = Some((i, from + len, score));
             }
         }
-        if let Some((i, end, _)) = best {
-            return Some((i, start, end));
-        }
     }
-    None
+    best.map(|(i, end, _)| (i, end))
+}
+
+fn find_project(ws: &[Word], projects: &[(String, String)]) -> Option<(usize, usize, usize)> {
+    (0..ws.len()).filter(|start| TRIGGERS.contains(&ws[*start].key.as_str())).find_map(|start| {
+        best_phrase(ws, skip_articles(ws, start + 1), projects).map(|(index, end)| (index, start, end))
+    })
 }
 
 fn join(ws: &[Word]) -> String {
@@ -155,14 +162,32 @@ pub fn parse(transcript: &str, project_names: &[String]) -> Intent {
     if STATUS_PHRASES.iter().any(|p| p.replace(' ', "") == whole.replace(' ', "")) {
         return Intent::Status;
     }
+    let compact = whole.replace(' ', "");
+    if CONFIRM_PHRASES.iter().any(|p| p.replace(' ', "") == compact) {
+        return Intent::Confirm;
+    }
+    if CANCEL_PHRASES.iter().any(|p| p.replace(' ', "") == compact) {
+        return Intent::Cancel;
+    }
     let lead = strip_leading(&ws, &["please", "can", "could", "you"]);
     if ws.get(lead).is_some_and(|w| w.key == "clone") {
         let repo = spoken_repo(&ws[lead + 1..]);
         return if repo.is_empty() { Intent::Unknown { text } } else { Intent::Clone { repo } };
     }
     let projects: Vec<(String, String)> = project_names.iter().map(|n| (n.clone(), n.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase())).collect();
+    if ws.get(lead).is_some_and(|w| w.key == "stop") {
+        return match best_phrase(&ws, skip_articles(&ws, lead + 1), &projects) {
+            Some((index, _)) => Intent::Stop { project: projects[index].0.clone() },
+            None => Intent::Unknown { text },
+        };
+    }
+    let comparing = ws.get(lead).is_some_and(|w| w.key == "compare");
     let Some((index, start, end)) = find_project(&ws, &projects) else { return Intent::Unknown { text } };
     let project = projects[index].0.clone();
+    if comparing {
+        let after = &ws[end..];
+        return Intent::Compare { project, prompt: join(&after[strip_leading(after, &JOINERS)..]) };
+    }
 
     let after = &ws[end..];
     let skipped = strip_leading(after, &JOINERS);
@@ -244,6 +269,31 @@ mod tests {
             assert_eq!(parse(text, &names()), Intent::Status, "{text}");
         }
         assert!(matches!(parse("what is the status of the web", &names()), Intent::Unknown { .. }));
+    }
+
+    #[test]
+    fn yes_and_no_are_short_answers() {
+        for text in ["Yes.", "yeah", "Go ahead", "do it", "Start", "OK"] {
+            assert_eq!(parse(text, &names()), Intent::Confirm, "{text}");
+        }
+        for text in ["No", "Cancel.", "never mind", "Stop", "forget it"] {
+            assert_eq!(parse(text, &names()), Intent::Cancel, "{text}");
+        }
+        assert!(matches!(parse("yes please fix the bug in Jharoka", &names()), Intent::Run { .. } | Intent::Unknown { .. }));
+    }
+
+    #[test]
+    fn stopping_names_a_project() {
+        assert_eq!(parse("Stop Jharoka", &names()), Intent::Stop { project: "Jharoka".into() });
+        assert_eq!(parse("stop the project agent pulse", &names()), Intent::Stop { project: "AgentPulse".into() });
+        assert!(matches!(parse("stop the banana", &names()), Intent::Unknown { .. }));
+    }
+
+    #[test]
+    fn comparing_carries_the_task() {
+        assert_eq!(parse("Compare agents in Jharoka, add a dark mode", &names()), Intent::Compare { project: "Jharoka".into(), prompt: "add a dark mode".into() });
+        assert_eq!(parse("compare in web", &names()), Intent::Compare { project: "web".into(), prompt: String::new() });
+        assert!(matches!(parse("compare everything", &names()), Intent::Unknown { .. }));
     }
 
     #[test]

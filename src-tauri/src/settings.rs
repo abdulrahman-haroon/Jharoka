@@ -46,11 +46,13 @@ pub struct VoiceSettings {
     pub model: String,
     /// "hold": record while the key is down. "toggle": one press starts, the next press stops.
     pub mode: String,
+    /// Off by default. Unclear sentences go to Claude (the user's own plan) to work out the command.
+    pub smart: bool,
 }
 
 impl Default for VoiceSettings {
     fn default() -> Self {
-        Self { enabled: false, hotkey: "Ctrl+Shift+Alt+Space".into(), model: "fast".into(), mode: "hold".into() }
+        Self { enabled: false, hotkey: "Ctrl+Shift+Alt+Space".into(), model: "fast".into(), mode: "hold".into(), smart: false }
     }
 }
 
@@ -65,6 +67,44 @@ pub fn validate_voice(v: &VoiceSettings) -> Result<(), String> {
     let modifiers = parts.iter().take(parts.len().saturating_sub(1)).filter(|p| matches!(p.to_ascii_lowercase().as_str(), "ctrl" | "control" | "alt" | "shift" | "super" | "win" | "cmd")).count();
     if v.hotkey.len() > 40 || modifiers == 0 || modifiers + 1 != parts.len() || v.hotkey.parse::<tauri_plugin_global_shortcut::Shortcut>().is_err() {
         return Err("The talk key needs at least one modifier (Ctrl, Alt or Shift) and one key, for example Ctrl+Shift+Alt+Space.".into());
+    }
+    Ok(())
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct SpeakSettings {
+    /// Off by default. Short spoken lines when an agent finishes or needs you, and answers to voice commands.
+    pub enabled: bool,
+    pub voice: String,
+    pub rate: i32,
+    pub on_done: bool,
+    pub on_needs_you: bool,
+    pub replies: bool,
+}
+
+impl Default for SpeakSettings {
+    fn default() -> Self {
+        Self { enabled: false, voice: String::new(), rate: 0, on_done: true, on_needs_you: true, replies: true }
+    }
+}
+
+impl SpeakSettings {
+    pub fn wanted(&self, kind: crate::events::AlertKind) -> bool {
+        self.enabled && match kind {
+            crate::events::AlertKind::Done => self.on_done,
+            crate::events::AlertKind::NeedsYou => self.on_needs_you,
+            crate::events::AlertKind::Notice => false,
+        }
+    }
+}
+
+pub fn validate_speak(s: &SpeakSettings) -> Result<(), String> {
+    if !(-10..=10).contains(&s.rate) {
+        return Err("Speaking speed must be between -10 and 10.".into());
+    }
+    if s.voice.len() > 80 || !s.voice.chars().all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '.' | '(' | ')' | '_' | ',')) {
+        return Err("Unknown voice.".into());
     }
     Ok(())
 }
@@ -222,6 +262,7 @@ pub struct Settings {
     pub limits: LimitSettings,
     pub github: GithubSettings,
     pub voice: VoiceSettings,
+    pub speak: SpeakSettings,
 }
 
 pub fn validate_push(p: &PushSettings) -> Result<(), String> {
@@ -254,6 +295,7 @@ pub fn validate(s: &Settings) -> Result<(), String> {
         validate_push(&s.push)?;
     }
     validate_voice(&s.voice)?;
+    validate_speak(&s.speak)?;
     if !(15..=MAX_APPROVAL_WAIT).contains(&s.approvals.wait_seconds) {
         return Err(format!("Approval wait must be between 15 and {MAX_APPROVAL_WAIT} seconds."));
     }
@@ -301,7 +343,7 @@ mod tests {
 
     #[test]
     fn the_talk_key_needs_a_modifier_and_a_key() {
-        let voice = |hotkey: &str, model: &str| VoiceSettings { enabled: true, hotkey: hotkey.into(), model: model.into(), mode: "hold".into() };
+        let voice = |hotkey: &str, model: &str| VoiceSettings { enabled: true, hotkey: hotkey.into(), model: model.into(), mode: "hold".into(), smart: false };
         for ok in ["Ctrl+Shift+Alt+Space", "Ctrl+Alt+V", "Alt+F9", "Shift+Ctrl+K"] {
             assert!(validate_voice(&voice(ok, "fast")).is_ok(), "{ok}");
         }
@@ -312,6 +354,21 @@ mod tests {
         assert!(validate_voice(&VoiceSettings::default()).is_ok());
         assert!(validate_voice(&VoiceSettings { mode: "toggle".into(), ..Default::default() }).is_ok());
         assert!(validate_voice(&VoiceSettings { mode: "always".into(), ..Default::default() }).is_err());
+    }
+
+    #[test]
+    fn spoken_replies_are_off_until_asked_for_and_validated() {
+        let mut speak = SpeakSettings::default();
+        assert!(!speak.wanted(crate::events::AlertKind::Done));
+        speak.enabled = true;
+        assert!(speak.wanted(crate::events::AlertKind::Done) && speak.wanted(crate::events::AlertKind::NeedsYou));
+        assert!(!speak.wanted(crate::events::AlertKind::Notice));
+        speak.on_done = false;
+        assert!(!speak.wanted(crate::events::AlertKind::Done));
+        assert!(validate_speak(&SpeakSettings { voice: "Microsoft Zira Desktop".into(), rate: 3, ..Default::default() }).is_ok());
+        for bad in [SpeakSettings { rate: 11, ..Default::default() }, SpeakSettings { rate: -11, ..Default::default() }, SpeakSettings { voice: "x;rm".into(), ..Default::default() }, SpeakSettings { voice: "v".repeat(81), ..Default::default() }] {
+            assert!(validate_speak(&bad).is_err());
+        }
     }
 
     #[test]

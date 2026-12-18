@@ -10,6 +10,7 @@ import { SoundCard } from "../components/SoundCard";
 import { AlertsCard } from "../components/AlertsCard";
 import { ShortcutsCard } from "../components/ShortcutsCard";
 import { VoiceCard } from "../components/VoiceCard";
+import { SpeakCard } from "../components/SpeakCard";
 import { PlanLimitsCard } from "../components/PlanLimitsCard";
 import { ProviderTag } from "../components/Agents";
 import { GithubCard } from "../components/GithubCard";
@@ -170,6 +171,7 @@ export function SetupView({ initialTab = "general", status, setStatus, recheck, 
       {tab === "general" && <AppearanceCard />}
       {tab === "general" && <ShortcutsCard />}
       {settings && tab === "general" && <VoiceCard voice={settings.voice} save={(voice) => savePart({ voice })} />}
+      {settings && tab === "general" && <SpeakCard speak={settings.speak} save={(speak) => savePart({ speak })} />}
 
       {tab === "general" && <section className="card">
         <div className="card-head">

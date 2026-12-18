@@ -1,14 +1,17 @@
 mod actions;
 mod alerts;
+mod assistant;
 mod audio;
 mod bakeoff;
 mod blueprint;
+mod browse;
 mod codex;
 mod copilot;
 mod events;
 mod folders;
 mod github;
 mod hooks;
+mod images;
 mod intent;
 mod library;
 mod limits;
@@ -21,11 +24,13 @@ mod push;
 mod recap;
 mod scan;
 mod settings;
+mod smart;
 mod sound;
 mod speech;
 mod starter;
 mod stats;
 mod transcript;
+mod tts;
 mod voice;
 mod workspace;
 
@@ -50,11 +55,15 @@ struct AppState {
     replies: actions::Replies,
     tasks: workspace::Tasks,
     speech: speech::Speech,
+    tts: tts::Tts,
     voice: voice::Voice,
     voice_keys: std::sync::mpsc::Sender<bool>,
     voice_key: Mutex<Option<String>>,
     folders: Mutex<Vec<folders::Folder>>,
     folders_path: PathBuf,
+    project_roots: Mutex<Vec<String>>,
+    project_roots_path: PathBuf,
+    nav: Mutex<Option<assistant::Nav>>,
     /// Session states from the latest dashboard, so actions can refuse to touch running sessions.
     states: Mutex<HashMap<String, &'static str>>,
     /// Installed copy of the hook script that settings.json points at.
@@ -449,6 +458,11 @@ fn on_alert(app: &AppHandle, alert: &events::Alert) {
     if s.sound.wanted(alert.kind) {
         sound::play(alert.kind);
     }
+    if s.speak.wanted(alert.kind) {
+        if let Some(line) = tts::alert_line(alert) {
+            app.state::<AppState>().tts.speak(&line, &s.speak.voice, s.speak.rate);
+        }
+    }
     if push::wanted(&s.push, alert) {
         let body = push::payload(&s.push, alert, &push_details(app, &alert.session, s.push.include_reply && alert.kind == AlertKind::Done));
         tauri::async_runtime::spawn(async move {
@@ -815,19 +829,6 @@ fn dismiss_reply(state: TauriState<'_, AppState>, id: String) {
     state.replies.dismiss(&id);
 }
 
-fn all_project_names(state: &AppState) -> Vec<String> {
-    let mut names: Vec<String> = state.folders.lock().map(|f| f.iter().map(|f| f.name.clone()).collect()).unwrap_or_default();
-    if let Ok(cache) = state.cache.lock() {
-        for meta in cache.meta().values().filter(|m| !m.cwd.is_empty()) {
-            let name = logs::project_name(&meta.cwd);
-            if name != "unknown" && !names.contains(&name) {
-                names.push(name);
-            }
-        }
-    }
-    names
-}
-
 const VOICE_MAX_HOLD: Duration = Duration::from_secs(audio::MAX_SECONDS as u64 + 2);
 
 fn ensure_voice_overlay(app: &AppHandle) -> Option<tauri::WebviewWindow> {
@@ -853,23 +854,65 @@ fn ensure_voice_overlay(app: &AppHandle) -> Option<tauri::WebviewWindow> {
         .ok()
 }
 
+const VOICE_OVERLAY_WIDTH: f64 = 440.0;
+const VOICE_OVERLAY_HEIGHT: f64 = 118.0;
+
+fn place_voice_overlay(app: &AppHandle, height: f64) {
+    let Some(overlay) = app.get_webview_window("voice") else { return };
+    let Ok(Some(monitor)) = app.primary_monitor() else { return };
+    let scale = monitor.scale_factor();
+    let (origin, area) = (monitor.position(), monitor.size());
+    let (width, tall, margin) = ((VOICE_OVERLAY_WIDTH * scale) as i32, (height * scale) as i32, (96.0 * scale) as i32);
+    let _ = overlay.set_size(tauri::LogicalSize::new(VOICE_OVERLAY_WIDTH, height));
+    let _ = overlay.set_position(tauri::PhysicalPosition::new(origin.x + (area.width as i32 - width) / 2, origin.y + area.height as i32 - tall - margin));
+}
+
 fn show_voice_overlay(app: &AppHandle) {
     let Some(overlay) = ensure_voice_overlay(app) else { return };
-    if let (Ok(Some(monitor)), Ok(size)) = (app.primary_monitor(), overlay.outer_size()) {
-        let (origin, area) = (monitor.position(), monitor.size());
-        let margin = (96.0 * monitor.scale_factor()) as i32;
-        let x = origin.x + (area.width as i32 - size.width as i32) / 2;
-        let y = origin.y + area.height as i32 - size.height as i32 - margin;
-        let _ = overlay.set_position(tauri::PhysicalPosition::new(x, y));
-    }
+    place_voice_overlay(app, VOICE_OVERLAY_HEIGHT);
     let _ = overlay.show();
+}
+
+fn speak_view(app: &AppHandle, view: &voice::View) {
+    let state = app.state::<AppState>();
+    let Ok(speak) = state.settings.lock().map(|s| s.speak.clone()) else { return };
+    if speak.enabled && speak.replies {
+        if let Some(line) = voice::spoken(view) {
+            state.tts.speak(&line, &speak.voice, speak.rate);
+        }
+    }
+}
+
+#[tauri::command]
+async fn tts_voices(app: AppHandle) -> Result<Vec<String>, String> {
+    blocking(app, |_| Ok(actions::installed_voices())).await
+}
+
+#[tauri::command]
+fn tts_test(state: TauriState<'_, AppState>, speak: settings::SpeakSettings) -> Result<(), String> {
+    settings::validate_speak(&speak)?;
+    state.tts.speak("This is how Jharoka sounds.", &speak.voice, speak.rate);
+    Ok(())
+}
+
+#[tauri::command]
+fn tts_stop(state: TauriState<'_, AppState>) {
+    state.tts.stop();
+}
+
+#[tauri::command]
+fn task_read_aloud(state: TauriState<'_, AppState>, id: String) -> Result<(), String> {
+    let text = state.tasks.reply_text(&id)?.ok_or("There is no reply to read yet.")?;
+    let speak = state.settings.lock().map_err(|e| e.to_string())?.speak.clone();
+    state.tts.speak(&tts::reply_excerpt(&text), &speak.voice, speak.rate);
+    Ok(())
 }
 
 fn spawn_voice_worker(app: AppHandle, keys: std::sync::mpsc::Receiver<bool>) {
     std::thread::spawn(move || {
         let end = |state: &AppState| {
-            let (model, projects) = (state.settings.lock().map(|s| s.voice.model.clone()).unwrap_or_default(), all_project_names(state));
-            state.voice.end(state.speech.clone(), model, projects);
+            let (model, projects) = (state.settings.lock().map(|s| s.voice.model.clone()).unwrap_or_default(), assistant::project_names(state));
+            state.voice.end(state.speech.clone(), model, projects, assistant::callbacks(&app));
         };
         let (mut down, mut last) = (false, std::time::Instant::now());
         loop {
@@ -885,6 +928,7 @@ fn spawn_voice_worker(app: AppHandle, keys: std::sync::mpsc::Receiver<bool>) {
                     let listening = state.voice.listening_for().is_some();
                     match (toggle, pressed, listening) {
                         (false, true, _) | (true, true, false) => {
+                            state.tts.stop();
                             let _ = state.voice.begin(toggle);
                             show_voice_overlay(&app);
                         }
@@ -998,28 +1042,9 @@ fn notify_task_waiting(app: &AppHandle, project: &str, pending: &workspace::Pend
 /// Starts a Claude Code task in a project's folder. The UI sends the project name and the task;
 /// the folder comes from our log index, never from the UI.
 #[tauri::command]
-async fn task_start(app: AppHandle, project: String, prompt: String, resume: Option<String>) -> Result<String, String> {
+async fn task_start(app: AppHandle, project: String, prompt: String, resume: Option<String>, images: Vec<images::Attachment>) -> Result<String, String> {
     let handle = app.clone();
-    blocking(app, move |s| {
-        let folder = match &resume {
-            Some(id) => {
-                let (meta, running) = session_info(s, id)?;
-                if running {
-                    return Err("This session is open somewhere else. Close it there first.".into());
-                }
-                if logs::project_name(&meta.cwd) != project {
-                    return Err("That session belongs to another project.".into());
-                }
-                mark_checked(s, id);
-                meta.cwd
-            }
-            None => project_folder(s, &project)?.ok_or("This project's folder is unknown.")?,
-        };
-        let dir = starter::existing_dir(&folder)?;
-        let on_ask: workspace::OnAsk = Arc::new(move |project, pending| notify_task_waiting(&handle, project, pending));
-        s.tasks.start(&project, &dir, resume.as_deref(), &prompt, on_ask)
-    })
-    .await
+    blocking(app, move |s| assistant::start_task(&handle, s, &project, &prompt, resume.as_deref(), &images::check(images)?)).await
 }
 
 fn pick_folder(app: &AppHandle, title: &str) -> Option<PathBuf> {
@@ -1098,8 +1123,8 @@ fn task_list(state: TauriState<'_, AppState>) -> Vec<workspace::Task> {
 }
 
 #[tauri::command]
-async fn task_send(app: AppHandle, id: String, message: String) -> Result<(), String> {
-    blocking(app, move |s| s.tasks.send(&id, &message)).await
+async fn task_send(app: AppHandle, id: String, message: String, images: Vec<images::Attachment>) -> Result<(), String> {
+    blocking(app, move |s| s.tasks.send(&id, &message, &images::check(images)?)).await
 }
 
 /// Answers one permission request of a task. Only a request the task is waiting on can be answered.
@@ -1279,11 +1304,7 @@ fn start_project(answers: starter::Answers, folder: String, agent: actions::Star
 }
 
 fn project_folder(state: &AppState, project: &str) -> Result<Option<String>, String> {
-    let added = state.folders.lock().map_err(|e| e.to_string())?.iter().find(|f| f.name == project).map(|f| f.path.clone());
-    if added.is_some() {
-        return Ok(added);
-    }
-    logged_folder(state, project)
+    Ok(assistant::folder_of(state, project))
 }
 
 fn logged_folder(state: &AppState, project: &str) -> Result<Option<String>, String> {
@@ -2028,7 +2049,10 @@ fn spawn_monitor(app: AppHandle) {
                         u.len()
                     })
                     .unwrap_or(0);
-                let look = tray_status(&live, &logs, &agents, unchecked);
+                let mut look = tray_status(&live, &logs, &agents, unchecked);
+                if app.state::<AppState>().voice.listening_for().is_some() {
+                    look.1 = format!("Microphone is on. {}", look.1);
+                }
                 let main = app.get_webview_window("main");
                 let visible = main.as_ref().is_some_and(|w| w.is_visible().unwrap_or(false));
                 let now_shown = (look, visible);
@@ -2142,6 +2166,20 @@ pub fn run() {
             voice_hold,
             voice_clear,
             open_microphone_settings,
+            assistant::voice_confirm,
+            assistant::voice_overlay_height,
+            assistant::take_nav,
+            tts_voices,
+            tts_test,
+            tts_stop,
+            task_read_aloud,
+            assistant::workspace_projects,
+            assistant::workspace_roots,
+            assistant::workspace_add_root,
+            assistant::workspace_remove_root,
+            assistant::project_tree,
+            assistant::project_file,
+            assistant::task_changes,
             workspace_folders,
             workspace_add_folder,
             workspace_clone,
@@ -2181,11 +2219,15 @@ pub fn run() {
                 replies: actions::Replies::default(),
                 tasks: workspace::Tasks::default(),
                 speech: speech::Speech::new(data.join("voice")),
+                tts: tts::Tts::default(),
                 voice: voice::Voice::default(),
                 voice_keys,
                 voice_key: Mutex::new(None),
                 folders: Mutex::new(folders::load(&data.join("folders.json"))),
                 folders_path: data.join("folders.json"),
+                project_roots: Mutex::new(folders::load_roots(&data.join("project-roots.json"))),
+                project_roots_path: data.join("project-roots.json"),
+                nav: Mutex::new(None),
                 states: Mutex::new(HashMap::new()),
                 script_path,
                 claude_limits_path: data.join("claude-limits.json"),

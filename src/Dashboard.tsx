@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { autoCheckEnabled, backgroundTasks, checkUpdate, hookStatus, taskList, toggleWidget, useDashboard, type AgentTask, type BackgroundTask, type HookStatus, type UpdateInfo } from "./api";
+import { autoCheckEnabled, backgroundTasks, checkUpdate, hookStatus, takeNav, taskList, toggleWidget, useDashboard, type AgentTask, type BackgroundTask, type HookStatus, type Nav, type UpdateInfo } from "./api";
 import { ChartIcon, CheckIcon, InboxIcon, ReportIcon, CompareIcon, PrIcon, ListIcon, FolderIcon, GraphIcon, PinIcon, PulseIcon, RefreshIcon, SlidersIcon, SparkIcon, PlusIcon, SpinIcon, TerminalIcon } from "./components/Icons";
 import { Logo } from "./components/Logo";
 import { SessionsView } from "./views/SessionsView";
@@ -57,7 +57,17 @@ export default function Dashboard() {
   useEffect(() => setFast(!!data && (data.approvals.length > 0 || data.replies.some((r) => r.status === "running"))), [data]);
   const [tasks, setTasks] = useState<BackgroundTask[]>([]);
   const [agentTasks, setAgentTasks] = useState<AgentTask[]>([]);
-  const loadAgentTasks = useCallback(() => { taskList().then(setAgentTasks).catch(() => {}); }, []);
+  const [nav, setNav] = useState<Nav | null>(null);
+  const loadAgentTasks = useCallback(() => {
+    taskList().then(setAgentTasks).catch(() => {});
+    takeNav().then((n) => {
+      if (!n) return;
+      setNav(n);
+      setOpenSessionId(null);
+      setOpenProject(null);
+      setPage(n.page === "compare" ? "compare" : "work");
+    }).catch(() => {});
+  }, []);
   useEffect(() => {
     const tick = () => backgroundTasks().then((t) => setTasks(t ?? [])).catch(() => {});
     tick();
@@ -189,13 +199,13 @@ export default function Dashboard() {
             onSession={setOpenSessionId}
           />
         ) : page === "work" ? (
-          <WorkspaceView data={data} tasks={agentTasks} onChange={loadAgentTasks} />
+          <WorkspaceView tasks={agentTasks} onChange={loadAgentTasks} focus={nav} />
         ) : page === "start" ? (
           <StartView />
         ) : page === "github" ? (
           <GithubView />
         ) : page === "compare" ? (
-          <CompareView data={data} />
+          <CompareView prefill={nav} />
         ) : page === "recap" ? (
           <RecapView />
         ) : page === "report" ? (
@@ -207,7 +217,7 @@ export default function Dashboard() {
         ) : page === "review" ? (
           <ReviewView data={data} onReload={reload} />
         ) : page === "home" ? (
-          <HomeView data={data} onNavigate={navigate} onOpenSession={setOpenSessionId} />
+          <HomeView data={data} tasks={agentTasks} onNavigate={navigate} onOpenSession={setOpenSessionId} />
         ) : page === "live" ? (
           <LiveView data={data} hooksMissing={!!hooks && hooks.missing.some((m) => m !== "StatusLine")} statusLineOn={!!hooks && !hooks.missing.includes("StatusLine")} onSettings={() => { setSetupTab("agents"); setPage("setup"); }} onRefresh={reload} onOpenSession={setOpenSessionId} />
         ) : page === "insights" ? (

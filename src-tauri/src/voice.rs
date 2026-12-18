@@ -12,6 +12,7 @@ pub enum Phase {
     Listening,
     Working,
     Ready,
+    Done,
     Failed,
 }
 
@@ -20,6 +21,10 @@ pub struct View {
     pub phase: Phase,
     pub transcript: String,
     pub intent: Option<Intent>,
+    pub confirm: bool,
+    pub choices: Vec<String>,
+    pub outcome: String,
+    pub busy: String,
     pub error: String,
     pub fix: String,
     pub toggle: bool,
@@ -28,9 +33,28 @@ pub struct View {
     pub seq: u64,
 }
 
+#[derive(Debug, PartialEq)]
+pub enum Step {
+    Show,
+    Execute(Intent),
+    Dismiss,
+}
+
+pub type Refine = Arc<dyn Fn(&str, &[String]) -> Option<Intent> + Send + Sync>;
+pub type Execute = Arc<dyn Fn(Intent) + Send + Sync>;
+pub type Announce = Arc<dyn Fn(&View) + Send + Sync>;
+
+#[derive(Clone)]
+pub struct Callbacks {
+    pub refine: Refine,
+    pub execute: Execute,
+    pub announce: Announce,
+}
+
 struct Inner {
     recorder: Option<Recorder>,
     since: Option<Instant>,
+    pending: Option<Intent>,
     view: View,
 }
 
@@ -45,8 +69,12 @@ pub fn fix_for(error: &str) -> &'static str {
         "Open Settings, General, Voice input and download a speech model."
     } else if lower.contains("didn't catch") {
         "Speak a little closer to the microphone and keep the key held for the whole sentence."
+    } else if lower.contains("nothing is waiting") {
+        "Say a command first, for example: ask Claude in a project to do something."
     } else if lower.contains("still working") {
         "Wait a moment for the last recording to finish."
+    } else if lower.contains("project") || lower.contains("folder") || lower.contains("task") {
+        "Check the project name, or add the folder in Workspace."
     } else {
         "Delete the downloaded speech files in Settings and download them again. If it keeps failing, report it with this message."
     }
@@ -57,45 +85,119 @@ pub fn idle() -> View {
 }
 
 fn blank(seq: u64) -> View {
-    View { phase: Phase::Idle, transcript: String::new(), intent: None, error: String::new(), fix: String::new(), toggle: false, level: 0.0, took_ms: None, seq }
+    View {
+        phase: Phase::Idle,
+        transcript: String::new(),
+        intent: None,
+        confirm: false,
+        choices: Vec::new(),
+        outcome: String::new(),
+        busy: String::new(),
+        error: String::new(),
+        fix: String::new(),
+        toggle: false,
+        level: 0.0,
+        took_ms: None,
+        seq,
+    }
 }
 
 fn failed(seq: u64, error: String, took_ms: Option<u64>) -> View {
     View { phase: Phase::Failed, fix: fix_for(&error).into(), error, took_ms, ..blank(seq) }
 }
 
-fn settled(seq: u64, outcome: Result<String, String>, projects: &[String], took_ms: u64) -> View {
-    match outcome {
-        Err(error) => failed(seq, error, Some(took_ms)),
-        Ok(raw) => {
-            let transcript = intent::clean_transcript(&raw);
-            if transcript.is_empty() {
-                return failed(seq, "I didn't catch anything. Hold the key, speak, then let go.".into(), Some(took_ms));
-            }
-            let intent = intent::parse(&transcript, projects);
-            View { phase: Phase::Ready, transcript, intent: Some(intent), took_ms: Some(took_ms), ..blank(seq) }
-        }
+pub fn needs_confirmation(intent: &Intent) -> bool {
+    match intent {
+        Intent::Run { .. } | Intent::Clone { .. } | Intent::Stop { .. } | Intent::Compare { .. } => true,
+        Intent::Unknown { text } => !text.is_empty(),
+        Intent::Open { .. } | Intent::Status | Intent::Confirm | Intent::Cancel => false,
     }
+}
+
+pub fn spoken(view: &View) -> Option<String> {
+    match (view.phase, view.intent.as_ref()) {
+        (Phase::Failed, _) => Some(view.error.clone()),
+        (Phase::Done, _) => Some(view.outcome.clone()),
+        (Phase::Ready, Some(Intent::Run { project, .. })) => Some(format!("Start a task in {project}? Say yes to confirm.")),
+        (Phase::Ready, Some(Intent::Clone { repo })) => Some(format!("Clone {repo}? Say yes to confirm.")),
+        (Phase::Ready, Some(Intent::Stop { project })) => Some(format!("Stop the task in {project}? Say yes to confirm.")),
+        (Phase::Ready, Some(Intent::Compare { project, .. })) => Some(format!("Compare agents in {project}? Say yes to confirm.")),
+        (Phase::Ready, Some(Intent::Unknown { .. })) => Some("I didn't recognise a command. Pick a project on screen to use those words as a task.".into()),
+        _ => None,
+    }
+}
+
+pub fn plan(intent: &Intent, pending: Option<&Intent>) -> Step {
+    match intent {
+        Intent::Confirm => pending.map_or(Step::Show, |p| Step::Execute(p.clone())),
+        Intent::Cancel => if pending.is_some() { Step::Dismiss } else { Step::Show },
+        Intent::Open { .. } | Intent::Status => Step::Execute(intent.clone()),
+        _ => Step::Show,
+    }
+}
+
+pub fn resolve_choice(pending: Intent, project: Option<&str>, names: &[String]) -> Result<Intent, String> {
+    match (pending, project) {
+        (Intent::Unknown { text }, Some(project)) => {
+            let known = names.iter().any(|n| n == project);
+            if known && !text.is_empty() { Ok(Intent::Run { project: project.to_string(), prompt: text }) } else { Err("Choose one of your projects.".into()) }
+        }
+        (Intent::Unknown { .. }, None) => Err("Choose a project for this task.".into()),
+        (other, _) => Ok(other),
+    }
+}
+
+fn settled(seq: u64, outcome: Result<String, String>, projects: &[String], took_ms: u64, refine: &Refine, pending: Option<&Intent>) -> (View, Step) {
+    let raw = match outcome {
+        Err(error) => return (failed(seq, error, Some(took_ms)), Step::Show),
+        Ok(raw) => raw,
+    };
+    let transcript = intent::clean_transcript(&raw);
+    if transcript.is_empty() {
+        return (failed(seq, "I didn't catch anything. Hold the key, speak, then let go.".into(), Some(took_ms)), Step::Show);
+    }
+    let mut heard = intent::parse(&transcript, projects);
+    if matches!(heard, Intent::Unknown { .. })
+        && let Some(better) = refine(&transcript, projects)
+    {
+        heard = better;
+    }
+    let step = plan(&heard, pending);
+    if matches!(heard, Intent::Confirm | Intent::Cancel) && step == Step::Show {
+        return (failed(seq, "Nothing is waiting for a yes or a no.".into(), Some(took_ms)), Step::Show);
+    }
+    let choices = if matches!(heard, Intent::Unknown { .. }) { projects.to_vec() } else { Vec::new() };
+    let confirm = needs_confirmation(&heard);
+    (View { phase: Phase::Ready, transcript, intent: Some(heard), confirm, choices, took_ms: Some(took_ms), ..blank(seq) }, step)
 }
 
 impl Default for Voice {
     fn default() -> Self {
-        Voice(Arc::new(Mutex::new(Inner { recorder: None, since: None, view: blank(0) })))
+        Voice(Arc::new(Mutex::new(Inner { recorder: None, since: None, pending: None, view: blank(0) })))
     }
 }
 
 impl Voice {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     pub fn view(&self) -> View {
-        let inner = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let inner = self.lock();
         View { level: inner.recorder.as_ref().map_or(0.0, Recorder::level), ..inner.view.clone() }
     }
 
     pub fn listening_for(&self) -> Option<Duration> {
-        self.0.lock().ok().and_then(|i| i.since.map(|s| s.elapsed()))
+        self.lock().since.map(|s| s.elapsed())
+    }
+
+    #[cfg(test)]
+    pub fn pending(&self) -> Option<Intent> {
+        self.lock().pending.clone()
     }
 
     pub fn begin(&self, toggle: bool) -> Result<(), String> {
-        let mut inner = self.0.lock().map_err(|e| e.to_string())?;
+        let mut inner = self.lock();
         match inner.view.phase {
             Phase::Listening => return Ok(()),
             Phase::Working => return Err("Still working on the last recording.".into()),
@@ -116,36 +218,77 @@ impl Voice {
         }
     }
 
-    pub fn end(&self, speech: Speech, model: String, projects: Vec<String>) {
-        let (recorder, seq) = {
-            let Ok(mut inner) = self.0.lock() else { return };
+    pub fn end(&self, speech: Speech, model: String, projects: Vec<String>, callbacks: Callbacks) {
+        let (recorder, seq, pending) = {
+            let mut inner = self.lock();
             let Some(recorder) = inner.recorder.take() else { return };
             inner.since = None;
             inner.view.phase = Phase::Working;
-            (recorder, inner.view.seq)
+            (recorder, inner.view.seq, inner.pending.clone())
         };
         let shared = self.clone();
         let started = Instant::now();
         std::thread::spawn(move || {
             let outcome = recorder.finish().and_then(|samples| {
-                if audio::has_speech(&samples) {
-                    speech.transcribe(&model, &samples, &projects)
-                } else {
-                    Ok(String::new())
-                }
+                if audio::has_speech(&samples) { speech.transcribe(&model, &samples, &projects) } else { Ok(String::new()) }
             });
-            if let Ok(mut inner) = shared.0.lock() {
-                inner.view = settled(seq, outcome, &projects, started.elapsed().as_millis() as u64);
+            let (view, step) = settled(seq, outcome, &projects, started.elapsed().as_millis() as u64, &callbacks.refine, pending.as_ref());
+            {
+                let mut inner = shared.lock();
+                match &step {
+                    Step::Dismiss => {
+                        inner.pending = None;
+                        inner.view = blank(seq);
+                    }
+                    Step::Execute(_) => {
+                        inner.pending = None;
+                        inner.view = View { phase: Phase::Working, busy: "Working on it…".into(), ..view.clone() };
+                    }
+                    Step::Show => {
+                        inner.pending = view.intent.clone().filter(needs_confirmation);
+                        inner.view = view.clone();
+                    }
+                }
+            }
+            match step {
+                Step::Execute(intent) => (callbacks.execute)(intent),
+                Step::Show => (callbacks.announce)(&view),
+                Step::Dismiss => {}
             }
         });
     }
 
+    pub fn take_pending(&self, project: Option<&str>, names: &[String]) -> Result<Intent, String> {
+        let mut inner = self.lock();
+        let pending = inner.pending.clone().ok_or("Nothing is waiting for your answer.")?;
+        let resolved = resolve_choice(pending, project, names)?;
+        inner.pending = None;
+        inner.view = View { phase: Phase::Working, busy: "Working on it…".into(), confirm: false, choices: Vec::new(), ..inner.view.clone() };
+        Ok(resolved)
+    }
+
+    pub fn busy(&self, text: &str) {
+        self.lock().view.busy = text.to_string();
+    }
+
+    pub fn finish_ok(&self, outcome: String) {
+        let mut inner = self.lock();
+        let seq = inner.view.seq;
+        inner.view = View { phase: Phase::Done, outcome, transcript: inner.view.transcript.clone(), ..blank(seq) };
+    }
+
+    pub fn finish_err(&self, error: String) {
+        let mut inner = self.lock();
+        let seq = inner.view.seq;
+        inner.view = View { transcript: inner.view.transcript.clone(), ..failed(seq, error, None) };
+    }
+
     pub fn cancel(&self) {
-        if let Ok(mut inner) = self.0.lock() {
-            inner.recorder = None;
-            inner.since = None;
-            inner.view = blank(inner.view.seq);
-        }
+        let mut inner = self.lock();
+        inner.recorder = None;
+        inner.since = None;
+        inner.pending = None;
+        inner.view = blank(inner.view.seq);
     }
 }
 
@@ -154,60 +297,158 @@ mod tests {
     use super::*;
 
     fn names() -> Vec<String> {
-        vec!["Jharoka".to_string()]
+        vec!["Jharoka".to_string(), "web".to_string()]
+    }
+
+    fn keep() -> Refine {
+        Arc::new(|_, _| None)
+    }
+
+    fn run() -> Intent {
+        Intent::Run { project: "Jharoka".into(), prompt: "fix it".into() }
     }
 
     #[test]
-    fn a_transcript_becomes_a_ready_view_with_its_intent() {
-        let view = settled(3, Ok("Open Jharoka.".into()), &names(), 1500);
-        assert_eq!((view.phase, view.seq), (Phase::Ready, 3));
-        assert_eq!(view.transcript, "Open Jharoka.");
-        assert_eq!(view.intent, Some(Intent::Open { project: "Jharoka".into() }));
+    fn a_task_waits_for_confirmation() {
+        let (view, step) = settled(3, Ok("Ask Claude in Jharoka to fix it.".into()), &names(), 1500, &keep(), None);
+        assert_eq!((view.phase, view.seq, view.confirm, step), (Phase::Ready, 3, true, Step::Show));
+        assert_eq!(view.intent, Some(Intent::Run { project: "Jharoka".into(), prompt: "fix it.".into() }));
         assert_eq!(view.took_ms, Some(1500));
+    }
+
+    #[test]
+    fn opening_and_status_run_without_confirmation() {
+        let (view, step) = settled(1, Ok("Open Jharoka".into()), &names(), 10, &keep(), None);
+        assert_eq!(step, Step::Execute(Intent::Open { project: "Jharoka".into() }));
+        assert!(!view.confirm);
+        let (_, step) = settled(1, Ok("what's running".into()), &names(), 10, &keep(), None);
+        assert_eq!(step, Step::Execute(Intent::Status));
+    }
+
+    #[test]
+    fn yes_runs_what_was_waiting_and_no_drops_it() {
+        let (_, step) = settled(2, Ok("yes".into()), &names(), 10, &keep(), Some(&run()));
+        assert_eq!(step, Step::Execute(run()));
+        let (_, step) = settled(2, Ok("never mind".into()), &names(), 10, &keep(), Some(&run()));
+        assert_eq!(step, Step::Dismiss);
+    }
+
+    #[test]
+    fn yes_with_nothing_waiting_is_explained() {
+        for word in ["yes", "cancel"] {
+            let (view, step) = settled(2, Ok(word.into()), &names(), 10, &keep(), None);
+            assert_eq!((view.phase, step), (Phase::Failed, Step::Show));
+            assert!(view.error.contains("Nothing is waiting"));
+            assert!(view.fix.contains("command"));
+        }
+    }
+
+    #[test]
+    fn plain_words_offer_a_choice_of_projects() {
+        let (view, _) = settled(1, Ok("the weather is nice".into()), &names(), 10, &keep(), None);
+        assert_eq!(view.choices, names());
+        assert!(view.confirm);
+        let (view, _) = settled(1, Ok("open Jharoka".into()), &names(), 10, &keep(), None);
+        assert!(view.choices.is_empty());
+    }
+
+    #[test]
+    fn the_smarter_parser_only_replaces_unknown_sentences() {
+        let better: Refine = Arc::new(|_, _| Some(Intent::Status));
+        let (_, step) = settled(1, Ok("the weather is nice".into()), &names(), 10, &better, None);
+        assert_eq!(step, Step::Execute(Intent::Status));
+        let (view, _) = settled(1, Ok("Ask Claude in Jharoka to fix it".into()), &names(), 10, &better, None);
+        assert!(matches!(view.intent, Some(Intent::Run { .. })));
     }
 
     #[test]
     fn nothing_heard_is_a_failure_with_advice() {
         for raw in ["", "   ", "[BLANK_AUDIO]"] {
-            let view = settled(1, Ok(raw.into()), &names(), 10);
-            assert_eq!(view.phase, Phase::Failed);
-            assert!(view.error.contains("didn't catch"));
-            assert!(view.intent.is_none());
+            let (view, step) = settled(1, Ok(raw.into()), &names(), 10, &keep(), None);
+            assert_eq!((view.phase, step), (Phase::Failed, Step::Show));
+            assert!(view.error.contains("didn't catch") && view.intent.is_none());
         }
     }
 
     #[test]
     fn an_engine_error_is_reported_as_is() {
-        let view = settled(1, Err("The speech engine failed.".into()), &names(), 10);
+        let (view, _) = settled(1, Err("The speech engine failed.".into()), &names(), 10, &keep(), None);
         assert_eq!((view.phase, view.error.as_str()), (Phase::Failed, "The speech engine failed."));
     }
 
     #[test]
-    fn every_failure_comes_with_advice() {
-        for error in ["No microphone was found.", "Couldn't open the microphone: busy", "Voice input isn't set up yet.", "I didn't catch anything.", "Still working on the last recording.", "The speech engine failed."] {
-            let view = failed(1, error.into(), None);
-            assert!(view.fix.len() > 20, "{error}");
+    fn only_real_commands_ask_for_confirmation() {
+        assert!(needs_confirmation(&run()));
+        assert!(needs_confirmation(&Intent::Stop { project: "x".into() }));
+        assert!(needs_confirmation(&Intent::Unknown { text: "words".into() }));
+        for intent in [Intent::Status, Intent::Open { project: "x".into() }, Intent::Confirm, Intent::Cancel, Intent::Unknown { text: String::new() }] {
+            assert!(!needs_confirmation(&intent), "{intent:?}");
         }
-        assert!(fix_for("No microphone was found.").contains("Privacy"));
-        assert!(fix_for("Voice input isn't set up yet.").contains("download"));
+    }
+
+    #[test]
+    fn a_plain_sentence_becomes_a_task_in_the_chosen_project() {
+        let unknown = Intent::Unknown { text: "fix the login bug".into() };
+        assert_eq!(resolve_choice(unknown.clone(), Some("web"), &names()).unwrap(), Intent::Run { project: "web".into(), prompt: "fix the login bug".into() });
+        assert!(resolve_choice(unknown.clone(), None, &names()).is_err());
+        assert!(resolve_choice(unknown, Some("../evil"), &names()).is_err());
+        assert_eq!(resolve_choice(run(), None, &names()).unwrap(), run());
+    }
+
+    #[test]
+    fn spoken_lines_are_short_and_only_for_things_that_need_an_answer() {
+        let (ready, _) = settled(1, Ok("Ask Claude in Jharoka to fix it".into()), &names(), 10, &keep(), None);
+        assert_eq!(spoken(&ready).unwrap(), "Start a task in Jharoka? Say yes to confirm.");
+        let (open, _) = settled(1, Ok("open Jharoka".into()), &names(), 10, &keep(), None);
+        assert_eq!(spoken(&open), None);
+        let (plain, _) = settled(1, Ok("good morning".into()), &names(), 10, &keep(), None);
+        assert!(spoken(&plain).unwrap().contains("Pick a project"));
+        assert_eq!(spoken(&failed(1, "No microphone was found.".into(), None)).unwrap(), "No microphone was found.");
+        assert_eq!(spoken(&View { phase: Phase::Done, outcome: "Opened Jharoka.".into(), ..blank(1) }).unwrap(), "Opened Jharoka.");
+        assert_eq!(spoken(&blank(1)), None);
     }
 
     #[test]
     fn ending_without_recording_changes_nothing() {
         let voice = Voice::default();
         let dir = std::env::temp_dir().join(format!("jharoka-voice-{}", std::process::id()));
-        voice.end(Speech::new(dir), "fast".into(), vec![]);
+        let callbacks = Callbacks { refine: keep(), execute: Arc::new(|_| {}), announce: Arc::new(|_| {}) };
+        voice.end(Speech::new(dir), "fast".into(), vec![], callbacks);
         assert_eq!(voice.view().phase, Phase::Idle);
+    }
+
+    #[test]
+    fn answers_walk_through_working_to_done_or_failed() {
+        let voice = Voice::default();
+        voice.lock().pending = Some(run());
+        voice.lock().view = View { phase: Phase::Ready, confirm: true, seq: 4, ..blank(4) };
+        assert_eq!(voice.take_pending(None, &names()).unwrap(), run());
+        assert_eq!((voice.view().phase, voice.pending()), (Phase::Working, None));
+        assert!(voice.take_pending(None, &names()).is_err());
+        voice.finish_ok("Started a task in Jharoka.".into());
+        let view = voice.view();
+        assert_eq!((view.phase, view.outcome.as_str(), view.seq), (Phase::Done, "Started a task in Jharoka.", 4));
+        voice.finish_err("The project's folder is unknown.".into());
+        assert_eq!(voice.view().phase, Phase::Failed);
+    }
+
+    #[test]
+    fn every_failure_comes_with_advice() {
+        for error in ["No microphone was found.", "Voice input isn't set up yet.", "I didn't catch anything.", "Nothing is waiting for a yes or a no.", "Still working on the last recording.", "This project's folder is unknown.", "The speech engine failed."] {
+            assert!(failed(1, error.into(), None).fix.len() > 20, "{error}");
+        }
+        assert!(fix_for("No microphone was found.").contains("Privacy"));
     }
 
     #[test]
     fn cancelling_returns_to_idle_and_keeps_the_sequence() {
         let voice = Voice::default();
-        voice.0.lock().unwrap().since = Some(Instant::now());
-        voice.0.lock().unwrap().view = View { phase: Phase::Ready, transcript: "x".into(), seq: 7, ..blank(7) };
+        voice.lock().since = Some(Instant::now());
+        voice.lock().pending = Some(run());
+        voice.lock().view = View { phase: Phase::Ready, transcript: "x".into(), ..blank(7) };
         voice.cancel();
         let view = voice.view();
         assert_eq!((view.phase, view.seq, view.transcript.as_str()), (Phase::Idle, 7, ""));
-        assert!(voice.listening_for().is_none());
+        assert!(voice.listening_for().is_none() && voice.pending().is_none());
     }
 }

@@ -269,8 +269,9 @@ export type AlertSettings = {
   quiet_allow_needs_you: boolean;
 };
 export type GithubSettings = { enabled: boolean; all_accounts: boolean };
-export type VoiceSettings = { enabled: boolean; hotkey: string; model: string; mode: "hold" | "toggle" };
-export type Settings = { github: GithubSettings; alerts: AlertSettings; push: PushSettings; approvals: ApprovalSettings; sound: SoundSettings; limits: LimitSettings; history: HistorySettings; voice: VoiceSettings };
+export type VoiceSettings = { enabled: boolean; hotkey: string; model: string; mode: "hold" | "toggle"; smart: boolean };
+export type SpeakSettings = { enabled: boolean; voice: string; rate: number; on_done: boolean; on_needs_you: boolean; replies: boolean };
+export type Settings = { github: GithubSettings; alerts: AlertSettings; push: PushSettings; approvals: ApprovalSettings; sound: SoundSettings; limits: LimitSettings; history: HistorySettings; voice: VoiceSettings; speak: SpeakSettings };
 export const decidePermission = (requestId: string, allow: boolean, reason: string) =>
   invoke("decide_permission", { requestId, allow, reason });
 export const getSettings = () => invoke<Settings>("get_settings");
@@ -346,14 +347,22 @@ export type AgentTask = {
   cost_usd: number | null;
   error: string;
 };
-export const taskStart = (project: string, prompt: string, resume: string | null) => invoke<string>("task_start", { project, prompt, resume });
+export type Attachment = { name: string; data: string };
+export const taskStart = (project: string, prompt: string, resume: string | null, images: Attachment[] = []) => invoke<string>("task_start", { project, prompt, resume, images });
 export type ProjectFolder = { name: string; path: string };
+export type Project = { name: string; path: string; source: "added" | "recent" | "found" };
+export type Nav = { page: string; project: string; prompt: string };
+export const workspaceProjects = () => invoke<Project[]>("workspace_projects");
+export const workspaceRoots = () => invoke<string[]>("workspace_roots");
+export const workspaceAddRoot = () => invoke<string | null>("workspace_add_root");
+export const workspaceRemoveRoot = (path: string) => invoke("workspace_remove_root", { path });
+export const takeNav = () => invoke<Nav | null>("take_nav");
 export const workspaceFolders = () => invoke<ProjectFolder[]>("workspace_folders");
 export const workspaceAddFolder = () => invoke<ProjectFolder | null>("workspace_add_folder");
 export const workspaceClone = (repo: string) => invoke<ProjectFolder | null>("workspace_clone", { repo });
 export const workspaceForgetFolder = (name: string) => invoke("workspace_forget_folder", { name });
 export const taskList = () => invoke<AgentTask[]>("task_list");
-export const taskSend = (id: string, message: string) => invoke("task_send", { id, message });
+export const taskSend = (id: string, message: string, images: Attachment[] = []) => invoke("task_send", { id, message, images });
 export const taskDecide = (id: string, requestId: string, allow: boolean) => invoke("task_decide", { id, requestId, allow });
 export const taskStop = (id: string) => invoke("task_stop", { id });
 export const taskDismiss = (id: string) => invoke("task_dismiss", { id });
@@ -371,9 +380,27 @@ export type Intent =
   | { kind: "run"; project: string; prompt: string }
   | { kind: "open"; project: string }
   | { kind: "clone"; repo: string }
+  | { kind: "stop"; project: string }
+  | { kind: "compare"; project: string; prompt: string }
+  | { kind: "confirm" }
+  | { kind: "cancel" }
   | { kind: "status" }
   | { kind: "unknown"; text: string };
-export type VoiceView = { phase: "idle" | "listening" | "working" | "ready" | "failed"; transcript: string; intent: Intent | null; error: string; fix: string; toggle: boolean; level: number; took_ms: number | null; seq: number };
+export type VoiceView = {
+  phase: "idle" | "listening" | "working" | "ready" | "done" | "failed";
+  transcript: string;
+  intent: Intent | null;
+  confirm: boolean;
+  choices: string[];
+  outcome: string;
+  busy: string;
+  error: string;
+  fix: string;
+  toggle: boolean;
+  level: number;
+  took_ms: number | null;
+  seq: number;
+};
 export const voiceStatus = () => invoke<VoiceStatus>("voice_status");
 export const voiceInstall = (model: string) => invoke("voice_install", { model });
 export const voiceRemove = () => invoke("voice_remove");
@@ -381,3 +408,14 @@ export const voiceState = () => invoke<VoiceView>("voice_state");
 export const voiceHold = (down: boolean) => invoke("voice_hold", { down });
 export const voiceClear = () => invoke("voice_clear");
 export const openMicrophoneSettings = () => invoke("open_microphone_settings");
+export type FileEntry = { name: string; dir: boolean; size: number };
+export type FileView = { path: string; text: string; truncated: boolean; binary: boolean };
+export const projectTree = (project: string, path: string) => invoke<FileEntry[]>("project_tree", { project, path });
+export const projectFile = (project: string, path: string) => invoke<FileView>("project_file", { project, path });
+export const taskChanges = (id: string) => invoke<Changes>("task_changes", { id });
+export const ttsVoices = () => invoke<string[]>("tts_voices");
+export const ttsTest = (speak: SpeakSettings) => invoke("tts_test", { speak });
+export const ttsStop = () => invoke("tts_stop");
+export const taskReadAloud = (id: string) => invoke("task_read_aloud", { id });
+export const voiceConfirm = (project: string | null) => invoke("voice_confirm", { project });
+export const voiceOverlayHeight = (height: number) => invoke("voice_overlay_height", { height });

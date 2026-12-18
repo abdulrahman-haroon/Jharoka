@@ -1,4 +1,5 @@
 use crate::actions;
+use crate::images::Image;
 use crate::policy::{self, Verdict};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -76,8 +77,21 @@ fn cap(text: &str, max: usize) -> String {
     text.chars().take(max).collect()
 }
 
-fn user_line(text: &str) -> String {
-    json!({ "type": "user", "message": { "role": "user", "content": text } }).to_string()
+fn user_line(text: &str, images: &[Image]) -> String {
+    if images.is_empty() {
+        return json!({ "type": "user", "message": { "role": "user", "content": text } }).to_string();
+    }
+    let mut content = vec![json!({ "type": "text", "text": text })];
+    content.extend(images.iter().map(|i| json!({ "type": "image", "source": { "type": "base64", "media_type": i.media_type, "data": i.data } })));
+    json!({ "type": "user", "message": { "role": "user", "content": content } }).to_string()
+}
+
+fn shown_text(text: &str, images: &[Image]) -> String {
+    match images.len() {
+        0 => cap(text, MAX_TEXT_CHARS),
+        1 => format!("{}\n[1 image attached]", cap(text, MAX_TEXT_CHARS)),
+        n => format!("{}\n[{n} images attached]", cap(text, MAX_TEXT_CHARS)),
+    }
 }
 
 fn allow_line(request_id: &str, input: &Value) -> String {
@@ -158,10 +172,14 @@ impl Task {
         self.items.drain(..over);
     }
 
-    pub fn add_user(&mut self, text: &str) -> String {
-        self.push("you", cap(text, MAX_TEXT_CHARS));
+    pub fn add_user(&mut self, text: &str, images: &[Image]) -> String {
+        self.push("you", shown_text(text, images));
         self.status = Status::Working;
-        user_line(text)
+        user_line(text, images)
+    }
+
+    pub fn folder(&self) -> &Path {
+        &self.shown_root
     }
 
     fn note_change(&mut self, tool: &str, input: &Value) {
@@ -326,7 +344,7 @@ impl Tasks {
         tasks.into_iter().map(|(_, t)| t).collect()
     }
 
-    pub fn start(&self, project: &str, folder: &Path, resume: Option<&str>, prompt: &str, on_ask: OnAsk) -> Result<String, String> {
+    pub fn start(&self, project: &str, folder: &Path, resume: Option<&str>, prompt: &str, images: &[Image], on_ask: OnAsk) -> Result<String, String> {
         let prompt = prompt.trim();
         if prompt.is_empty() || prompt.chars().count() > MAX_PROMPT_CHARS {
             return Err("The task must be between 1 and 20,000 characters.".into());
@@ -341,7 +359,7 @@ impl Tasks {
             format!("t{}", inner.next)
         };
         let mut task = Task::new(id.clone(), project.to_string(), folder)?;
-        let first = task.add_user(prompt);
+        let first = task.add_user(prompt, images);
         let mut child = actions::spawn_claude_task(folder, resume)?;
         let pid = child.id();
         let (Some(stdin), Some(stdout), Some(stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else {
@@ -381,7 +399,7 @@ impl Tasks {
         });
     }
 
-    pub fn send(&self, id: &str, message: &str) -> Result<(), String> {
+    pub fn send(&self, id: &str, message: &str, images: &[Image]) -> Result<(), String> {
         let message = message.trim();
         if message.is_empty() || message.chars().count() > MAX_PROMPT_CHARS {
             return Err("The message must be between 1 and 20,000 characters.".into());
@@ -390,7 +408,7 @@ impl Tasks {
             if e.task.status != Status::Idle {
                 return Err("Claude is still working on the last message.".to_string());
             }
-            Ok((e.task.add_user(message), e.stdin.clone()))
+            Ok((e.task.add_user(message, images), e.stdin.clone()))
         })??;
         write_line(&stdin, &line)
     }
@@ -398,6 +416,14 @@ impl Tasks {
     pub fn decide(&self, id: &str, request_id: &str, allow: bool) -> Result<(), String> {
         let (line, stdin) = self.with(id, |e| e.task.decide(request_id, allow).map(|l| (l, e.stdin.clone())))??;
         write_line(&stdin, &line)
+    }
+
+    pub fn reply_text(&self, id: &str) -> Result<Option<String>, String> {
+        self.with(id, |e| e.task.items.iter().rev().find(|i| i.kind == "agent").map(|i| i.text.clone()))
+    }
+
+    pub fn folder(&self, id: &str) -> Result<PathBuf, String> {
+        self.with(id, |e| e.task.folder().to_path_buf())
     }
 
     pub fn stop(&self, id: &str) -> Result<(), String> {
@@ -588,7 +614,7 @@ mod tests {
         let dir = sandbox("send");
         let mut t = task(&dir);
         t.apply_line(r#"{"type":"result","is_error":false}"#);
-        let line = t.add_user("and now the tests");
+        let line = t.add_user("and now the tests", &[]);
         let v: Value = serde_json::from_str(&line).unwrap();
         assert_eq!(v["message"]["content"], "and now the tests");
         assert_eq!(t.status, Status::Working);
@@ -609,6 +635,23 @@ mod tests {
         stopped.stopped_by_user = true;
         stopped.finish("killed");
         assert_eq!((stopped.status, stopped.error.as_str()), (Status::Stopped, ""));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn images_travel_as_base64_blocks_and_show_as_a_note() {
+        let dir = sandbox("images");
+        let mut t = task(&dir);
+        let image = Image { media_type: "image/png", data: "AAAA".into() };
+        let line = t.add_user("what is this", &[image.clone(), image]);
+        let v: Value = serde_json::from_str(&line).unwrap();
+        let blocks = v["message"]["content"].as_array().unwrap();
+        assert_eq!(blocks.len(), 3);
+        assert_eq!((blocks[0]["type"].as_str(), blocks[0]["text"].as_str()), (Some("text"), Some("what is this")));
+        assert_eq!(blocks[1]["source"]["media_type"], "image/png");
+        assert_eq!(blocks[1]["source"]["data"], "AAAA");
+        assert_eq!(t.items.last().unwrap().text, "what is this\n[2 images attached]");
+        assert_eq!(t.folder(), dir.as_path());
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -657,7 +700,7 @@ mod tests {
         let seen = asked.clone();
         let on_ask: OnAsk = Arc::new(move |_, p| seen.lock().unwrap().push(p.detail.clone()));
         let prompt = "Create a file named made.txt containing the word ok, then run exactly this shell command: node -e \"require('fs').writeFileSync('ran.txt', '1')\" and tell me when it is done.";
-        let id = tasks.start("demo", &dir, None, prompt, on_ask).unwrap();
+        let id = tasks.start("demo", &dir, None, prompt, &[], on_ask).unwrap();
 
         let waiting = wait_for(&tasks, |t| t.status == Status::Waiting || t.status == Status::Idle);
         assert_eq!(waiting.status, Status::Waiting, "a command must wait for the user: {waiting:?}");
@@ -670,7 +713,7 @@ mod tests {
         assert!(!asked.lock().unwrap().is_empty());
         assert!(dir.join("ran.txt").exists());
 
-        tasks.send(&id, "Say the single word pong.").unwrap();
+        tasks.send(&id, "Say the single word pong.", &[]).unwrap();
         let again = wait_for(&tasks, |t| t.status == Status::Idle && t.items.iter().any(|i| i.kind == "you" && i.text.contains("pong")));
         assert!(again.items.iter().any(|i| i.kind == "agent" && i.text.to_lowercase().contains("pong")));
 

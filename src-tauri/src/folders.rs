@@ -4,6 +4,9 @@ use std::path::{Path, PathBuf};
 
 const MAX_FOLDERS: usize = 100;
 const MAX_REPO_PART: usize = 100;
+const MAX_ROOTS: usize = 10;
+const MAX_DISCOVERED: usize = 300;
+const SKIPPED_DIRS: [&str; 8] = ["node_modules", "target", "dist", "build", "vendor", "venv", ".venv", "__pycache__"];
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Folder {
@@ -48,6 +51,71 @@ pub fn remove(folders: &mut Vec<Folder>, name: &str) -> bool {
     let before = folders.len();
     folders.retain(|f| f.name != name);
     folders.len() != before
+}
+
+pub fn load_roots(path: &Path) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(path) else { return Vec::new() };
+    serde_json::from_str(&text).unwrap_or_else(|_| {
+        let _ = std::fs::rename(path, path.with_extension("json.bad"));
+        Vec::new()
+    })
+}
+
+pub fn save_roots(path: &Path, roots: &[String]) -> Result<(), String> {
+    let text = serde_json::to_string_pretty(roots).map_err(|e| e.to_string())?;
+    library::write_atomic(path, &text)
+}
+
+pub fn add_root(roots: &mut Vec<String>, root: PathBuf) -> Result<String, String> {
+    let path = root.to_string_lossy().into_owned();
+    if crate::logs::project_name(&path) == "unknown" {
+        return Err("Pick a folder, not a whole drive.".into());
+    }
+    if roots.iter().any(|r| r.eq_ignore_ascii_case(&path)) {
+        return Ok(path);
+    }
+    if roots.len() >= MAX_ROOTS {
+        return Err("The list is full. Remove a folder first.".into());
+    }
+    roots.push(path.clone());
+    Ok(path)
+}
+
+fn is_repo(dir: &Path) -> bool {
+    dir.join(".git").exists()
+}
+
+fn child_dirs(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    let mut dirs: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .filter(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            !name.starts_with('.') && !SKIPPED_DIRS.contains(&name.as_str())
+        })
+        .map(|e| e.path())
+        .collect();
+    dirs.sort();
+    dirs
+}
+
+pub fn discover(root: &Path) -> Vec<Folder> {
+    let mut found = Vec::new();
+    let mut queue: Vec<(PathBuf, usize)> = child_dirs(root).into_iter().map(|d| (d, 1)).collect();
+    queue.reverse();
+    while let Some((dir, depth)) = queue.pop() {
+        if found.len() >= MAX_DISCOVERED {
+            break;
+        }
+        if is_repo(&dir) {
+            let path = dir.to_string_lossy().into_owned();
+            found.push(Folder { name: crate::logs::project_name(&path), path });
+        } else if depth < 2 {
+            queue.extend(child_dirs(&dir).into_iter().rev().map(|d| (d, depth + 1)));
+        }
+    }
+    found
 }
 
 fn valid_part(part: &str, allow_dot: bool) -> bool {
@@ -103,6 +171,50 @@ mod tests {
         assert_eq!(list.len(), 1);
         assert!(remove(&mut list, "api"));
         assert!(!remove(&mut list, "api"));
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("jharoka-roots-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn repositories_are_found_two_levels_down_and_junk_is_skipped() {
+        let root = scratch("discover");
+        for repo in ["alpha", "group/beta", "group/deep/gamma", "node_modules/delta", ".hidden/epsilon"] {
+            std::fs::create_dir_all(root.join(repo).join(".git")).unwrap();
+        }
+        std::fs::create_dir_all(root.join("plain").join("src")).unwrap();
+        std::fs::write(root.join("worktree"), "x").unwrap();
+        std::fs::create_dir_all(root.join("linked")).unwrap();
+        std::fs::write(root.join("linked").join(".git"), "gitdir: ../elsewhere").unwrap();
+        let names: Vec<String> = discover(&root).into_iter().map(|f| f.name).collect();
+        assert_eq!(names, ["alpha", "beta", "linked"]);
+        assert!(discover(&root.join("missing")).is_empty());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn roots_are_unique_limited_and_persist() {
+        let mut roots = Vec::new();
+        assert_eq!(add_root(&mut roots, PathBuf::from("/work")).unwrap(), "/work");
+        add_root(&mut roots, PathBuf::from("/WORK")).unwrap();
+        assert_eq!(roots.len(), 1);
+        assert!(add_root(&mut roots, PathBuf::from("/")).is_err());
+        for i in 0..MAX_ROOTS - 1 {
+            add_root(&mut roots, PathBuf::from(format!("/r{i}"))).unwrap();
+        }
+        assert!(add_root(&mut roots, PathBuf::from("/one-too-many")).is_err());
+        let dir = scratch("roots-file");
+        let file = dir.join("roots.json");
+        save_roots(&file, &roots).unwrap();
+        assert_eq!(load_roots(&file), roots);
+        std::fs::write(&file, "nope").unwrap();
+        assert!(load_roots(&file).is_empty());
+        assert!(dir.join("roots.json.bad").exists());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
