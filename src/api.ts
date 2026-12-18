@@ -130,6 +130,8 @@ export type Marks = { name: string; note: string; tags: string[]; pinned: boolea
 export type Message = { role: "you" | "agent"; text: string; at: string };
 export const sessionHistory = () => invoke<SessionRow[]>("session_history");
 export const lastReply = (id: string) => invoke<string>("last_reply", { id });
+export type ThreadMessage = Message & { steps: string[] };
+export const readSessionThread = (id: string) => invoke<{ messages: ThreadMessage[]; hidden: number }>("read_session_thread", { id });
 export const readSession = (id: string) => invoke<{ messages: Message[]; hidden: number }>("read_session", { id });
 export const searchConversations = (query: string) => invoke<{ id: string; snippet: string }[]>("search_conversations", { query });
 export const handoff = (id: string) => invoke<string>("handoff", { id });
@@ -270,7 +272,7 @@ export type AlertSettings = {
 };
 export type GithubSettings = { enabled: boolean; all_accounts: boolean };
 export type VoiceSettings = { enabled: boolean; hotkey: string; model: string; mode: "hold" | "toggle"; smart: boolean };
-export type SpeakSettings = { enabled: boolean; engine: "windows" | "piper"; voice: string; piper_voice: "amy" | "ryan"; rate: number; on_done: boolean; on_needs_you: boolean; replies: boolean };
+export type SpeakSettings = { enabled: boolean; engine: "windows" | "piper"; voice: string; piper_voice: "amy" | "ryan" | "jenny" | "alba" | "alan" | "northern"; rate: number; on_done: boolean; on_needs_you: boolean; replies: boolean };
 export type TtsStatus = { supported: boolean; engine: boolean; voices: { id: string; label: string; installed: boolean }[]; installing: { what: string; done: number; total: number } | null; error: string };
 export const ttsStatus = () => invoke<TtsStatus>("tts_status");
 export const ttsInstall = (voice: string) => invoke("tts_install", { voice });

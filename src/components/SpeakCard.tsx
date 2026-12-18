@@ -8,7 +8,7 @@ const ENGINES = [
   ["windows", "Windows voices", "The voices already installed in Windows. Nothing to download."],
 ] as const;
 
-const PIPER = [["amy", "Amy", "Female"], ["ryan", "Ryan", "Male"]] as const;
+const PIPER = [["amy", "Amy", "American woman"], ["ryan", "Ryan", "American man"], ["jenny", "Jenny", "Irish-English woman"], ["alba", "Alba", "Scottish woman"], ["alan", "Alan", "British man"], ["northern", "Northern", "Northern English man"]] as const;
 
 const megabytes = (n: number) => `${Math.round(n / 1_048_576)} MB`;
 
@@ -84,7 +84,7 @@ export function SpeakCard({ speak: s, save }: Props) {
                   ) : tts && !ready && (
                     <div className="voice-row">
                       <button type="button" className="primary" onClick={() => { setError(""); ttsInstall(s.piper_voice).catch((e) => setError(String(e))); }}>
-                        Download {voice?.label || (s.piper_voice === "ryan" ? "Ryan" : "Amy")}
+                        Download {voice?.label || PIPER.find(([id]) => id === s.piper_voice)?.[1]}
                       </button>
                       <span className="field-hint">{tts.engine ? "One time, for this voice." : "One time, about 85 MB with the speech engine."} Checked against a fixed checksum before use.</span>
                     </div>

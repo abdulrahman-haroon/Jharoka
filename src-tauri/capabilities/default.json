@@ -30,6 +30,7 @@
     "allow-decide-permission",
     "allow-session-history",
     "allow-read-session",
+    "allow-read-session-thread",
     "allow-search-conversations",
     "allow-handoff",
     "allow-set-marks",

@@ -173,7 +173,7 @@ fn first_line(text: &str) -> &str {
     text.lines().next().unwrap_or("")
 }
 
-fn describe_tool(name: &str, input: &Value) -> String {
+pub(crate) fn describe_tool(name: &str, input: &Value) -> String {
     let detail = match name {
         "Bash" | "PowerShell" => input["command"].as_str().map(first_line),
         "Glob" | "Grep" => input["pattern"].as_str(),

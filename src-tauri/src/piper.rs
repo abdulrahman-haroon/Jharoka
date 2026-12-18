@@ -30,7 +30,7 @@ pub struct Voice {
     config_bytes: u64,
 }
 
-pub const VOICES: [Voice; 2] = [
+pub const VOICES: [Voice; 6] = [
     Voice {
         id: "amy",
         label: "Amy (woman, calm)",
@@ -52,6 +52,50 @@ pub const VOICES: [Voice; 2] = [
         config_url: "https://huggingface.co/rhasspy/piper-voices/resolve/9f800697ad9dfc9533f9e6191d04da0ecdd204f5/en/en_US/ryan/medium/en_US-ryan-medium.onnx.json",
         config_sha256: "44034c056cb15681b2ad494307c7f3f2e4499d1253c700c711fa0a4607ffe78d",
         config_bytes: 4_883,
+    },
+    Voice {
+        id: "jenny",
+        label: "Jenny (woman, Irish-English)",
+        model: "en_GB-jenny_dioco-medium",
+        model_url: "https://huggingface.co/rhasspy/piper-voices/resolve/9f800697ad9dfc9533f9e6191d04da0ecdd204f5/en/en_GB/jenny_dioco/medium/en_GB-jenny_dioco-medium.onnx",
+        model_sha256: "469c630d209e139dd392a66bf4abde4ab86390a0269c1e47b4e5d7ce81526b01",
+        model_bytes: 63_201_294,
+        config_url: "https://huggingface.co/rhasspy/piper-voices/resolve/9f800697ad9dfc9533f9e6191d04da0ecdd204f5/en/en_GB/jenny_dioco/medium/en_GB-jenny_dioco-medium.onnx.json",
+        config_sha256: "a9a7a93a317c9a3cb6563e37eb057df9ef09c06188a8a4341b0fcb58cba54dd4",
+        config_bytes: 4_895,
+    },
+    Voice {
+        id: "alba",
+        label: "Alba (woman, Scottish)",
+        model: "en_GB-alba-medium",
+        model_url: "https://huggingface.co/rhasspy/piper-voices/resolve/9f800697ad9dfc9533f9e6191d04da0ecdd204f5/en/en_GB/alba/medium/en_GB-alba-medium.onnx",
+        model_sha256: "401369c4a81d09fdd86c32c5c864440811dbdcc66466cde2d64f7133a66ad03b",
+        model_bytes: 63_201_294,
+        config_url: "https://huggingface.co/rhasspy/piper-voices/resolve/9f800697ad9dfc9533f9e6191d04da0ecdd204f5/en/en_GB/alba/medium/en_GB-alba-medium.onnx.json",
+        config_sha256: "aa965a2f02ecced632c2694e1fc72bbff6d65f265fab567ca945918c73dd89f4",
+        config_bytes: 4_888,
+    },
+    Voice {
+        id: "alan",
+        label: "Alan (man, British)",
+        model: "en_GB-alan-medium",
+        model_url: "https://huggingface.co/rhasspy/piper-voices/resolve/9f800697ad9dfc9533f9e6191d04da0ecdd204f5/en/en_GB/alan/medium/en_GB-alan-medium.onnx",
+        model_sha256: "0a309668932205e762801f1efc2736cd4b0120329622adf62be09e56339d3330",
+        model_bytes: 63_201_294,
+        config_url: "https://huggingface.co/rhasspy/piper-voices/resolve/9f800697ad9dfc9533f9e6191d04da0ecdd204f5/en/en_GB/alan/medium/en_GB-alan-medium.onnx.json",
+        config_sha256: "c0f0d124e5895c00e7c03b35dcc8287f319a6998a365b182deb5c8e752ee8c1e",
+        config_bytes: 4_888,
+    },
+    Voice {
+        id: "northern",
+        label: "Northern (man, English)",
+        model: "en_GB-northern_english_male-medium",
+        model_url: "https://huggingface.co/rhasspy/piper-voices/resolve/9f800697ad9dfc9533f9e6191d04da0ecdd204f5/en/en_GB/northern_english_male/medium/en_GB-northern_english_male-medium.onnx",
+        model_sha256: "57a219ae8e638873db7d18893304be5069c42868f392bb95c3ff17f0690d0689",
+        model_bytes: 63_201_294,
+        config_url: "https://huggingface.co/rhasspy/piper-voices/resolve/9f800697ad9dfc9533f9e6191d04da0ecdd204f5/en/en_GB/northern_english_male/medium/en_GB-northern_english_male-medium.onnx.json",
+        config_sha256: "69557ed3d974463453e9b0c09dd99a7ed0e52b8b87b64b357dbeeb2540a97d47",
+        config_bytes: 4_847,
     },
 ];
 

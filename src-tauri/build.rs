@@ -30,6 +30,7 @@ fn main() {
         "decide_permission",
         "session_history",
         "read_session",
+        "read_session_thread",
         "last_reply",
         "search_conversations",
         "handoff",

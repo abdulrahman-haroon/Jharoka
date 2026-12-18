@@ -1633,6 +1633,27 @@ async fn read_session(app: AppHandle, id: String) -> Result<Transcript, String> 
     .await
 }
 
+#[derive(serde::Serialize)]
+struct Thread {
+    messages: Vec<transcript::Entry>,
+    hidden: usize,
+}
+
+/// The conversation with the agent's tool calls as one-line steps, for the project page's thread.
+#[tauri::command]
+async fn read_session_thread(app: AppHandle, id: String) -> Result<Thread, String> {
+    blocking(app, move |state| {
+        let mut messages = match session_files(state)?.get(&id) {
+            Some(files) => transcript::read_thread(files),
+            None => messages_of(state, None, &id).into_iter().map(|m| transcript::Entry { role: m.role, text: m.text, at: m.at, steps: Vec::new() }).collect(),
+        };
+        let hidden = messages.len().saturating_sub(MAX_SHOWN_MESSAGES);
+        messages.drain(..hidden);
+        Ok(Thread { messages, hidden })
+    })
+    .await
+}
+
 const MAX_PEEK_CHARS: usize = 1500;
 
 /// The agent's last message in a session, for the widget's "last output" peek (maintainer decision,
@@ -2170,6 +2191,7 @@ pub fn run() {
             decide_permission,
             session_history,
             read_session,
+            read_session_thread,
             last_reply,
             search_conversations,
             handoff,
