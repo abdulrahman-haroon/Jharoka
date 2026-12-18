@@ -37,6 +37,8 @@ pub struct View {
     pub dictate: bool,
     /// A project to pre-select when the words name none.
     pub suggest: String,
+    /// What the speech engine makes of the words so far, while the key is still down.
+    pub partial: String,
 }
 
 #[derive(Debug, PartialEq)]
@@ -47,11 +49,15 @@ pub enum Step {
 }
 
 const MAX_TEXT_CHARS: usize = 4_000;
+const PREVIEW_EVERY: Duration = Duration::from_millis(900);
+const PREVIEW_MIN_SAMPLES: usize = 12_000;
 
 pub type Refine = Arc<dyn Fn(&str, &[String]) -> Option<Intent> + Send + Sync>;
 pub type Execute = Arc<dyn Fn(Intent) + Send + Sync>;
 pub type Announce = Arc<dyn Fn(&View) + Send + Sync>;
 /// Tries to use the words as the answer to a question an agent is waiting on.
+/// Turns what has been heard so far into text, for the live preview.
+pub type Live = Arc<dyn Fn(&[i16]) -> Option<String> + Send + Sync>;
 pub type Answer = Arc<dyn Fn(&str) -> Option<Result<String, String>> + Send + Sync>;
 
 #[derive(Clone)]
@@ -124,6 +130,7 @@ fn blank(seq: u64) -> View {
         quiet: false,
         dictate: false,
         suggest: String::new(),
+        partial: String::new(),
     }
 }
 
@@ -212,6 +219,33 @@ impl Voice {
         View { level: inner.recorder.as_ref().map_or(0.0, Recorder::level), ..inner.view.clone() }
     }
 
+    fn preview(&self, seq: u64, live: Live) {
+        let shared = self.clone();
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(PREVIEW_EVERY);
+                let samples = {
+                    let inner = shared.lock();
+                    match (&inner.recorder, inner.view.phase) {
+                        (Some(recorder), Phase::Listening) if inner.view.seq == seq => recorder.snapshot(),
+                        _ => return,
+                    }
+                };
+                if samples.len() < PREVIEW_MIN_SAMPLES || !audio::has_speech(&samples) {
+                    continue;
+                }
+                let text = live(&samples);
+                let mut inner = shared.lock();
+                if inner.view.seq != seq || inner.view.phase != Phase::Listening {
+                    return;
+                }
+                if let Some(text) = text.filter(|t| !t.is_empty()) {
+                    inner.view.partial = text;
+                }
+            }
+        });
+    }
+
     pub fn listening_for(&self) -> Option<Duration> {
         self.lock().since.map(|s| s.elapsed())
     }
@@ -221,7 +255,7 @@ impl Voice {
         self.lock().pending.clone()
     }
 
-    pub fn begin(&self, toggle: bool, focused: bool) -> Result<(), String> {
+    pub fn begin(&self, toggle: bool, focused: bool, live: Option<Live>) -> Result<(), String> {
         let mut inner = self.lock();
         match inner.view.phase {
             Phase::Listening => return Ok(()),
@@ -236,6 +270,10 @@ impl Voice {
                 inner.context.focused = focused;
                 let quiet = inner.context.local && focused;
                 inner.view = View { phase: Phase::Listening, toggle, quiet, ..blank(seq) };
+                drop(inner);
+                if let Some(live) = live {
+                    self.preview(seq, live);
+                }
                 Ok(())
             }
             Err(error) => {
@@ -323,6 +361,7 @@ impl Voice {
         }
         match step {
             Step::Execute(intent) => (callbacks.execute)(intent),
+            Step::Show if view.dictate => {}
             Step::Show => (callbacks.announce)(&view),
             Step::Dismiss => {}
         }
@@ -419,6 +458,23 @@ mod tests {
         let view = voice.view();
         assert!(view.dictate && !view.confirm && view.choices.is_empty());
         assert!(voice.pending().is_none());
+    }
+
+    #[test]
+    fn dictated_words_are_not_announced_by_the_assistant() {
+        let heard = Arc::new(Mutex::new(0));
+        let count = heard.clone();
+        let callbacks = Callbacks { refine: keep(), execute: Arc::new(|_| {}), announce: Arc::new(move |_| *count.lock().unwrap() += 1), answer: Arc::new(|_| None) };
+        let voice = Voice::default();
+        voice.set_dictation(true);
+        voice.lock().context.focused = true;
+        let context = voice.lock().context.clone();
+        voice.complete(1, Ok("good morning".into()), &names(), Instant::now(), &callbacks, None, &context);
+        assert_eq!(*heard.lock().unwrap(), 0);
+        let elsewhere = Voice::default();
+        let context = elsewhere.lock().context.clone();
+        elsewhere.complete(1, Ok("good morning".into()), &names(), Instant::now(), &callbacks, None, &context);
+        assert_eq!(*heard.lock().unwrap(), 1);
     }
 
     #[test]

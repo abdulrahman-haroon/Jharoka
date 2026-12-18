@@ -368,8 +368,8 @@ export function OrbitHome({ data, tasks, projects, voice, onProject, onTask, onO
 
         <div className="orbit-dock">
           <div className="orbit-voice" role="status" aria-live="polite">
-            {phase === "listening" && <><Level level={view?.level ?? 0} bars={13} /><span className="sh-accent-t">Listening</span><span className="sh-s sh-t3">{voice.settings?.mode === "toggle" ? `press ${hotkey} again to stop` : "let go when you are done"}</span></>}
-            {phase === "working" && <><SpinIcon size={12} /><span className="sh-t2">{view?.busy || "Understanding…"}</span></>}
+            {phase === "listening" && <><Level level={view?.level ?? 0} bars={13} /><span className="sh-accent-t">Listening</span>{view?.partial ? <span className="sh-t2 orbit-clip">“{view.partial}”</span> : <span className="sh-s sh-t3">{voice.settings?.mode === "toggle" ? `press ${hotkey} again to stop` : "let go when you are done"}</span>}</>}
+            {phase === "working" && <><SpinIcon size={12} /><span className="sh-t2 orbit-clip">{view?.partial ? `“${view.partial}”` : view?.busy || "Understanding…"}</span></>}
             {phase === "ready" && view && (
               <span className="orbit-heard">
                 <span className="orbit-quote-l">“{view.transcript}”</span>

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { voiceClear, voiceDictation, type Attachment } from "../../api";
 import { AttachmentList, IMAGE_TYPES, MAX_ATTACHMENTS, useAttachments, useImageDrop } from "../Attachments";
-import { StopIcon, VolumeIcon } from "../Icons";
+import { SpinIcon, StopIcon, VolumeIcon } from "../Icons";
 import { rememberImages } from "../../features/sentImages";
 import { Level, MicButton, hotkeyLabel, type VoiceInfo } from "../../features/voice";
 
@@ -108,6 +108,12 @@ export function Composer({ placeholder, canSend, working, commands, voice, label
         role={names.length ? "combobox" : undefined}
         disabled={busy}
       />
+      {(phase === "listening" || phase === "working") && (
+        <div className="ck-live" role="status" aria-live="polite">
+          {phase === "working" ? <SpinIcon size={12} /> : <span className="ck-live-dot" aria-hidden="true" />}
+          <span className={voice.view?.partial ? "" : "sh-t3"}>{voice.view?.partial ? `“${voice.view.partial}”` : phase === "working" ? "Turning your words into text…" : "Listening, speak now"}</span>
+        </div>
+      )}
       <div className="ck-tools">
         <MicButton voice={voice} onError={onError} />
         {phase === "listening" ? (

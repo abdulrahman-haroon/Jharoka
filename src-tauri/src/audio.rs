@@ -21,6 +21,8 @@ struct Capture {
 }
 
 pub struct Recorder {
+    buffer: Arc<Mutex<Vec<f32>>>,
+    format: (u32, u16),
     level: Arc<AtomicU32>,
     stop: Sender<()>,
     done: Receiver<Capture>,
@@ -60,12 +62,14 @@ fn open(buffer: &Arc<Mutex<Vec<f32>>>, level: &Arc<AtomicU32>) -> Result<(cpal::
 impl Recorder {
     pub fn start() -> Result<Recorder, String> {
         let (stop, stop_signal) = mpsc::channel::<()>();
-        let (ready_sender, ready) = mpsc::channel::<Result<(), String>>();
+        let (ready_sender, ready) = mpsc::channel::<Result<(u32, u16), String>>();
         let (done_sender, done) = mpsc::channel::<Capture>();
         let level = Arc::new(AtomicU32::new(0));
         let meter = level.clone();
+        let buffer = Arc::new(Mutex::new(Vec::new()));
+        let shared = buffer.clone();
         let thread = std::thread::spawn(move || {
-            let buffer = Arc::new(Mutex::new(Vec::new()));
+            let buffer = shared;
             let (stream, rate, channels) = match open(&buffer, &meter) {
                 Ok(opened) => opened,
                 Err(e) => {
@@ -73,18 +77,24 @@ impl Recorder {
                     return;
                 }
             };
-            let _ = ready_sender.send(Ok(()));
+            let _ = ready_sender.send(Ok((rate, channels)));
             let _ = stop_signal.recv();
             drop(stream);
             let samples = buffer.lock().map(|mut b| std::mem::take(&mut *b)).unwrap_or_default();
             let _ = done_sender.send(Capture { samples, rate, channels });
         });
-        ready.recv_timeout(HANDSHAKE).map_err(|_| "The microphone didn't start in time.".to_string())??;
-        Ok(Recorder { level, stop, done, thread })
+        let format = ready.recv_timeout(HANDSHAKE).map_err(|_| "The microphone didn't start in time.".to_string())??;
+        Ok(Recorder { buffer, format, level, stop, done, thread })
     }
 
     pub fn level(&self) -> f32 {
         f32::from_bits(self.level.load(Ordering::Relaxed))
+    }
+
+    /// What has been heard so far, without stopping the recording.
+    pub fn snapshot(&self) -> Vec<i16> {
+        let samples = self.buffer.lock().map(|b| b.clone()).unwrap_or_default();
+        to_speech_samples(&samples, self.format.0, self.format.1)
     }
 
     pub fn finish(self) -> Result<Vec<i16>, String> {

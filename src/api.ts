@@ -432,6 +432,7 @@ export type VoiceView = {
   quiet: boolean;
   dictate: boolean;
   suggest: string;
+  partial: string;
 };
 export const voiceContext = (project: string | null, local: boolean) => invoke("voice_context", { project, local });
 export const voiceDictation = (on: boolean) => invoke("voice_dictation", { on });

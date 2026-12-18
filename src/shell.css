@@ -712,3 +712,8 @@ html, body, #root { height: 100%; overflow: hidden; }
 .nd-home .nd-sub { margin-left: auto; font-weight: 400; }
 
 .orbit-summary { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; white-space: normal; }
+
+.ck-live { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 4px 16px 8px; font-size: 12px; line-height: 16px; color: var(--sh-t2); }
+.ck-live > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ck-live-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--sh-accent); animation: sh-pulse 1.2s ease-in-out infinite; }
+:root[data-motion="reduced"] .ck-live-dot { animation: none; }
