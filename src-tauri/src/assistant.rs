@@ -191,6 +191,10 @@ pub fn run_intent(app: &AppHandle, intent: Intent) -> Result<String, String> {
     let state = app.state::<AppState>();
     match intent {
         Intent::Run { project, prompt } => {
+            if let Some((id, agent)) = other_agent(&state, &project, &prompt) {
+                crate::focus(&state, &id)?;
+                return Ok(format!("{project} uses {agent}, which Jharoka can't send to yet, so I opened it. Say “ask Claude in {project} to…” to use Claude there."));
+            }
             let background = state.settings.lock().is_ok_and(|s| s.voice.auto_start);
             let candidates = session_candidates(&state, &project);
             let outcome = match pick_session(&project, &state.tasks.list(), &candidates, &prompt) {
@@ -294,6 +298,18 @@ pub fn pick_session(project: &str, tasks: &[workspace::Task], sessions: &[Candid
 }
 
 const OPEN_WINDOW_SECS: i64 = 600;
+
+/// A project whose newest conversation is with an agent Jharoka can read and open but not send to.
+/// Saying "Claude" in the sentence, or asking for a new chat, overrides it.
+pub fn routes_elsewhere(prompt: &str, newest: crate::logs::Provider) -> bool {
+    newest != crate::logs::Provider::Claude && !words(prompt).iter().any(|w| w == "claude") && !asks_for_new(prompt)
+}
+
+fn other_agent(state: &AppState, project: &str, prompt: &str) -> Option<(String, &'static str)> {
+    let rows = crate::all_sessions(state).ok()?;
+    let newest = rows.iter().filter(|r| !r.saved && r.project.eq_ignore_ascii_case(project)).max_by(|a, b| a.last_active.cmp(&b.last_active))?;
+    routes_elsewhere(prompt, newest.provider).then(|| (newest.id.clone(), newest.provider.label()))
+}
 
 fn place(entrypoint: &str) -> String {
     if entrypoint.contains("vscode") { "VS Code".into() } else if entrypoint == "visual-studio" { "Visual Studio".into() } else { "a terminal".into() }
@@ -501,6 +517,15 @@ pub fn workspace_remove_root(state: TauriState<'_, AppState>, path: String) -> R
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_copilot_project_is_opened_not_sent_to_unless_claude_is_asked_for() {
+        use crate::logs::Provider;
+        assert!(super::routes_elsewhere("fix the login bug", Provider::Copilot));
+        assert!(!super::routes_elsewhere("ask Claude to fix the login bug", Provider::Copilot));
+        assert!(!super::routes_elsewhere("new chat fix the login bug", Provider::Copilot));
+        assert!(!super::routes_elsewhere("fix the login bug", Provider::Claude));
+    }
+
     #[test]
     fn recorded_utterances_resolve_as_expected() {
         for (n, line) in include_str!("../tests/voice_eval.jsonl").lines().filter(|l| !l.trim().is_empty()).enumerate() {
