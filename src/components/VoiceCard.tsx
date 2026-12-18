@@ -166,6 +166,11 @@ export function VoiceCard({ voice, save }: Props) {
           <p className="field-hint">Off by default. When a sentence isn't a command Jharoka knows, one very short message goes to Claude on your own plan (a fraction of a cent) to work out what you meant. You still confirm before anything runs.</p>
 
           <label className="check-row">
+            <input type="checkbox" checked={voice.follow_up} onChange={(e) => update({ follow_up: e.target.checked })} />
+            Listen for my answer after Jharoka asks a question
+          </label>
+          <p className="field-hint">Off by default. Needs spoken replies. When Jharoka asks you something out loud (for example “Send this to X? Say yes”), the microphone opens for a few seconds once it has finished speaking, with the indicator showing. It never opens after a statement, at most twice in a row, and closes by itself if you say nothing.</p>
+          <label className="check-row">
             <input type="checkbox" checked={voice.auto_start} onChange={(e) => update({ auto_start: e.target.checked })} />
             Start spoken tasks without asking
           </label>

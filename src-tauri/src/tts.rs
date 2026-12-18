@@ -4,7 +4,7 @@ use crate::piper::Piper;
 use crate::settings::SpeakSettings;
 use std::path::PathBuf;
 use std::process::Child;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 const MAX_SPOKEN_CHARS: usize = 240;
@@ -15,6 +15,7 @@ const CODE_RATIO: f32 = 0.25;
 pub struct Tts {
     speaking: Arc<Mutex<Option<u32>>>,
     generation: Arc<AtomicU64>,
+    synthesizing: Arc<AtomicBool>,
 }
 
 pub fn sanitize(text: &str) -> String {
@@ -96,6 +97,21 @@ pub fn result_line(project: &str, reply: &str, files: usize) -> String {
 }
 
 impl Tts {
+    /// Waits until nothing is being made or played, so the microphone never hears Jharoka itself.
+    pub fn wait_quiet(&self, limit: std::time::Duration) -> bool {
+        let started = std::time::Instant::now();
+        loop {
+            let busy = self.synthesizing.load(Ordering::SeqCst) || self.speaking.lock().is_ok_and(|s| s.is_some());
+            if !busy {
+                return true;
+            }
+            if started.elapsed() >= limit {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+
     pub fn stop(&self) {
         self.generation.fetch_add(1, Ordering::SeqCst);
         if let Some(pid) = self.speaking.lock().ok().and_then(|mut p| p.take()) {
@@ -132,6 +148,7 @@ impl Tts {
         let generation = self.generation.load(Ordering::SeqCst);
         if settings.engine == "piper" && piper.ready(&settings.piper_voice) {
             let (tts, piper, settings) = (self.clone(), piper.clone(), settings.clone());
+            self.synthesizing.store(true, Ordering::SeqCst);
             std::thread::spawn(move || {
                 let current = |tts: &Tts| tts.generation.load(Ordering::SeqCst) == generation;
                 match piper.synthesize(&settings.piper_voice, &spoken, settings.rate) {
@@ -142,6 +159,7 @@ impl Tts {
                     Err(_) if current(&tts) => tts.say_with_windows(&spoken, &settings),
                     Err(_) => {}
                 }
+                tts.synthesizing.store(false, Ordering::SeqCst);
             });
             return;
         }

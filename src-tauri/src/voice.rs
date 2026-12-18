@@ -51,6 +51,7 @@ pub enum Step {
 }
 
 const MAX_TEXT_CHARS: usize = 4_000;
+const MAX_FOLLOW_UPS: u8 = 2;
 const SILENCE_STEP: Duration = Duration::from_millis(60);
 const HOLD: Duration = Duration::from_secs(4);
 const PREVIEW_EVERY: Duration = Duration::from_millis(900);
@@ -75,6 +76,8 @@ pub struct Callbacks {
 }
 
 struct Inner {
+    follow_ups: u8,
+    saved: Option<View>,
     recorder: Option<Recorder>,
     since: Option<Instant>,
     pending: Option<Intent>,
@@ -216,7 +219,7 @@ fn settled(seq: u64, outcome: Result<String, String>, projects: &[String], took_
 
 impl Default for Voice {
     fn default() -> Self {
-        Voice(Arc::new(Mutex::new(Inner { recorder: None, since: None, pending: None, view: blank(0), context: Context { hold: HOLD, ..Context::default() } })))
+        Voice(Arc::new(Mutex::new(Inner { follow_ups: 0, saved: None, recorder: None, since: None, pending: None, view: blank(0), context: Context { hold: HOLD, ..Context::default() } })))
     }
 }
 
@@ -357,6 +360,15 @@ impl Voice {
                 return;
             }
         }
+        if let Ok(raw) = &outcome
+            && intent::clean_transcript(raw).is_empty()
+        {
+            let mut inner = self.lock();
+            if let Some(saved) = inner.saved.take() {
+                inner.view = View { seq, ..saved };
+                return;
+            }
+        }
         let earlier_suggestion = self.lock().view.suggest.clone();
         let (mut view, mut step) = settled(seq, outcome, projects, started.elapsed().as_millis() as u64, &callbacks.refine, pending);
         if matches!(view.intent, Some(Intent::Unknown { .. })) && view.phase == Phase::Ready {
@@ -478,6 +490,23 @@ impl Voice {
 
     pub fn set_auto_start(&self, on: bool) {
         self.lock().context.auto = on;
+    }
+
+    /// Allows at most two answers in a row without the talk key, and remembers the question on screen.
+    pub fn start_follow_up(&self) -> bool {
+        let mut inner = self.lock();
+        if inner.follow_ups >= MAX_FOLLOW_UPS || inner.view.phase != Phase::Ready || !inner.view.confirm || inner.pending.is_none() {
+            return false;
+        }
+        inner.follow_ups += 1;
+        inner.saved = Some(inner.view.clone());
+        true
+    }
+
+    pub fn key_pressed(&self) {
+        let mut inner = self.lock();
+        inner.follow_ups = 0;
+        inner.saved = None;
     }
 
     pub fn screen_project(&self) -> Option<String> {
@@ -613,6 +642,19 @@ mod tests {
         cancelled.cancel();
         std::thread::sleep(Duration::from_millis(300));
         assert_eq!(sent.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_follow_up_answer_is_limited_and_silence_restores_the_question() {
+        let voice = Voice::default();
+        let context = voice.lock().context.clone();
+        voice.complete(1, Ok("fix the login bug".into()), &names(), Instant::now(), &quiet_callbacks(), None, &context);
+        assert!(voice.start_follow_up() && voice.start_follow_up() && !voice.start_follow_up());
+        voice.lock().view.phase = Phase::Working;
+        voice.complete(2, Ok(String::new()), &names(), Instant::now(), &quiet_callbacks(), Some(&Intent::Unknown { text: "x".into() }), &context);
+        assert_eq!((voice.view().phase, voice.view().confirm), (Phase::Ready, true));
+        voice.key_pressed();
+        assert!(voice.start_follow_up());
     }
 
     #[test]

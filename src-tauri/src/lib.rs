@@ -891,12 +891,38 @@ fn show_voice_overlay(app: &AppHandle) {
 
 fn speak_view(app: &AppHandle, view: &voice::View) {
     let state = app.state::<AppState>();
-    let Ok(speak) = state.settings.lock().map(|s| s.speak.clone()) else { return };
+    let Ok((speak, follow_up)) = state.settings.lock().map(|s| (s.speak.clone(), s.voice.follow_up && s.voice.enabled)) else { return };
     if speak.enabled && speak.replies {
         if let Some(line) = voice::spoken(view) {
             state.tts.speak(&line, &speak, &state.piper);
+            if follow_up && view.phase == voice::Phase::Ready && view.confirm && !view.hold {
+                open_follow_up(app, view.seq);
+            }
         }
     }
+}
+
+/// After Jharoka asks a question out loud, the microphone opens once it has finished speaking,
+/// for one short answer. Never after a statement, at most twice in a row, and only when the
+/// question is still waiting.
+fn open_follow_up(app: &AppHandle, seq: u64) {
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        let state = handle.state::<AppState>();
+        std::thread::sleep(Duration::from_millis(300));
+        if !state.tts.wait_quiet(Duration::from_secs(20)) || state.voice.view().seq != seq || !state.voice.start_follow_up() {
+            return;
+        }
+        let keys = state.voice_keys.clone();
+        let stop: voice::Stop = Arc::new(move || {
+            let _ = keys.send(true);
+            let _ = keys.send(false);
+        });
+        let focused = handle.get_webview_window("main").is_some_and(|w| w.is_focused().unwrap_or(false));
+        if state.voice.begin(true, focused, None, Some(stop)).is_ok() {
+            show_voice_overlay(&handle);
+        }
+    });
 }
 
 #[tauri::command]
@@ -963,6 +989,7 @@ fn spawn_voice_worker(app: AppHandle, keys: std::sync::mpsc::Receiver<bool>) {
                     match (toggle, pressed, listening) {
                         (false, true, _) | (true, true, false) => {
                             state.tts.stop();
+                            state.voice.key_pressed();
                             let focused = app.get_webview_window("main").is_some_and(|w| w.is_focused().unwrap_or(false));
                             let live: Option<voice::Live> = state.speech.has_model("fast").then(|| {
                                 let (speech, projects) = (state.speech.clone(), assistant::project_names(&state));
