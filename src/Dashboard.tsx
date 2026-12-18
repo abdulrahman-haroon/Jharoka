@@ -7,7 +7,6 @@ import { GraphView } from "./views/GraphView";
 import { SessionPage } from "./views/SessionPage";
 import { GithubView } from "./views/GithubView";
 import { BootScreen, PageSkeleton } from "./components/Skeleton";
-import { Logo } from "./components/Logo";
 import { LiveView } from "./views/LiveView";
 import { InsightsView } from "./views/InsightsView";
 import { HistoryView } from "./views/HistoryView";
@@ -146,7 +145,7 @@ export default function Dashboard() {
 
   const current = PAGES.find((p) => p.id === page)!;
   const cockpitProject = cockpit.project || infos[0]?.name || "";
-  const crumbs: { label: string; onClick?: () => void }[] = [{ label: "Jharoka", onClick: page === "home" && !openSessionId ? undefined : () => navigate("home") }];
+  const crumbs: { label: string; onClick?: () => void }[] = [];
   if (page === "cockpit") {
     crumbs.push({ label: cockpitProject || "Cockpit", onClick: crumb ? () => openCockpit(cockpitProject) : undefined });
     if (crumb) crumbs.push({ label: crumb });
@@ -170,7 +169,6 @@ export default function Dashboard() {
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10" /></svg>
           {(needs > 0 || setupNeeded || !!update?.available) && <span className={`sh-menu-badge ${needs > 0 ? "sh-need-bg" : ""}`}>{needs > 0 ? needs : ""}</span>}
         </button>
-        <span className="sh-logo" aria-hidden="true"><Logo size={22} /></span>
         <nav className="sh-crumbs" aria-label="Breadcrumb">
           {crumbs.map((c, i) => (
             <span key={i} className="sh-crumb">
