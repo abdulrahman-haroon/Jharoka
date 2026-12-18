@@ -16,6 +16,14 @@ export type ProjectInfo = {
 
 const RANK: Record<Tone, number> = { need: 0, work: 1, done: 2, idle: 3 };
 
+export const isBusy = (s: Session) => s.state === "working" || s.state === "needs_you" || s.agents_running > 0;
+
+export function busyText(s: Session) {
+  if (s.state === "needs_you") return "waiting for you";
+  if (s.state === "working") return "working";
+  return `${s.agents_running} background agent${s.agents_running === 1 ? "" : "s"} working`;
+}
+
 export const sameProject = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 export function initials(name: string) {
@@ -50,7 +58,7 @@ export function projectInfos(projects: Project[], tasks: AgentTask[], sessions: 
       const pending = own.reduce((n, t) => n + t.pending.length, 0);
       const times = [...live.map((s) => Date.parse(s.last_active)), ...own.map((t) => Date.parse(t.started))].filter(Number.isFinite);
       const last = times.length ? Math.max(...times) : 0;
-      const workingSession = live.find((s) => s.state === "working");
+      const workingSession = live.find((s) => s.state === "working" || s.agents_running > 0);
       let tone: Tone = "idle";
       let sub = last ? `Idle · ${since(new Date(last).toISOString(), now)}` : "Idle";
       if (pending > 0 || live.some((s) => s.state === "needs_you")) {
@@ -58,7 +66,7 @@ export function projectInfos(projects: Project[], tasks: AgentTask[], sessions: 
         sub = "Needs you";
       } else if (own.some((t) => t.status === "working") || workingSession) {
         tone = "work";
-        sub = `${workingSession && !own.some((t) => t.status === "working") ? providerName(workingSession.provider) : "Claude"} · working`;
+        sub = `${workingSession && !own.some((t) => t.status === "working") ? providerName(workingSession.provider) : "Claude"} · ${workingSession && workingSession.state !== "working" ? busyText(workingSession) : "working"}`;
       } else if (own.some((t) => t.status === "idle") || live.some((s) => s.state === "done")) {
         tone = "done";
         sub = last ? `Done · ${since(new Date(last).toISOString(), now)} ago` : "Done";

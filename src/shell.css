@@ -237,15 +237,18 @@ select.sh-input { padding-right: 6px; }
 .orbit-line-2 { stroke: color-mix(in srgb, var(--sh-t1) 8%, transparent); }
 .orbit-line-3 { stroke: var(--sh-hair); stroke-dasharray: 2 6; }
 .orbit-sweep circle { stroke: color-mix(in srgb, var(--sh-accent) 45%, transparent); stroke-width: 1.5; stroke-linecap: round; }
-.orbit-field-work .orbit-sweep-a { animation: spin 40s linear infinite; }
-.orbit-sweep-b circle { stroke: color-mix(in srgb, var(--sh-accent) 28%, transparent); stroke-width: 1; }
+.orbit-sweep-a { animation: spin 48s linear infinite; }
+.orbit-sweep-b { animation: spin 90s linear infinite reverse; }
+.orbit-field-work .orbit-sweep-a { animation-duration: 16s; }
+.orbit-field-work .orbit-sweep-b { animation-duration: 40s; }
+.orbit-sweep-b circle { stroke: color-mix(in srgb, var(--sh-accent) 40%, transparent); stroke-width: 1; }
 .orbit-link { stroke: color-mix(in srgb, var(--sh-need) 45%, transparent); stroke-dasharray: 3 4; }
 
 .orbit-core { position: absolute; display: grid; place-items: center; transform: translate(-50%, -50%); pointer-events: none; }
 .orbit-core-ring { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .orbit-core-ring circle { fill: none; vector-effect: non-scaling-stroke; stroke-width: 1.5; }
 .orbit-core-track { stroke: color-mix(in srgb, var(--sh-accent) 18%, transparent); }
-.orbit-core-arc { stroke: color-mix(in srgb, var(--sh-accent) 55%, transparent); stroke-linecap: round; transform-origin: 50px 50px; }
+.orbit-core-arc { stroke: color-mix(in srgb, var(--sh-accent) 70%, transparent); stroke-linecap: round; transform-origin: 50px 50px; animation: spin 14s linear infinite; }
 .orbit-core-need .orbit-core-arc { stroke: var(--sh-need); }
 .orbit-core-need .orbit-core-track { stroke: color-mix(in srgb, var(--sh-need) 22%, transparent); }
 .orbit-core-work .orbit-core-arc { stroke: var(--sh-work); animation: spin 7s linear infinite; }
@@ -256,7 +259,7 @@ select.sh-input { padding-right: 6px; }
 .orbit-core-listening::before { animation: orb-ripple 2.4s ease-out infinite; }
 .orbit-core-listening::after { animation: orb-ripple 2.4s ease-out 1.2s infinite; }
 .orbit-core-need { --orb-glow: var(--sh-need); }
-.orbit-orb { display: block; border-radius: 50%; background: var(--sh-orb); box-shadow: 0 0 0 1px color-mix(in srgb, var(--sh-accent) 25%, transparent), 0 0 56px color-mix(in srgb, var(--orb-glow, var(--sh-accent)) 20%, transparent); animation: orb-breathe 7s ease-in-out infinite; transition: transform 0.1s ease-out; }
+.orbit-orb { display: block; border-radius: 50%; background: var(--sh-orb); box-shadow: 0 0 0 1px color-mix(in srgb, var(--sh-accent) 25%, transparent), 0 0 56px color-mix(in srgb, var(--orb-glow, var(--sh-accent)) 20%, transparent); animation: orb-breathe 4.5s ease-in-out infinite; transition: transform 0.1s ease-out; }
 .orbit-core-listening .orbit-orb { animation: none; box-shadow: 0 0 0 1px color-mix(in srgb, var(--sh-accent) 45%, transparent), 0 0 80px color-mix(in srgb, var(--sh-accent) 32%, transparent); }
 .orbit-core-working .orbit-orb { animation-duration: 2.4s; }
 .orbit-core-need .orbit-orb { animation-name: orb-alert; animation-duration: 3s; }
@@ -578,10 +581,10 @@ select.sh-input { padding-right: 6px; }
 @keyframes sh-rise { from { opacity: 0; transform: translateY(6px); } }
 @keyframes nd-in { from { transform: translateX(-16px); opacity: 0; } }
 @keyframes insp-in { from { transform: translateX(16px); opacity: 0; } }
-@keyframes orb-breathe { 0%, 100% { transform: scale(1); filter: brightness(1); } 50% { transform: scale(1.03); filter: brightness(1.1); } }
+@keyframes orb-breathe { 0%, 100% { transform: scale(1); filter: brightness(1); } 50% { transform: scale(1.06); filter: brightness(1.18); } }
 @keyframes orb-alert { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.04); filter: brightness(1.12); } }
 @keyframes orb-ripple { 0% { transform: scale(1); opacity: 0.45; } 100% { transform: scale(1.9); opacity: 0; } }
-:root[data-motion="reduced"] :is(.orbit-sweep-a, .orbit-core, .orbit-core::before, .orbit-core::after, .orbit-core-arc, .orbit-orb, .ck-new-orb, .orbit-ring-work .orbit-ring-arc, .ck-pulse, .sh-chip-live .sh-mic-dot, .ck-todo-in_progress .ck-todo-mark) { animation: none !important; }
+:root[data-motion="reduced"] :is(.orbit-sweep-a, .orbit-sweep-b, .orbit-core, .orbit-core::before, .orbit-core::after, .orbit-core-arc, .orbit-orb, .ck-new-orb, .orbit-ring-work .orbit-ring-arc, .ck-pulse, .sh-chip-live .sh-mic-dot, .ck-todo-in_progress .ck-todo-mark) { animation: none !important; }
 
 .ck-new-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 16px; }
 .ck-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; max-width: 820px; margin: 12px auto 0; padding: 0 4px; color: var(--sh-t3); }
@@ -656,3 +659,12 @@ html, body, #root { height: 100%; overflow: hidden; }
 .bootscreen-step { color: var(--sh-t1); font-weight: 600; }
 .bootscreen-hint { max-width: 420px; color: var(--sh-t3); font-size: 12px; line-height: 16px; }
 :root[data-motion="reduced"] .bootscreen-ring { animation: none; }
+
+.ck-agents { list-style: none; margin: 0; padding: 8px 24px; display: flex; flex-direction: column; gap: 4px; border-top: 1px solid var(--sh-hair); background: color-mix(in srgb, var(--sh-work) 6%, transparent); }
+.ck-agents li { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12px; line-height: 16px; }
+.ck-agents-spin { width: 12px; height: 12px; flex: none; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--sh-work) 25%, transparent); border-top-color: var(--sh-work); animation: spin 0.9s linear infinite; }
+.ck-agents-kind { flex: none; padding: 0 6px; border-radius: 4px; background: var(--sh-raise); color: var(--sh-t1); font-weight: 600; }
+.ck-agents-what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--sh-t2); }
+.ck-agents-bg { flex: none; font-size: 10px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--sh-t3); }
+.ck-agents-time { flex: none; }
+:root[data-motion="reduced"] .ck-agents-spin { animation: none; }

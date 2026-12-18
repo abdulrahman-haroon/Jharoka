@@ -3,7 +3,7 @@ import { decidePermission, taskDecide, voiceClear, voiceConfirm, voiceSubmitText
 import { providerName } from "../components/Agents";
 import { CheckIcon, PlusIcon, SpinIcon } from "../components/Icons";
 import { intentQuestion } from "../components/VoiceCard";
-import { clock, initials, limitLabel, sameProject, taskActivity, taskTitle, taskTone, type ProjectInfo, type Tone } from "../features/projects";
+import { busyText, clock, initials, isBusy, limitLabel, sameProject, taskActivity, taskTitle, taskTone, type ProjectInfo, type Tone } from "../features/projects";
 import { Level, MicButton, hotkeyLabel, type VoiceInfo } from "../features/voice";
 import { money, since, tokens } from "../format";
 
@@ -167,7 +167,7 @@ export function OrbitHome({ data, tasks, projects, voice, onProject, onTask, onO
 
   const running = [
     ...tasks.filter((t) => t.status === "working" || t.status === "idle").map((t) => ({ key: t.id, tone: taskTone(t.status), name: t.project, time: since(t.started), sub: `Claude · ${taskActivity(t)}`, open: () => onTask(t), working: t.status === "working" })),
-    ...outsideSessions.filter((s) => s.state === "working" || s.state === "done").map((s) => ({ key: s.id, tone: (s.state === "working" ? "work" : "done") as Tone, name: s.project, time: s.state === "working" ? since(s.state_since ?? s.started) : `${since(s.last_active)} ago`, sub: `${providerName(s.provider)} · ${s.state === "working" ? (s.message || s.title || "working") : s.title ? `done: ${s.title}` : "done"}`, open: () => onOpenSession(s.id), working: s.state === "working" })),
+    ...outsideSessions.filter((s) => isBusy(s) || s.state === "done").map((s) => ({ key: s.id, tone: (isBusy(s) ? "work" : "done") as Tone, name: s.project, time: isBusy(s) ? since(s.state_since ?? s.started) : `${since(s.last_active)} ago`, sub: `${providerName(s.provider)} · ${s.state === "working" ? (s.message || s.title || "working") : s.agents_running > 0 ? busyText(s) : s.title ? `done: ${s.title}` : "done"}`, open: () => onOpenSession(s.id), working: isBusy(s) })),
   ].sort((a, b) => Number(b.working) - Number(a.working)).slice(0, 6);
 
   const events = useMemo(() => activity(tasks, sessions), [tasks, sessions]);

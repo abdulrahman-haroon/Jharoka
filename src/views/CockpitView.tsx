@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { projectBranch, sessionHistory, taskDismiss, taskReadAloud, taskSend, taskSetModel, taskStart, taskStop, workspaceForgetFolder, type AgentTask, type Dashboard, type Project, type SessionRow } from "../api";
+import { projectBranch, sessionHistory, taskDismiss, taskReadAloud, taskSend, taskSetModel, taskStart, taskStop, workspaceForgetFolder, type Agent, type AgentTask, type Dashboard, type Project, type SessionRow } from "../api";
 import { providerName } from "../components/Agents";
 import { PlusIcon, SearchIcon } from "../components/Icons";
 import { MODEL_CHOICES, modelName } from "../features/models";
@@ -7,7 +7,7 @@ import { Composer } from "../components/cockpit/Composer";
 import { Inspector } from "../components/cockpit/Inspector";
 import { SessionStrip } from "../components/cockpit/SessionStrip";
 import { SessionThread, TaskThread } from "../components/cockpit/Thread";
-import { claudeFiveHour, clock, initials, limitLabel, sameProject, taskActivity, taskTitle, taskTone, type ProjectInfo, type Tone } from "../features/projects";
+import { busyText, claudeFiveHour, clock, isBusy, initials, limitLabel, sameProject, taskActivity, taskTitle, taskTone, type ProjectInfo, type Tone } from "../features/projects";
 import type { VoiceInfo } from "../features/voice";
 import { duration, since } from "../format";
 
@@ -65,6 +65,22 @@ function writeStored(key: string, value: string) {
   }
 }
 
+function RunningAgents({ agents }: { agents: Agent[] }) {
+  return (
+    <ul className="ck-agents" aria-label="Agents working in the background">
+      {agents.map((a) => (
+        <li key={a.id}>
+          <span className="ck-agents-spin" aria-hidden="true" />
+          <span className="ck-agents-kind">{a.kind}</span>
+          <span className="ck-agents-what">{a.description || "Working"}</span>
+          {a.background && <span className="ck-agents-bg">background</span>}
+          <span className="ck-agents-time sh-t3">{a.started ? since(a.started) : ""}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function RailRing({ tone }: { tone: Tone }) {
   return (
     <svg className={`ck-ring orbit-ring-${tone}`} width={42} height={42} aria-hidden="true">
@@ -107,7 +123,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, voice,
 
   const own = useMemo(() => tasks.filter((t) => sameProject(t.project, project)).slice().reverse(), [tasks, project]);
   const taskSessions = new Set(own.map((t) => t.session_id).filter(Boolean));
-  const liveElsewhere = (data?.sessions ?? []).filter((s) => sameProject(s.project, project) && (s.state === "working" || s.state === "needs_you") && !taskSessions.has(s.id));
+  const liveElsewhere = (data?.sessions ?? []).filter((s) => sameProject(s.project, project) && isBusy(s) && !taskSessions.has(s.id));
   const liveIds = new Set(liveElsewhere.map((s) => s.id));
   const earlier = history.filter((s) => sameProject(s.project, project) && !taskSessions.has(s.id) && !liveIds.has(s.id)).slice(0, 40);
 
@@ -117,8 +133,12 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, voice,
     if (target.task) setSel({ kind: "task", id: target.task });
     else if (target.session) setSel({ kind: "session", id: target.session });
     else {
-      const first = tasks.filter((t) => sameProject(t.project, project)).reverse().find((t) => t.status !== "stopped" && t.status !== "error");
-      setSel(first ? { kind: "task", id: first.id } : { kind: "new" });
+      const mine = tasks.filter((t) => sameProject(t.project, project)).reverse();
+      const busyTask = mine.find((t) => t.status === "waiting") ?? mine.find((t) => t.status === "working");
+      const busySessions = (data?.sessions ?? []).filter((s) => sameProject(s.project, project) && isBusy(s) && !mine.some((t) => t.session_id === s.id));
+      const busySession = busySessions.find((s) => s.state === "needs_you") ?? busySessions.find((s) => s.state === "working") ?? busySessions[0];
+      const first = busyTask ?? (busySession ? null : mine.find((t) => t.status !== "stopped" && t.status !== "error"));
+      setSel(busyTask ? { kind: "task", id: busyTask.id } : busySession ? { kind: "session", id: busySession.id } : first ? { kind: "task", id: first.id } : { kind: "new" });
     }
   }, [target.seq, project]);
 
@@ -135,7 +155,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, voice,
   const task = sel.kind === "task" ? tasks.find((t) => t.id === sel.id) ?? null : null;
   const row = sel.kind === "session" ? history.find((s) => s.id === sel.id) ?? null : null;
   const liveSession = data?.sessions.find((s) => s.id === (task?.session_id ?? (sel.kind === "session" ? sel.id : undefined))) ?? null;
-  const runningElsewhere = sel.kind === "session" && !!liveSession && (liveSession.state === "working" || liveSession.state === "needs_you");
+  const runningElsewhere = sel.kind === "session" && !!liveSession && isBusy(liveSession);
   const sessionProvider = row?.provider ?? liveSession?.provider ?? null;
   const sessionTitle = row ? row.marks.name || row.title || row.last_prompt || "Conversation" : liveSession?.title || "Conversation";
   const title = task ? taskTitle(task) : sel.kind === "session" ? sessionTitle : sel.kind === "new" ? "New task" : "";
@@ -251,7 +271,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, voice,
               <span className={`sh-dot sh-${s.state === "needs_you" ? "need" : "work"}`} aria-hidden="true" />
               <span className="ck-conv-title">{s.title || "Conversation"}</span>
               <span className="ck-conv-time">{since(s.state_since ?? s.last_active)}</span>
-              <span className="ck-conv-meta">{providerName(s.provider)} · {s.state === "needs_you" ? "waiting for you" : "working"} in {where(s.entrypoint)}</span>
+              <span className="ck-conv-meta">{providerName(s.provider)} · {busyText(s)} in {where(s.entrypoint)}</span>
             </button>
           ))}
           {own.map((t) => (
@@ -289,7 +309,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, voice,
         <header className="ck-head">
           <h2 className="ck-title" title={title}>{title}</h2>
           {task && <span className={`ck-state ck-state-${taskTone(task.status)} sh-s`}><span className={`sh-dot sh-${taskTone(task.status)}`} aria-hidden="true" />{STATUS_TEXT[task.status]}</span>}
-          {sel.kind === "session" && runningElsewhere && liveSession && <span className="ck-state ck-state-work sh-s"><span className="sh-dot sh-work" aria-hidden="true" />{liveSession.state === "needs_you" ? "Waiting for you" : "Working"} in {where(liveSession.entrypoint)} · live view</span>}
+          {sel.kind === "session" && runningElsewhere && liveSession && <span className="ck-state ck-state-work sh-s"><span className="sh-dot sh-work" aria-hidden="true" />{liveSession.state === "needs_you" ? "Waiting for you" : liveSession.state === "working" ? "Working" : "Agents working"} in {where(liveSession.entrypoint)} · live view</span>}
           {row && !runningElsewhere && <span className="ck-state sh-s sh-t3">Read only{resumable ? " · reply to continue it" : ""}</span>}
           <span className="sh-grow" />
           {task && <span className="sh-s sh-t3 ck-meta">{modelName(task.model)}{task.context_pct != null ? ` · ${task.context_pct}% context` : ""} · {duration(Date.now() - Date.parse(task.started))}</span>}
@@ -325,6 +345,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, voice,
           </div>
         )}
         {task && <TaskThread t={task} onChange={onChange} onError={setError} />}
+        {sel.kind === "session" && runningElsewhere && liveSession && liveSession.agents.some((a) => a.running) && <RunningAgents agents={liveSession.agents.filter((a) => a.running)} />}
         {sel.kind === "session" && sessionProvider && <SessionThread id={sel.id} provider={sessionProvider} running={runningElsewhere} />}
         {sel.kind === "session" && !sessionProvider && <div className="ck-feed"><p className="sh-s sh-t3 ck-center">Loading…</p></div>}
         {sel.kind === "task" && !task && <div className="ck-feed"><p className="sh-s sh-t3 ck-center">Opening the task…</p></div>}
