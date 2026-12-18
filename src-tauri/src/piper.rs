@@ -12,7 +12,6 @@ const ENGINE_EXE: &str = "piper.exe";
 const DATA_DIR: &str = "espeak-ng-data";
 const MAX_ENTRY_BYTES: u64 = 12_000_000;
 const MAX_TOTAL_BYTES: u64 = 80_000_000;
-const VOICE_REVISION: &str = "9f800697ad9dfc9533f9e6191d04da0ecdd204f5";
 const VOICE_TAG: &str = "r9f8006";
 const SYNTH_TIMEOUT: Duration = Duration::from_secs(30);
 const BASE_LENGTH_SCALE: f32 = 1.0;
@@ -332,6 +331,8 @@ impl Piper {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const VOICE_REVISION: &str = "9f800697ad9dfc9533f9e6191d04da0ecdd204f5";
     use std::io::Write;
 
     fn scratch(name: &str) -> PathBuf {

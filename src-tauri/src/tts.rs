@@ -61,6 +61,40 @@ pub fn reply_excerpt(text: &str) -> String {
     if spoken.chars().count() > MAX_REPLY_CHARS { sanitize(&spoken.chars().take(MAX_REPLY_CHARS).collect::<String>()) } else { spoken }
 }
 
+const RESULT_SENTENCES: usize = 2;
+const RESULT_CHARS: usize = 220;
+
+/// What is said when a task Jharoka started finishes: its project, then the first sentences of
+/// the agent's own closing message. Code is never read; a mostly-code reply is only announced.
+pub fn result_line(project: &str, reply: &str, files: usize) -> String {
+    let prose = reply_excerpt(reply);
+    let mut summary = String::new();
+    let mut sentences = 0;
+    let mut rest = prose.as_str();
+    while sentences < RESULT_SENTENCES && !rest.is_empty() {
+        let end = rest.char_indices().find(|&(i, c)| matches!(c, '.' | '!' | '?') && rest[i + c.len_utf8()..].chars().next().is_none_or(char::is_whitespace)).map_or(rest.len(), |(i, c)| i + c.len_utf8());
+        let sentence = rest[..end].trim();
+        if !summary.is_empty() && summary.chars().count() + sentence.chars().count() > RESULT_CHARS {
+            break;
+        }
+        if !sentence.is_empty() {
+            if !summary.is_empty() {
+                summary.push(' ');
+            }
+            summary.push_str(sentence);
+            sentences += 1;
+        }
+        rest = rest[end..].trim_start();
+    }
+    let summary: String = summary.chars().take(RESULT_CHARS).collect();
+    let changed = match files {
+        0 => String::new(),
+        1 => " One file changed.".into(),
+        n => format!(" {n} files changed."),
+    };
+    if summary.is_empty() { format!("Finished in {project}.{changed}") } else { format!("In {project}: {summary}{changed}") }
+}
+
 impl Tts {
     pub fn stop(&self) {
         self.generation.fetch_add(1, Ordering::SeqCst);
@@ -152,6 +186,16 @@ impl Tts {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_finished_task_is_said_in_two_plain_sentences_and_never_as_code() {
+        let reply = "Fixed the login bug by checking the token first. Tests pass. I also renamed two helpers and updated the docs.";
+        assert_eq!(result_line("web", reply, 3), "In web: Fixed the login bug by checking the token first. Tests pass. 3 files changed.");
+        assert_eq!(result_line("web", "Done.", 1), "In web: Done. One file changed.");
+        assert_eq!(result_line("web", "", 0), "Finished in web.");
+        assert!(result_line("web", "```rust\nfn main() {}\n```", 0).contains("mostly code"));
+        assert!(result_line("web", &"A very long sentence goes on and on. ".repeat(40), 0).chars().count() < 260);
+    }
 
     #[test]
     fn markdown_and_links_are_not_read_out() {

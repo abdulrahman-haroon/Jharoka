@@ -51,12 +51,15 @@ const MAX_TEXT_CHARS: usize = 4_000;
 pub type Refine = Arc<dyn Fn(&str, &[String]) -> Option<Intent> + Send + Sync>;
 pub type Execute = Arc<dyn Fn(Intent) + Send + Sync>;
 pub type Announce = Arc<dyn Fn(&View) + Send + Sync>;
+/// Tries to use the words as the answer to a question an agent is waiting on.
+pub type Answer = Arc<dyn Fn(&str) -> Option<Result<String, String>> + Send + Sync>;
 
 #[derive(Clone)]
 pub struct Callbacks {
     pub refine: Refine,
     pub execute: Execute,
     pub announce: Announce,
+    pub answer: Answer,
 }
 
 struct Inner {
@@ -261,6 +264,26 @@ impl Voice {
     }
 
     fn complete(&self, seq: u64, outcome: Result<String, String>, projects: &[String], started: Instant, callbacks: &Callbacks, pending: Option<&Intent>, context: &Context) {
+        if pending.is_none()
+            && let Ok(raw) = &outcome
+        {
+            let heard = intent::clean_transcript(raw);
+            if matches!(intent::parse(&heard, projects), Intent::Unknown { .. } | Intent::Confirm | Intent::Cancel)
+                && let Some(result) = (callbacks.answer)(&heard)
+            {
+                let view = {
+                    let mut inner = self.lock();
+                    let seq = inner.view.seq;
+                    inner.view = match result {
+                        Ok(outcome) => View { phase: Phase::Done, outcome, transcript: heard, ..blank(seq) },
+                        Err(error) => View { transcript: heard, ..failed(seq, error, None) },
+                    };
+                    inner.view.clone()
+                };
+                (callbacks.announce)(&view);
+                return;
+            }
+        }
         let (mut view, mut step) = settled(seq, outcome, projects, started.elapsed().as_millis() as u64, &callbacks.refine, pending);
         if matches!(view.intent, Some(Intent::Unknown { .. })) && view.phase == Phase::Ready {
             if context.dictate && context.focused {
@@ -382,7 +405,7 @@ mod tests {
     }
 
     fn quiet_callbacks() -> Callbacks {
-        Callbacks { refine: keep(), execute: Arc::new(|_| {}), announce: Arc::new(|_| {}) }
+        Callbacks { refine: keep(), execute: Arc::new(|_| {}), announce: Arc::new(|_| {}), answer: Arc::new(|_| None) }
     }
 
     #[test]
@@ -557,7 +580,7 @@ mod tests {
         let voice = Voice::default();
         let seen: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
         let log = seen.clone();
-        let callbacks = Callbacks { refine: keep(), execute: Arc::new(|_| {}), announce: Arc::new(move |v| log.lock().unwrap().push(v.transcript.clone())) };
+        let callbacks = Callbacks { refine: keep(), execute: Arc::new(|_| {}), announce: Arc::new(move |v| log.lock().unwrap().push(v.transcript.clone())), answer: Arc::new(|_| None) };
         voice.submit_text("  Ask Claude in Jharoka to fix it  ", names(), callbacks.clone()).unwrap();
         for _ in 0..100 {
             if voice.view().phase == Phase::Ready {
@@ -581,7 +604,7 @@ mod tests {
     fn ending_without_recording_changes_nothing() {
         let voice = Voice::default();
         let dir = std::env::temp_dir().join(format!("jharoka-voice-{}", std::process::id()));
-        let callbacks = Callbacks { refine: keep(), execute: Arc::new(|_| {}), announce: Arc::new(|_| {}) };
+        let callbacks = Callbacks { refine: keep(), execute: Arc::new(|_| {}), announce: Arc::new(|_| {}), answer: Arc::new(|_| None) };
         voice.end(Speech::new(dir), "fast".into(), vec![], callbacks);
         assert_eq!(voice.view().phase, Phase::Idle);
     }

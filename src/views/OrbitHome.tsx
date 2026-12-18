@@ -206,6 +206,7 @@ export function OrbitHome({ data, tasks, projects, voice, onProject, onTask, onO
     ...outsideSessions.filter((s) => isBusy(s) || s.state === "done").map((s) => ({ key: s.id, tone: (isBusy(s) ? "work" : "done") as Tone, name: s.project, time: isBusy(s) ? since(s.state_since ?? s.started) : `${since(s.last_active)} ago`, sub: `${providerName(s.provider)} · ${s.state === "working" ? (s.message || s.title || "working") : s.agents_running > 0 ? busyText(s) : s.title ? `done: ${s.title}` : "done"}`, open: () => onOpenSession(s.id), working: isBusy(s) })),
   ].sort((a, b) => Number(b.working) - Number(a.working)).slice(0, 6);
 
+  const finished = tasks.filter((t) => t.status === "idle" && t.items.some((i) => i.kind === "agent")).slice(-3).reverse();
   const events = useMemo(() => activity(tasks, sessions), [tasks, sessions]);
 
   const { w, h } = size;
@@ -256,6 +257,24 @@ export function OrbitHome({ data, tasks, projects, voice, onProject, onTask, onO
             </div>
           ))}
         </section>
+        {finished.length > 0 && (
+          <section className="orbit-sec" aria-labelledby="orbit-finished">
+            <h2 id="orbit-finished" className="sh-cap">Ready for review</h2>
+            {finished.map((t) => {
+              const reply = [...t.items].reverse().find((i) => i.kind === "agent")?.text.replace(/\s+/g, " ").trim() ?? "";
+              return (
+                <button key={t.id} type="button" className="orbit-run" onClick={() => onTask(t)}>
+                  <span className="sh-dot sh-done" aria-hidden="true" />
+                  <span className="orbit-run-body">
+                    <span className="orbit-row-top"><span className="orbit-name">{t.project}</span><span className="sh-s sh-t3">{t.files.length ? `${t.files.length} file${t.files.length === 1 ? "" : "s"} changed` : "no files changed"}</span></span>
+                    <span className="sh-s sh-t3 orbit-summary">{reply.length > 160 ? `${reply.slice(0, 160)}…` : reply}</span>
+                  </span>
+                </button>
+              );
+            })}
+            <p className="sh-s sh-t3 orbit-empty">Say or type below to carry on in the same chat.</p>
+          </section>
+        )}
         <section className="orbit-sec" aria-labelledby="orbit-running">
           <h2 id="orbit-running" className="sh-cap">Running</h2>
           {running.length === 0 && <p className="sh-s sh-t3 orbit-empty">No agent is working right now.</p>}

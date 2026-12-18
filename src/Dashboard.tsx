@@ -126,7 +126,7 @@ export default function Dashboard() {
 
   const sessions = data?.sessions ?? [];
   const infos = useMemo(() => projectInfos(projects, agentTasks, sessions), [projects, agentTasks, sessions]);
-  const voiceProject = (page === "cockpit" ? cockpit.project : "") || infos[0]?.name || null;
+  const voiceProject = (page === "cockpit" ? cockpit.project : "") || [...agentTasks].reverse().find((x) => x.status === "idle")?.project || infos[0]?.name || null;
   const ownsMic = (page === "home" || page === "cockpit") && !openSessionId;
   useEffect(() => {
     voiceContext(voiceProject, ownsMic).catch(() => {});

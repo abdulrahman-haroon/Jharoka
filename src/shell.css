@@ -710,3 +710,5 @@ html, body, #root { height: 100%; overflow: hidden; }
 
 .nd-home { flex: none; width: auto; margin: 8px 8px 0; height: 36px; background: var(--sh-raise); color: var(--sh-t1); font-weight: 600; }
 .nd-home .nd-sub { margin-left: auto; font-weight: 400; }
+
+.orbit-summary { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; white-space: normal; }

@@ -209,10 +209,66 @@ fn finish(app: &AppHandle, result: Result<String, String>) {
     crate::speak_view(app, &state.voice.view());
 }
 
+fn words(text: &str) -> Vec<String> {
+    text.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(String::from).collect()
+}
+
+/// Which option of a question the spoken words choose: "the second one", the option's own words,
+/// or "yes" / "no" for options that start that way. Nothing when it is unclear or ambiguous.
+pub fn pick_option(options: &[String], heard: &str) -> Option<usize> {
+    let said = words(heard);
+    if said.is_empty() || options.is_empty() {
+        return None;
+    }
+    if said.len() <= 6 {
+        if said.iter().any(|w| w == "last") {
+            return Some(options.len() - 1);
+        }
+        const ORDINALS: [[&str; 3]; 4] = [["first", "1", "one"], ["second", "2", "two"], ["third", "3", "three"], ["fourth", "4", "four"]];
+        for pass in [0..2, 2..3] {
+            let hit = ORDINALS.iter().position(|names| names[pass.clone()].iter().any(|n| said.iter().any(|w| w == n)));
+            if let Some(at) = hit.filter(|&i| i < options.len()) {
+                return Some(at);
+            }
+        }
+    }
+    let phrase = format!(" {} ", said.join(" "));
+    let contained: Vec<usize> = (0..options.len()).filter(|&i| {
+        let label = words(&options[i]).join(" ");
+        !label.is_empty() && phrase.contains(&format!(" {label} "))
+    }).collect();
+    if let [only] = contained[..] {
+        return Some(only);
+    }
+    if contained.len() > 1 {
+        return None;
+    }
+    let lead: Vec<usize> = (0..options.len()).filter(|&i| words(&options[i]).first() == said.first()).collect();
+    if let [only] = lead[..] { Some(only) } else { None }
+}
+
+fn answer_by_voice(app: &AppHandle, heard: &str) -> Option<Result<String, String>> {
+    let state = app.state::<AppState>();
+    for task in state.tasks.list().into_iter().rev().filter(|t| t.status == Status::Waiting) {
+        for pending in task.pending.iter().filter(|p| p.kind == "question") {
+            let [question] = &pending.questions[..] else { continue };
+            if question.multi_select {
+                continue;
+            }
+            let labels: Vec<String> = question.options.iter().map(|o| o.label.clone()).collect();
+            let Some(at) = pick_option(&labels, heard) else { continue };
+            let answers = HashMap::from([(question.question.clone(), labels[at].clone())]);
+            return Some(state.tasks.answer(&task.id, &pending.request_id, &answers).map(|_| format!("Answered “{}” in {}.", labels[at], task.project)));
+        }
+    }
+    None
+}
+
 pub fn callbacks(app: &AppHandle) -> Callbacks {
     let executor = app.clone();
     let announcer = app.clone();
     let refiner = app.clone();
+    let answerer = app.clone();
     Callbacks {
         refine: Arc::new(move |text, names| crate::smart::interpret(&refiner, text, names)),
         execute: Arc::new(move |intent| {
@@ -223,6 +279,7 @@ pub fn callbacks(app: &AppHandle) -> Callbacks {
             });
         }),
         announce: Arc::new(move |view| crate::speak_view(&announcer, view)),
+        answer: Arc::new(move |heard| answer_by_voice(&answerer, heard)),
     }
 }
 
@@ -337,6 +394,18 @@ pub fn workspace_remove_root(state: TauriState<'_, AppState>, path: String) -> R
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn spoken_words_choose_an_option_only_when_it_is_clear() {
+        let options: Vec<String> = ["Use the cache", "Skip it", "Yes, add tests"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(super::pick_option(&options, "the second one"), Some(1));
+        assert_eq!(super::pick_option(&options, "let's use the cache please"), Some(0));
+        assert_eq!(super::pick_option(&options, "yes"), Some(2));
+        assert_eq!(super::pick_option(&options, "the last one"), Some(2));
+        assert_eq!(super::pick_option(&options, "use the cache, skip it"), None);
+        assert_eq!(super::pick_option(&options, "banana"), None);
+        assert_eq!(super::pick_option(&options, ""), None);
+    }
+
     use super::*;
 
     fn task(status: Status) -> workspace::Task {

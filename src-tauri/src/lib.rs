@@ -462,8 +462,12 @@ fn on_alert(app: &AppHandle, alert: &events::Alert) {
         sound::play(alert.kind);
     }
     if s.speak.wanted(alert.kind) {
-        if let Some(line) = tts::alert_line(alert) {
-            let state = app.state::<AppState>();
+        let state = app.state::<AppState>();
+        let result = (alert.kind == AlertKind::Done && !alert.session.is_empty())
+            .then(|| state.tasks.list().into_iter().find(|t| t.status == workspace::Status::Idle && t.session_id.as_deref() == Some(alert.session.as_str())))
+            .flatten()
+            .and_then(|t| state.tasks.reply_text(&t.id).ok().flatten().map(|text| tts::result_line(&t.project, &text, t.files.len())));
+        if let Some(line) = result.or_else(|| tts::alert_line(alert)) {
             state.tts.speak(&line, &s.speak, &state.piper);
         }
     }
