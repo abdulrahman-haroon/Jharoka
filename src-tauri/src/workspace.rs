@@ -504,6 +504,7 @@ struct Entry {
     task: Task,
     pid: u32,
     stdin: Arc<Mutex<ChildStdin>>,
+    queued: Option<String>,
 }
 
 #[derive(Default)]
@@ -535,7 +536,7 @@ impl Tasks {
         tasks.into_iter().map(|(_, t)| t).collect()
     }
 
-    pub fn start(&self, project: &str, folder: &Path, resume: Option<&str>, model: Option<&str>, prompt: &str, images: &[Image], on_ask: OnAsk) -> Result<String, String> {
+    pub fn start(&self, project: &str, folder: &Path, resume: Option<(&str, bool)>, model: Option<&str>, prompt: &str, images: &[Image], on_ask: OnAsk) -> Result<String, String> {
         let prompt = prompt.trim();
         if prompt.is_empty() || prompt.chars().count() > MAX_PROMPT_CHARS {
             return Err("The task must be between 1 and 20,000 characters.".into());
@@ -562,7 +563,7 @@ impl Tasks {
             let _ = child.kill();
             return Err(e);
         }
-        self.0.lock().map_err(|e| e.to_string())?.entries.insert(id.clone(), Entry { task, pid, stdin: stdin.clone() });
+        self.0.lock().map_err(|e| e.to_string())?.entries.insert(id.clone(), Entry { task, pid, stdin: stdin.clone(), queued: None });
         self.watch(id.clone(), child, stdout, stderr, stdin, on_ask);
         Ok(id)
     }
@@ -583,11 +584,33 @@ impl Tasks {
                 if let Some(pending) = &outcome.asked {
                     on_ask(&project, pending);
                 }
+                if let Some(next) = tasks.take_queued(&id) {
+                    let _ = tasks.send(&id, &next, &[]);
+                }
             }
             let _ = child.wait();
             let stderr = errors.join().unwrap_or_default();
             let _ = tasks.with(&id, |e| e.task.finish(&stderr));
         });
+    }
+
+    fn take_queued(&self, id: &str) -> Option<String> {
+        self.with(id, |e| if e.task.status == Status::Idle { e.queued.take() } else { None }).ok().flatten()
+    }
+
+    /// Holds one message for a working task and sends it the moment the task is ready again.
+    pub fn queue(&self, id: &str, message: &str) -> Result<(), String> {
+        let message = message.trim();
+        if message.is_empty() || message.chars().count() > MAX_PROMPT_CHARS {
+            return Err("The message must be between 1 and 20,000 characters.".into());
+        }
+        self.with(id, |e| {
+            if e.queued.is_some() {
+                return Err("A message is already waiting for that chat.".to_string());
+            }
+            e.queued = Some(message.to_string());
+            Ok(())
+        })?
     }
 
     pub fn send(&self, id: &str, message: &str, images: &[Image]) -> Result<(), String> {

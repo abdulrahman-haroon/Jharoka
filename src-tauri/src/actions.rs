@@ -895,7 +895,7 @@ pub fn valid_model_alias(model: &str) -> bool {
     !model.is_empty() && model.len() <= 64 && model.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_'))
 }
 
-pub fn spawn_claude_task(dir: &Path, resume: Option<&str>, model: Option<&str>) -> Result<Child, String> {
+pub fn spawn_claude_task(dir: &Path, resume: Option<(&str, bool)>, model: Option<&str>) -> Result<Child, String> {
     if !dir.is_dir() {
         return Err("This project's folder no longer exists.".into());
     }
@@ -912,11 +912,14 @@ pub fn spawn_claude_task(dir: &Path, resume: Option<&str>, model: Option<&str>) 
         "--permission-prompt-tool",
         "stdio",
     ]);
-    if let Some(id) = resume {
+    if let Some((id, fork)) = resume {
         if !is_uuid(id) {
             return Err("Invalid session id.".into());
         }
         cmd.args(["--resume", id]);
+        if fork {
+            cmd.arg("--fork-session");
+        }
     }
     if let Some(model) = model {
         if !valid_model_alias(model) {

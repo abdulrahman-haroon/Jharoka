@@ -1086,7 +1086,7 @@ fn notify_task_waiting(app: &AppHandle, project: &str, pending: &workspace::Pend
 #[tauri::command]
 async fn task_start(app: AppHandle, project: String, prompt: String, resume: Option<String>, model: Option<String>, images: Vec<images::Attachment>) -> Result<String, String> {
     let handle = app.clone();
-    blocking(app, move |s| assistant::start_task(&handle, s, &project, &prompt, resume.as_deref(), model.as_deref().filter(|m| !m.is_empty()), &images::check(images)?)).await
+    blocking(app, move |s| assistant::start_task(&handle, s, &project, &prompt, resume.as_deref().map(|r| (r, false)), model.as_deref().filter(|m| !m.is_empty()), &images::check(images)?)).await
 }
 
 #[tauri::command]

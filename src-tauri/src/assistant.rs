@@ -116,9 +116,9 @@ fn status_text(state: &AppState) -> String {
     summary(&state.tasks.list(), working, waiting)
 }
 
-pub fn start_task(app: &AppHandle, state: &AppState, project: &str, prompt: &str, resume: Option<&str>, model: Option<&str>, images: &[Image]) -> Result<String, String> {
+pub fn start_task(app: &AppHandle, state: &AppState, project: &str, prompt: &str, resume: Option<(&str, bool)>, model: Option<&str>, images: &[Image]) -> Result<String, String> {
     let folder = match resume {
-        Some(id) => {
+        Some((id, _)) => {
             let (meta, running) = crate::session_info(state, id)?;
             if running {
                 return Err("This session is open somewhere else. Close it there first.".into());
@@ -157,18 +157,21 @@ pub fn run_intent(app: &AppHandle, intent: Intent) -> Result<String, String> {
     let state = app.state::<AppState>();
     match intent {
         Intent::Run { project, prompt } => {
-            if state.settings.lock().is_ok_and(|s| s.voice.auto_start) {
-                if let Some(open) = state.tasks.list().into_iter().rev().find(|t| t.status == Status::Idle && t.project == project) {
-                    state.tasks.send(&open.id, &prompt, &[])?;
-                    return Ok(format!("Sent to the open chat in {project}."));
-                }
-                start_task(app, &state, &project, &prompt, None, None, &[])?;
-                return Ok(format!("Started a task in {project}."));
+            let background = state.settings.lock().is_ok_and(|s| s.voice.auto_start);
+            let candidates = session_candidates(&state, &project);
+            let outcome = match pick_session(&project, &state.tasks.list(), &candidates, &prompt) {
+                Target::Task(id) => state.tasks.send(&id, &prompt, &[]).map(|_| format!("Sent to the open chat in {project}.")),
+                Target::Queue(id) => state.tasks.queue(&id, &prompt).map(|_| format!("The chat in {project} is still working. I'll send it when it finishes.")),
+                Target::Waiting => Err(format!("The chat in {project} is waiting for your answer first.")),
+                Target::Resume { session, fork } => start_task(app, &state, &project, &prompt, Some((&session, fork)), None, &[]).map(|_| format!("Continued the latest chat in {project}{}.", if fork { " as a copy" } else { "" })),
+                Target::Busy { place } => Err(format!("The latest chat in {project} is running in {place}, so it can't take a message from here. Say open it to switch to it.")),
+                Target::New => start_task(app, &state, &project, &prompt, None, None, &[]).map(|_| format!("Started a task in {project}.")),
+            }?;
+            if !background {
+                request_nav(&state, Nav { page: "work".into(), project: project.clone(), prompt: String::new() });
+                crate::show_main(app);
             }
-            start_task(app, &state, &project, &prompt, None, None, &[])?;
-            request_nav(&state, Nav { page: "work".into(), project: project.clone(), prompt: String::new() });
-            crate::show_main(app);
-            Ok(format!("Started a task in {project}."))
+            Ok(outcome)
         }
         Intent::Open { project } => {
             if folder_of(&state, &project).is_none() {
@@ -207,6 +210,75 @@ fn finish(app: &AppHandle, result: Result<String, String>) {
         Err(error) => state.voice.finish_err(error),
     }
     crate::speak_view(app, &state.voice.view());
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Candidate {
+    pub id: String,
+    pub busy: bool,
+    pub place: String,
+    pub open_somewhere: bool,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Target {
+    Task(String),
+    Queue(String),
+    Waiting,
+    Resume { session: String, fork: bool },
+    Busy { place: String },
+    New,
+}
+
+fn asks_for_new(prompt: &str) -> bool {
+    let start: Vec<String> = words(prompt).into_iter().take(8).collect();
+    start.windows(2).any(|w| matches!((w[0].as_str(), w[1].as_str()), ("new" | "fresh", "chat" | "task" | "conversation" | "session")))
+}
+
+/// Where a spoken task for a project should go: the chat already open in Jharoka, else the
+/// project's newest Claude session, else a new task. `sessions` is newest first.
+pub fn pick_session(project: &str, tasks: &[workspace::Task], sessions: &[Candidate], prompt: &str) -> Target {
+    if asks_for_new(prompt) {
+        return Target::New;
+    }
+    let mine = || tasks.iter().rev().filter(|t| t.project == project);
+    if let Some(t) = mine().find(|t| t.status == Status::Idle) {
+        return Target::Task(t.id.clone());
+    }
+    if let Some(t) = mine().find(|t| t.status == Status::Working) {
+        return Target::Queue(t.id.clone());
+    }
+    if mine().any(|t| t.status == Status::Waiting) {
+        return Target::Waiting;
+    }
+    match sessions.first() {
+        Some(s) if s.busy => Target::Busy { place: s.place.clone() },
+        Some(s) => Target::Resume { session: s.id.clone(), fork: s.open_somewhere },
+        None => Target::New,
+    }
+}
+
+const OPEN_WINDOW_SECS: i64 = 600;
+
+fn place(entrypoint: &str) -> String {
+    if entrypoint.contains("vscode") { "VS Code".into() } else if entrypoint == "visual-studio" { "Visual Studio".into() } else { "a terminal".into() }
+}
+
+fn session_candidates(state: &AppState, project: &str) -> Vec<Candidate> {
+    let Ok(rows) = crate::all_sessions(state) else { return Vec::new() };
+    let live = state.states.lock().map(|s| s.clone()).unwrap_or_default();
+    let in_app: std::collections::HashSet<String> = state.tasks.list().into_iter().filter_map(|t| t.session_id).collect();
+    let now = jiff::Timestamp::now();
+    let mut mine: Vec<&crate::stats::SessionRow> = rows.iter().filter(|r| r.provider == crate::logs::Provider::Claude && !r.saved && r.project.eq_ignore_ascii_case(project) && !in_app.contains(&r.id)).collect();
+    mine.sort_by(|a, b| b.last_active.cmp(&a.last_active));
+    mine.into_iter()
+        .take(1)
+        .map(|r| {
+            let busy = live.get(&r.id).is_some_and(|s| matches!(*s, "working" | "needs_you"));
+            let recent = r.last_active.parse::<jiff::Timestamp>().is_ok_and(|t| now.duration_since(t) < jiff::SignedDuration::from_secs(OPEN_WINDOW_SECS));
+            Candidate { id: r.id.clone(), busy, place: place(&r.entrypoint), open_somewhere: recent }
+        })
+        .collect()
 }
 
 fn words(text: &str) -> Vec<String> {
@@ -394,6 +466,29 @@ pub fn workspace_remove_root(state: TauriState<'_, AppState>, path: String) -> R
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_spoken_task_continues_what_exists_before_starting_anything() {
+        let mut idle = task(Status::Idle);
+        idle.id = "t1".into();
+        idle.project = "web".into();
+        let mut working = task(Status::Working);
+        working.id = "t2".into();
+        working.project = "api".into();
+        let mut waiting = task(Status::Waiting);
+        waiting.id = "t3".into();
+        waiting.project = "docs".into();
+        let tasks = vec![idle, working, waiting];
+        let old = Candidate { id: "s1".into(), busy: false, place: "VS Code".into(), open_somewhere: true };
+        let busy = Candidate { id: "s2".into(), busy: true, place: "a terminal".into(), open_somewhere: false };
+        assert_eq!(super::pick_session("web", &tasks, &[], "fix it"), Target::Task("t1".into()));
+        assert_eq!(super::pick_session("api", &tasks, &[], "fix it"), Target::Queue("t2".into()));
+        assert_eq!(super::pick_session("docs", &tasks, &[], "fix it"), Target::Waiting);
+        assert_eq!(super::pick_session("other", &tasks, &[old.clone()], "fix it"), Target::Resume { session: "s1".into(), fork: true });
+        assert_eq!(super::pick_session("other", &tasks, &[busy], "fix it"), Target::Busy { place: "a terminal".into() });
+        assert_eq!(super::pick_session("other", &tasks, &[], "fix it"), Target::New);
+        assert_eq!(super::pick_session("web", &tasks, &[old], "start a new chat and fix it"), Target::New);
+    }
+
     #[test]
     fn spoken_words_choose_an_option_only_when_it_is_clear() {
         let options: Vec<String> = ["Use the cache", "Skip it", "Yes, add tests"].iter().map(|s| s.to_string()).collect();
