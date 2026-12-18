@@ -511,8 +511,10 @@ struct Entry {
 struct Inner {
     next: u64,
     entries: HashMap<String, Entry>,
+    on_exit: Option<OnExit>,
 }
 
+pub type OnExit = Arc<dyn Fn(&str) + Send + Sync>;
 pub type OnAsk = Arc<dyn Fn(&str, &Pending) + Send + Sync>;
 
 #[derive(Default, Clone)]
@@ -591,7 +593,18 @@ impl Tasks {
             let _ = child.wait();
             let stderr = errors.join().unwrap_or_default();
             let _ = tasks.with(&id, |e| e.task.finish(&stderr));
+            let session = tasks.with(&id, |e| e.task.session_id.clone()).ok().flatten();
+            let hook = tasks.0.lock().ok().and_then(|i| i.on_exit.clone());
+            if let (Some(session), Some(hook)) = (session, hook) {
+                hook(&session);
+            }
         });
+    }
+
+    pub fn set_on_exit(&self, hook: OnExit) {
+        if let Ok(mut inner) = self.0.lock() {
+            inner.on_exit = Some(hook);
+        }
     }
 
     fn take_queued(&self, id: &str) -> Option<String> {

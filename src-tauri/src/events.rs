@@ -159,9 +159,21 @@ pub struct Alert {
     pub took_secs: Option<i64>,
 }
 
+/// A process Jharoka started has exited, however it ended. A forced kill runs no hook, so the
+/// session would stay "working". Hook lines written before the exit and read after it are ignored.
+pub fn mark_exited(store: &mut HashMap<String, Live>, session: &str, now: Timestamp) {
+    if let Some(live) = store.get_mut(session) {
+        live.state = State::Ended;
+        live.since = now;
+    }
+}
+
 /// Updates session state for one event. Returns an alert when the user should be told.
 pub fn apply(store: &mut HashMap<String, Live>, e: &HookEvent, now: Timestamp) -> Option<Alert> {
     let since = e.ts.parse::<Timestamp>().unwrap_or(now);
+    if e.event != "SessionEnd" && store.get(&e.session_id).is_some_and(|l| l.state == State::Ended && since <= l.since) {
+        return None;
+    }
     let project = clean(if e.project.is_empty() { "Claude Code" } else { &e.project });
     let message = clean(&e.message);
     let prev = store.get(&e.session_id).map(|l| l.state);
@@ -305,6 +317,21 @@ mod tests {
 
     fn ev(event: &str, session: &str) -> HookEvent {
         HookEvent { event: event.into(), session_id: session.into(), project: "demo".into(), ..Default::default() }
+    }
+
+    #[test]
+    fn an_exited_process_stays_ended_despite_late_hook_lines_but_a_newer_prompt_reopens_it() {
+        let now: Timestamp = "2026-12-18T10:00:10Z".parse().unwrap();
+        let mut store = HashMap::new();
+        let ev = |event: &str, ts: &str| HookEvent { event: event.into(), session_id: "a".into(), project: "p".into(), ts: ts.into(), ..Default::default() };
+        apply(&mut store, &ev("UserPromptSubmit", "2026-12-18T10:00:00Z"), now);
+        assert_eq!(store["a"].state, State::Working);
+        mark_exited(&mut store, "a", now);
+        assert_eq!(store["a"].state, State::Ended);
+        apply(&mut store, &ev("UserPromptSubmit", "2026-12-18T10:00:05Z"), now);
+        assert_eq!(store["a"].state, State::Ended);
+        apply(&mut store, &ev("UserPromptSubmit", "2026-12-18T10:05:00Z"), "2026-12-18T10:05:00Z".parse().unwrap());
+        assert_eq!(store["a"].state, State::Working);
     }
 
     #[test]

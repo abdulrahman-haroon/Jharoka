@@ -1188,12 +1188,7 @@ async fn task_answer(app: AppHandle, id: String, request_id: String, answers: Ha
 #[tauri::command]
 async fn task_stop(app: AppHandle, id: String) -> Result<(), String> {
     blocking(app, move |s| {
-        let session = s.tasks.list().into_iter().find(|t| t.id == id).and_then(|t| t.session_id);
-        s.tasks.stop(&id)?;
-        if let Some(session) = session {
-            s.stopped.lock().map_err(|e| e.to_string())?.insert(session, Timestamp::now());
-        }
-        Ok(())
+        s.tasks.stop(&id)
     })
     .await
 }
@@ -2330,7 +2325,16 @@ pub fn run() {
                 cache: Mutex::new(logs::LogCache::default()),
                 live: live.clone(),
                 replies: actions::Replies::default(),
-                tasks: workspace::Tasks::default(),
+                tasks: {
+                    let tasks = workspace::Tasks::default();
+                    let exited = live.clone();
+                    tasks.set_on_exit(Arc::new(move |session| {
+                        if let Ok(mut store) = exited.lock() {
+                            events::mark_exited(&mut store, session, Timestamp::now());
+                        }
+                    }));
+                    tasks
+                },
                 speech: speech::Speech::new(data.join("voice")),
                 tts: tts::Tts::default(),
                 piper: piper::Piper::new(data.join("tts")),
