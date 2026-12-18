@@ -21,6 +21,7 @@ export default function VoiceOverlay() {
   const [error, setError] = useState("");
   const [pick, setPick] = useState<string | null>(null);
   const [more, setMore] = useState(false);
+  const [other, setOther] = useState(false);
   const [busy, setBusy] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const sent = useRef(0);
@@ -36,7 +37,7 @@ export default function VoiceOverlay() {
     return () => clearInterval(t);
   }, []);
 
-  useEffect(() => { setError(""); setPick(view?.suggest || null); setMore(false); setBusy(false); }, [seq, phase]);
+  useEffect(() => { setError(""); setPick(view?.suggest || null); setMore(false); setOther(false); setBusy(false); }, [seq, phase]);
 
   useEffect(() => {
     if (phase === "working") setSince(Date.now());
@@ -103,8 +104,9 @@ export default function VoiceOverlay() {
     );
   }
 
-  const q = intentQuestion(view.intent);
+  const q = intentQuestion(view.intent, view.suggest);
   const chips = more ? view.choices : view.choices.slice(0, FIRST_CHIPS);
+  const guessed = unknown && !!view.suggest && !other;
   const failed = phase === "failed";
 
   return (
@@ -125,7 +127,8 @@ export default function VoiceOverlay() {
               <p className="vcard-ask">
                 {confirming ? <>{q.before}<b>{q.bold}</b>{q.after}</> : describeIntent(view.intent)}
               </p>
-              {confirming && unknown && (
+              {guessed && confirming && <button type="button" className="vcard-chip vcard-chip-more" onClick={() => setOther(true)}>Another project…</button>}
+              {confirming && unknown && !guessed && (
                 <div className="vcard-chips" role="radiogroup" aria-label="Project for this task">
                   {chips.map((name) => (
                     <button key={name} type="button" role="radio" aria-checked={pick === name} className={`vcard-chip ${pick === name ? "vcard-chip-on" : ""}`} onClick={() => setPick(name)}>{name}</button>
@@ -147,7 +150,7 @@ export default function VoiceOverlay() {
         </div>
         {(confirming || failed) && (
           <footer className="vcard-foot">
-            {confirming && <span className="vcard-dim">{unknown ? "Pick a project, or say “cancel”" : "Or say “yes” / “cancel”"}</span>}
+            {confirming && <span className="vcard-dim">{unknown && !guessed ? "Pick a project, or say “cancel”" : "Or say “yes” / “cancel”"}</span>}
             <span className="vcard-grow" />
             {failed && view.fix.includes("Privacy") && <button type="button" className="vcard-btn" onClick={() => openMicrophoneSettings().catch((e) => setError(String(e)))}>Open microphone settings</button>}
             <button type="button" className="vcard-btn" onClick={dismiss}>{confirming ? "Cancel" : "Dismiss"}</button>

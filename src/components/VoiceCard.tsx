@@ -29,10 +29,10 @@ export function describeIntent(intent: Intent | null): string {
 
 export type IntentQuestion = { before: string; bold: string; after: string };
 
-export function intentQuestion(intent: Intent | null): IntentQuestion {
+export function intentQuestion(intent: Intent | null, suggest = ""): IntentQuestion {
   const ask = (before: string, bold: string, after: string) => ({ before, bold, after });
   switch (intent?.kind) {
-    case "run": return ask("Start a task in ", intent.project, " with Claude?");
+    case "run": return ask("Send this to ", intent.project, "?");
     case "open": return ask("Open ", intent.project, "?");
     case "clone": return ask("Clone ", intent.repo, " from GitHub?");
     case "stop": return ask("Stop the running task in ", intent.project, "?");
@@ -40,7 +40,7 @@ export function intentQuestion(intent: Intent | null): IntentQuestion {
     case "status": return ask("Show ", "what is running", "?");
     case "confirm": return ask("", "Yes", "");
     case "cancel": return ask("", "Cancel", "");
-    case "unknown": return ask("Which project should Claude work on?", "", "");
+    case "unknown": return suggest ? ask("Send this to ", suggest, "?") : ask("Which project should Claude work on?", "", "");
     default: return ask("", "", "");
   }
 }

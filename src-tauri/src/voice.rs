@@ -150,10 +150,11 @@ pub fn spoken(view: &View) -> Option<String> {
     match (view.phase, view.intent.as_ref()) {
         (Phase::Failed, _) => Some(view.error.clone()),
         (Phase::Done, _) => Some(view.outcome.clone()),
-        (Phase::Ready, Some(Intent::Run { project, .. })) => Some(format!("Start a task in {project}? Say yes to confirm.")),
+        (Phase::Ready, Some(Intent::Run { project, .. })) => Some(format!("Send this to {project}? Say yes to confirm.")),
         (Phase::Ready, Some(Intent::Clone { repo })) => Some(format!("Clone {repo}? Say yes to confirm.")),
         (Phase::Ready, Some(Intent::Stop { project })) => Some(format!("Stop the task in {project}? Say yes to confirm.")),
         (Phase::Ready, Some(Intent::Compare { project, .. })) => Some(format!("Compare agents in {project}? Say yes to confirm.")),
+        (Phase::Ready, Some(Intent::Unknown { .. })) if !view.suggest.is_empty() => Some(format!("Send this to {}? Say yes to confirm.", view.suggest)),
         (Phase::Ready, Some(Intent::Unknown { .. })) => Some("I didn't recognise a command. Pick a project on screen to use those words as a task.".into()),
         _ => None,
     }
@@ -322,6 +323,7 @@ impl Voice {
                 return;
             }
         }
+        let earlier_suggestion = self.lock().view.suggest.clone();
         let (mut view, mut step) = settled(seq, outcome, projects, started.elapsed().as_millis() as u64, &callbacks.refine, pending);
         if matches!(view.intent, Some(Intent::Unknown { .. })) && view.phase == Phase::Ready {
             let text = match &view.intent {
@@ -339,6 +341,9 @@ impl Voice {
             } else if let Some(project) = context.project.as_ref().filter(|p| projects.contains(p)) {
                 view.suggest = project.clone();
             }
+        }
+        if let Step::Execute(Intent::Unknown { text }) = &step {
+            step = if earlier_suggestion.is_empty() { Step::Show } else { Step::Execute(Intent::Run { project: earlier_suggestion.clone(), prompt: text.clone() }) };
         }
         if context.auto && step == Step::Show && view.phase == Phase::Ready && !view.dictate {
             let task = match &view.intent {
@@ -631,7 +636,7 @@ mod tests {
     #[test]
     fn spoken_lines_are_short_and_only_for_things_that_need_an_answer() {
         let (ready, _) = settled(1, Ok("Ask Claude in Jharoka to fix it".into()), &names(), 10, &keep(), None);
-        assert_eq!(spoken(&ready).unwrap(), "Start a task in Jharoka? Say yes to confirm.");
+        assert_eq!(spoken(&ready).unwrap(), "Send this to Jharoka? Say yes to confirm.");
         let (open, _) = settled(1, Ok("open Jharoka".into()), &names(), 10, &keep(), None);
         assert_eq!(spoken(&open), None);
         let (plain, _) = settled(1, Ok("good morning".into()), &names(), 10, &keep(), None);

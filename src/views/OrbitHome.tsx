@@ -237,7 +237,7 @@ export function OrbitHome({ data, tasks, projects, voice, onProject, onTask, onO
     setError("");
     voiceSubmitText(words).then(() => setText("")).catch((e) => setError(String(e))).finally(() => setSending(false));
   };
-  const question = intentQuestion(view?.intent ?? null);
+  const question = intentQuestion(view?.intent ?? null, view?.suggest ?? "");
   const agents = new Set(sessions.map((s) => s.provider)).size + (tasks.length && !sessions.some((s) => s.provider === "claude") ? 1 : 0);
   const hotkey = voice.settings?.enabled ? hotkeyLabel(voice.settings.hotkey) : "";
 
@@ -376,7 +376,7 @@ export function OrbitHome({ data, tasks, projects, voice, onProject, onTask, onO
                 {confirming && (
                   <span className="orbit-confirm">
                     <span className="sh-t2">{question.before}<b>{question.bold}</b>{question.after}</span>
-                    {view.intent?.kind !== "unknown" && <button type="button" className="sh-btn sh-pri" onClick={() => voiceConfirm(null).catch((e) => setError(String(e)))}>Start</button>}
+                    {(view.intent?.kind !== "unknown" || !!view.suggest) && <button type="button" className="sh-btn sh-pri" onClick={() => voiceConfirm(view.intent?.kind === "unknown" ? view.suggest : null).catch((e) => setError(String(e)))}>Send</button>}
                     <button type="button" className="sh-btn" onClick={() => voiceClear().catch(() => {})}>Cancel</button>
                   </span>
                 )}
