@@ -5,6 +5,7 @@ import { PlusIcon, SearchIcon } from "../components/Icons";
 import { MODEL_CHOICES, modelName } from "../features/models";
 import { Composer } from "../components/cockpit/Composer";
 import { Inspector } from "../components/cockpit/Inspector";
+import { ContextWarning, CONTEXT_WARN_TOKENS, CONTEXT_WINDOW_TOKENS } from "../components/cockpit/ContextWarning";
 import { SessionStrip } from "../components/cockpit/SessionStrip";
 import { SessionThread, TaskThread } from "../components/cockpit/Thread";
 import { busyText, claudeFiveHour, clock, isBusy, initials, limitLabel, sameProject, taskActivity, taskTitle, taskTone, type ProjectInfo, type Tone } from "../features/projects";
@@ -317,7 +318,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, voice,
           {sel.kind === "session" && runningElsewhere && liveSession && <span className="ck-state ck-state-work sh-s"><span className="sh-dot sh-work" aria-hidden="true" />{liveSession.state === "needs_you" ? "Waiting for you" : liveSession.state === "working" ? "Working" : "Agents working"} in {where(liveSession.entrypoint)} · live view</span>}
           {row && !runningElsewhere && <span className="ck-state sh-s sh-t3">Read only{resumable ? " · reply to continue it" : ""}</span>}
           <span className="sh-grow" />
-          {task && <span className="sh-s sh-t3 ck-meta">{modelName(task.model)}{task.context_pct != null ? ` · ${task.context_pct}% context` : ""} · {duration(Date.now() - Date.parse(task.started))}</span>}
+          {task && <span className={`sh-s ck-meta ${task.context_tokens >= CONTEXT_WARN_TOKENS ? "ck-meta-warn" : "sh-t3"}`}>{modelName(task.model)}{task.context_pct != null ? ` · ${task.context_pct}% context` : ""} · {duration(Date.now() - Date.parse(task.started))}</span>}
           {sel.kind === "session" && sessionProvider && <span className="sh-s sh-t3 ck-meta">{providerName(sessionProvider)}{(row?.model ?? liveSession?.model) ? ` · ${modelName(row?.model ?? liveSession?.model ?? "")}` : ""}{liveSession?.context_pct != null ? ` · ${liveSession.context_pct}% context` : ""}</span>}
           {task && !live && <button type="button" className="sh-btn sh-ghost" onClick={() => run(taskDismiss(task.id).then(() => setSel({ kind: "new" })))}>Dismiss</button>}
           <button type="button" className={`sh-icon-btn ck-insp-toggle ${inspector ? "ck-insp-toggle-on" : ""}`} onClick={toggleInspector} aria-pressed={inspector} aria-label={inspector ? "Hide inspector" : "Show inspector"} title={inspector ? "Hide inspector" : "Show inspector"}>
@@ -371,6 +372,8 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, voice,
             <Composer key={`new-${project}`} imageKey="new" label="The task" placeholder={newProject ? `Ask Claude in ${newProject} to …` : "Add a project first"} canSend={!!newProject} working={false} commands={commands} voice={voice} sendLabel="Start" autoFocus onError={setError}
               onSend={(text, images) => startTask(newProject, text, null, images)} />
           )}
+          {task && <ContextWarning used={task.context_tokens} busy={!(task.status === "idle" || ((task.status === "error" || task.status === "stopped") && !!task.session_id))} hint={live ? "Available when Claude has finished" : undefined} onCompact={() => (task.status === "idle" ? run(taskSend(task.id, "/compact", []).then(onChange)) : run(startTask(task.project, "/compact", task.session_id, [])))} />}
+          {row && resumable && !runningElsewhere && liveSession?.context_pct != null && <ContextWarning used={Math.round((liveSession.context_pct / 100) * CONTEXT_WINDOW_TOKENS)} busy={false} onCompact={() => run(startTask(project, "/compact", row.id, []))} />}
           {task && <SessionStrip model={task.model} picked={liveTask ? "" : modelPick} context={task.context_pct} contextTokens={task.context_tokens} mode={task.details.permission_mode} applies={liveTask ? "now" : "next"} onPick={pickModel} />}
           {row && resumable && !runningElsewhere && <SessionStrip model={row.model} picked={modelPick} context={liveSession?.context_pct ?? null} contextTokens={null} mode="default" applies="next" onPick={pickModel} />}
           {task && (

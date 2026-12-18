@@ -717,3 +717,10 @@ html, body, #root { height: 100%; overflow: hidden; }
 .ck-live > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ck-live-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--sh-accent); animation: sh-pulse 1.2s ease-in-out infinite; }
 :root[data-motion="reduced"] .ck-live-dot { animation: none; }
+
+.ck-ctxwarn { display: flex; align-items: center; gap: 12px; margin: 0 0 8px; padding: 8px 12px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--sh-need) 40%, transparent); background: color-mix(in srgb, var(--sh-need) 8%, transparent); font-size: 12px; line-height: 16px; color: var(--sh-t2); }
+.ck-ctxwarn-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--sh-need); }
+.ck-ctxwarn-text { flex: 1; min-width: 0; }
+.ck-ctxwarn-text b { color: var(--sh-t1); }
+.ck-ctxwarn .sh-btn { flex: none; }
+.ck-meta-warn { color: var(--sh-need); }
