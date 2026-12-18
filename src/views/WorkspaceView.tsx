@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { taskDecide, taskDismiss, taskSend, taskStart, taskStop, type AgentTask, type Dashboard, type TaskRequest, type TaskStatus } from "../api";
+import { sessionHistory, taskDecide, taskDismiss, taskSend, taskStart, taskStop, workspaceAddFolder, workspaceClone, workspaceFolders, workspaceForgetFolder, type AgentTask, type Dashboard, type ProjectFolder, type SessionRow, type TaskRequest, type TaskStatus } from "../api";
 import { AlertIcon, CheckIcon, SpinIcon, StopIcon } from "../components/Icons";
 import { InfoTip } from "../components/InfoTip";
 import { money } from "../format";
@@ -84,21 +84,34 @@ function TaskCard({ t }: { t: AgentTask }) {
 }
 
 export function WorkspaceView({ data, tasks, onChange }: { data: Dashboard | null; tasks: AgentTask[]; onChange: () => void }) {
-  const projects = [...new Set((data?.sessions ?? []).filter((s) => s.project && s.project !== "unknown").map((s) => s.project))];
+  const [added, setAdded] = useState<ProjectFolder[]>([]);
+  const [sessions, setSessions] = useState<SessionRow[]>([]);
   const [project, setProject] = useState("");
+  const [resume, setResume] = useState("");
   const [prompt, setPrompt] = useState("");
+  const [repo, setRepo] = useState("");
+  const [cloning, setCloning] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  useEffect(() => { if (!project && projects.length) setProject(projects[0]); }, [projects.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  const loadFolders = () => { workspaceFolders().then(setAdded).catch(() => {}); };
+  useEffect(loadFolders, []);
+  useEffect(() => { sessionHistory().then(setSessions).catch(() => {}); }, [project]);
 
-  const start = () => {
+  const logged = (data?.sessions ?? []).filter((s) => s.project && s.project !== "unknown").map((s) => s.project);
+  const projects = [...new Set([...added.map((f) => f.name), ...logged])];
+  useEffect(() => { if (!projects.includes(project)) setProject(projects[0] ?? ""); }, [projects.join("|")]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => setResume(""), [project]);
+
+  const earlier = sessions.filter((s) => s.provider === "claude" && !s.saved && s.project === project).slice(0, 15);
+  const folder = added.find((f) => f.name === project);
+
+  const guard = (work: Promise<unknown>, done?: () => void) => {
     setBusy(true);
     setError("");
-    taskStart(project, prompt)
-      .then(() => { setPrompt(""); onChange(); })
-      .catch((e) => setError(String(e)))
-      .finally(() => setBusy(false));
+    work.then(done).catch((e) => setError(String(e))).finally(() => { setBusy(false); setCloning(false); });
   };
+  const choose = (picked: ProjectFolder | null) => { if (picked) { loadFolders(); setProject(picked.name); } };
+  const start = () => guard(taskStart(project, prompt, resume || null), () => { setPrompt(""); onChange(); });
 
   return (
     <div className="work">
@@ -109,18 +122,44 @@ export function WorkspaceView({ data, tasks, onChange }: { data: Dashboard | nul
             Claude works in the project's own folder. Changing files inside that folder happens on its own, like a normal Claude Code session. Everything else, such as running commands, deleting files or touching anything outside the folder, stops and waits for your click here.
           </InfoTip>
         </header>
-        <label className="work-field">Project
-          <select value={project} onChange={(e) => setProject(e.target.value)}>
-            {projects.length === 0 && <option value="">No projects yet</option>}
-            {projects.map((p) => <option key={p}>{p}</option>)}
-          </select>
-        </label>
+        <div className="work-field">
+          <label htmlFor="work-project">Project</label>
+          <div className="work-row">
+            <select id="work-project" value={project} onChange={(e) => setProject(e.target.value)}>
+              {projects.length === 0 && <option value="">No projects yet</option>}
+              {projects.map((p) => <option key={p}>{p}</option>)}
+            </select>
+            <button type="button" className="ghost" disabled={busy} onClick={() => guard(workspaceAddFolder().then(choose))}>Add a folder</button>
+            <button type="button" className="ghost" disabled={busy} onClick={() => setCloning(!cloning)}>Clone from GitHub</button>
+            {folder && <button type="button" className="link-btn" disabled={busy} title={`Takes ${folder.name} off this list. The folder stays on your computer.`} onClick={() => guard(workspaceForgetFolder(folder.name).then(loadFolders))}>Remove from list</button>}
+          </div>
+          {folder && <span className="field-hint">{folder.path}</span>}
+        </div>
+        {cloning && (
+          <div className="work-field">
+            <label htmlFor="work-repo">Repository</label>
+            <div className="work-row">
+              <input id="work-repo" className="text work-repo" type="text" value={repo} onChange={(e) => setRepo(e.target.value)} placeholder="owner/name or https://github.com/owner/name" spellCheck={false} />
+              <button type="button" className="primary" disabled={busy || !repo.trim()} onClick={() => guard(workspaceClone(repo).then((picked) => { choose(picked); if (picked) setRepo(""); }))}>{busy ? "Working…" : "Choose a folder and clone"}</button>
+            </div>
+            <span className="field-hint">You pick where it goes. Only github.com repositories are accepted, and your own Git sign-in is used for private ones.</span>
+          </div>
+        )}
+        {earlier.length > 0 && (
+          <div className="work-field">
+            <label htmlFor="work-resume">Conversation</label>
+            <select id="work-resume" value={resume} onChange={(e) => setResume(e.target.value)}>
+              <option value="">Start a new conversation</option>
+              {earlier.map((s) => <option key={s.id} value={s.id}>Continue: {s.title || s.last_prompt || s.id.slice(0, 8)}</option>)}
+            </select>
+          </div>
+        )}
         <label className="work-field">The task
-          <textarea rows={4} maxLength={20000} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="What should Claude do in this project?" />
+          <textarea rows={4} maxLength={20000} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder={resume ? "What should Claude do next?" : "What should Claude do in this project?"} />
         </label>
         {error && <p className="callout callout-error" role="alert">{error}</p>}
         <div className="composer-buttons">
-          <button type="submit" className="primary" disabled={busy || !project || !prompt.trim()}>Start with Claude Code</button>
+          <button type="submit" className="primary" disabled={busy || !project || !prompt.trim()}>{resume ? "Continue with Claude Code" : "Start with Claude Code"}</button>
         </div>
       </form>
       {tasks.length === 0

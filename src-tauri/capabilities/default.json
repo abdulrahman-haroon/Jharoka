@@ -67,6 +67,10 @@
     "allow-task-send",
     "allow-task-decide",
     "allow-task-stop",
-    "allow-task-dismiss"
+    "allow-task-dismiss",
+    "allow-workspace-folders",
+    "allow-workspace-add-folder",
+    "allow-workspace-clone",
+    "allow-workspace-forget-folder"
   ]
 }

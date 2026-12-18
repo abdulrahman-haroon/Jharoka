@@ -5,6 +5,7 @@ mod blueprint;
 mod codex;
 mod copilot;
 mod events;
+mod folders;
 mod github;
 mod hooks;
 mod library;
@@ -44,6 +45,8 @@ struct AppState {
     live: LiveStore,
     replies: actions::Replies,
     tasks: workspace::Tasks,
+    folders: Mutex<Vec<folders::Folder>>,
+    folders_path: PathBuf,
     /// Session states from the latest dashboard, so actions can refuse to touch running sessions.
     states: Mutex<HashMap<String, &'static str>>,
     /// Installed copy of the hook script that settings.json points at.
@@ -819,15 +822,98 @@ fn notify_task_waiting(app: &AppHandle, project: &str, pending: &workspace::Pend
 /// Starts a Claude Code task in a project's folder. The UI sends the project name and the task;
 /// the folder comes from our log index, never from the UI.
 #[tauri::command]
-async fn task_start(app: AppHandle, project: String, prompt: String) -> Result<String, String> {
+async fn task_start(app: AppHandle, project: String, prompt: String, resume: Option<String>) -> Result<String, String> {
     let handle = app.clone();
     blocking(app, move |s| {
-        let folder = project_folder(s, &project)?.ok_or("This project's folder is unknown.")?;
+        let folder = match &resume {
+            Some(id) => {
+                let (meta, running) = session_info(s, id)?;
+                if running {
+                    return Err("This session is open somewhere else. Close it there first.".into());
+                }
+                if logs::project_name(&meta.cwd) != project {
+                    return Err("That session belongs to another project.".into());
+                }
+                mark_checked(s, id);
+                meta.cwd
+            }
+            None => project_folder(s, &project)?.ok_or("This project's folder is unknown.")?,
+        };
         let dir = starter::existing_dir(&folder)?;
         let on_ask: workspace::OnAsk = Arc::new(move |project, pending| notify_task_waiting(&handle, project, pending));
-        s.tasks.start(&project, &dir, &prompt, on_ask)
+        s.tasks.start(&project, &dir, resume.as_deref(), &prompt, on_ask)
     })
     .await
+}
+
+fn pick_folder(app: &AppHandle, title: &str) -> Option<PathBuf> {
+    use tauri_plugin_dialog::DialogExt;
+    app.dialog().file().set_title(title).blocking_pick_folder().and_then(|p| p.into_path().ok())
+}
+
+fn remember_folder(state: &AppState, dir: PathBuf) -> Result<folders::Folder, String> {
+    let name = logs::project_name(&dir.to_string_lossy());
+    let same = |a: &str, b: &str| a.trim_end_matches(['/', '\\']).eq_ignore_ascii_case(b.trim_end_matches(['/', '\\']));
+    if logged_folder(state, &name)?.is_some_and(|known| !same(&known, &dir.to_string_lossy())) {
+        return Err(format!("A different project named {name} already exists."));
+    }
+    let mut list = state.folders.lock().map_err(|e| e.to_string())?;
+    let mut next = list.clone();
+    let added = folders::add(&mut next, dir)?;
+    folders::save(&state.folders_path, &next)?;
+    *list = next;
+    Ok(added)
+}
+
+#[tauri::command]
+fn workspace_folders(state: TauriState<'_, AppState>) -> Vec<folders::Folder> {
+    state.folders.lock().map(|f| f.clone()).unwrap_or_default()
+}
+
+/// Lets the user pick a project folder in the system dialog. Nothing is returned when they cancel.
+#[tauri::command]
+async fn workspace_add_folder(app: AppHandle) -> Result<Option<folders::Folder>, String> {
+    let handle = app.clone();
+    blocking(app, move |s| {
+        let Some(picked) = pick_folder(&handle, "Choose a project folder") else { return Ok(None) };
+        let dir = starter::existing_dir(&picked.to_string_lossy())?;
+        remember_folder(s, dir).map(Some)
+    })
+    .await
+}
+
+/// Clones a GitHub repository into a folder the user picks, then lists it as a project. Only
+/// https://github.com addresses are accepted; the address is rebuilt from validated parts.
+#[tauri::command]
+async fn workspace_clone(app: AppHandle, repo: String) -> Result<Option<folders::Folder>, String> {
+    let (url, name) = folders::parse_repo(&repo)?;
+    let handle = app.clone();
+    blocking(app, move |s| {
+        if project_folder(s, &name)?.is_some() {
+            return Err(format!("A project named {name} already exists."));
+        }
+        let Some(parent) = pick_folder(&handle, "Choose where to clone into") else { return Ok(None) };
+        let target = starter::existing_dir(&parent.to_string_lossy())?.join(&name);
+        if target.exists() {
+            return Err(format!("{} already exists.", target.display()));
+        }
+        actions::clone_repo(&url, &target)?;
+        remember_folder(s, starter::existing_dir(&target.to_string_lossy())?).map(Some)
+    })
+    .await
+}
+
+/// Takes a folder off the project list. The folder itself is never touched.
+#[tauri::command]
+fn workspace_forget_folder(state: TauriState<'_, AppState>, name: String) -> Result<(), String> {
+    let mut list = state.folders.lock().map_err(|e| e.to_string())?;
+    let mut next = list.clone();
+    if !folders::remove(&mut next, &name) {
+        return Err("That folder isn't on the list.".into());
+    }
+    folders::save(&state.folders_path, &next)?;
+    *list = next;
+    Ok(())
 }
 
 #[tauri::command]
@@ -1017,6 +1103,14 @@ fn start_project(answers: starter::Answers, folder: String, agent: actions::Star
 }
 
 fn project_folder(state: &AppState, project: &str) -> Result<Option<String>, String> {
+    let added = state.folders.lock().map_err(|e| e.to_string())?.iter().find(|f| f.name == project).map(|f| f.path.clone());
+    if added.is_some() {
+        return Ok(added);
+    }
+    logged_folder(state, project)
+}
+
+fn logged_folder(state: &AppState, project: &str) -> Result<Option<String>, String> {
     let cache = state.cache.lock().map_err(|e| e.to_string())?;
     Ok(cache
         .meta()
@@ -1788,6 +1882,7 @@ pub fn run() {
         // Must be first: a second launch just focuses the running instance.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(
@@ -1863,7 +1958,11 @@ pub fn run() {
             task_send,
             task_decide,
             task_stop,
-            task_dismiss
+            task_dismiss,
+            workspace_folders,
+            workspace_add_folder,
+            workspace_clone,
+            workspace_forget_folder
         ])
         .setup(|app| {
             let home = app.path().home_dir()?;
@@ -1897,6 +1996,8 @@ pub fn run() {
                 live: live.clone(),
                 replies: actions::Replies::default(),
                 tasks: workspace::Tasks::default(),
+                folders: Mutex::new(folders::load(&data.join("folders.json"))),
+                folders_path: data.join("folders.json"),
                 states: Mutex::new(HashMap::new()),
                 script_path,
                 claude_limits_path: data.join("claude-limits.json"),

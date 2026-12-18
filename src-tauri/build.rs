@@ -69,6 +69,10 @@ fn main() {
         "task_decide",
         "task_stop",
         "task_dismiss",
+        "workspace_folders",
+        "workspace_add_folder",
+        "workspace_clone",
+        "workspace_forget_folder",
     ])))
     .expect("failed to run tauri-build");
 }

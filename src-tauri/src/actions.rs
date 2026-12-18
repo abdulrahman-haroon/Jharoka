@@ -609,6 +609,14 @@ pub fn git_in(dir: &str, args: &[&str]) -> Result<String, String> {
     if ok { Ok(out) } else { Err(err.lines().next().unwrap_or("git failed").chars().take(300).collect()) }
 }
 
+pub fn clone_repo(url: &str, target: &Path) -> Result<(), String> {
+    let git = find_on_path(if cfg!(windows) { &["git.exe"] } else { &["git"] }).ok_or("Git isn't installed.")?;
+    let target = target.to_string_lossy();
+    let args = ["-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "clone", "--quiet", "--", url, &target];
+    let (ok, _, err) = capture(&git, &args, None, std::time::Duration::from_secs(600))?;
+    if ok { Ok(()) } else { Err(err.lines().next().unwrap_or("git clone failed").chars().take(300).collect()) }
+}
+
 /// Opens a folder in VS Code (the bake-off's worktrees have no session to open yet).
 pub fn open_folder_in_vscode(dir: &str) -> Result<(), String> {
     let dir = existing_dir(dir)?;
@@ -743,7 +751,7 @@ pub fn start_agent(agent: StartAgent, exe: &Path, dir: &Path, line: &'static str
     spawn_in_console(exe, &agent.args(line), dir)
 }
 
-pub fn spawn_claude_task(dir: &Path) -> Result<Child, String> {
+pub fn spawn_claude_task(dir: &Path, resume: Option<&str>) -> Result<Child, String> {
     if !dir.is_dir() {
         return Err("This project's folder no longer exists.".into());
     }
@@ -759,11 +767,14 @@ pub fn spawn_claude_task(dir: &Path) -> Result<Child, String> {
         "default",
         "--permission-prompt-tool",
         "stdio",
-    ])
-    .current_dir(dir)
-    .stdin(Stdio::piped())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped());
+    ]);
+    if let Some(id) = resume {
+        if !is_uuid(id) {
+            return Err("Invalid session id.".into());
+        }
+        cmd.args(["--resume", id]);
+    }
+    cmd.current_dir(dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     flags(&mut cmd, CREATE_NO_WINDOW).spawn().map_err(|e| format!("Couldn't start Claude Code: {e}"))
 }
 
@@ -917,6 +928,33 @@ mod tests {
             }
         }
         assert_eq!(StartAgent::Copilot.args(crate::starter::LAUNCH_LINE)[0], "-i");
+    }
+
+    #[test]
+    fn cloning_refuses_everything_but_https() {
+        let base = std::env::temp_dir().join(format!("jharoka-clone-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let source = base.join("source");
+        std::fs::create_dir_all(&source).unwrap();
+        git_in(&source.to_string_lossy(), &["init", "--quiet"]).unwrap();
+        let target = base.join("copy");
+        assert!(clone_repo(&source.to_string_lossy(), &target).is_err());
+        assert!(clone_repo(&format!("file://{}", source.to_string_lossy().replace('\\', "/")), &target).is_err());
+        assert!(!target.exists());
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    #[ignore = "needs the network; run with JHAROKA_REAL_CLONE=1"]
+    fn a_public_repository_clones() {
+        if std::env::var_os("JHAROKA_REAL_CLONE").is_none() {
+            return;
+        }
+        let target = std::env::temp_dir().join(format!("jharoka-real-clone-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&target);
+        clone_repo("https://github.com/octocat/Hello-World.git", &target).unwrap();
+        assert!(target.join(".git").is_dir());
+        std::fs::remove_dir_all(target).unwrap();
     }
 
     #[test]

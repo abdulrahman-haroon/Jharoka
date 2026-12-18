@@ -345,7 +345,12 @@ export type AgentTask = {
   cost_usd: number | null;
   error: string;
 };
-export const taskStart = (project: string, prompt: string) => invoke<string>("task_start", { project, prompt });
+export const taskStart = (project: string, prompt: string, resume: string | null) => invoke<string>("task_start", { project, prompt, resume });
+export type ProjectFolder = { name: string; path: string };
+export const workspaceFolders = () => invoke<ProjectFolder[]>("workspace_folders");
+export const workspaceAddFolder = () => invoke<ProjectFolder | null>("workspace_add_folder");
+export const workspaceClone = (repo: string) => invoke<ProjectFolder | null>("workspace_clone", { repo });
+export const workspaceForgetFolder = (name: string) => invoke("workspace_forget_folder", { name });
 export const taskList = () => invoke<AgentTask[]>("task_list");
 export const taskSend = (id: string, message: string) => invoke("task_send", { id, message });
 export const taskDecide = (id: string, requestId: string, allow: boolean) => invoke("task_decide", { id, requestId, allow });

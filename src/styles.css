@@ -1550,3 +1550,6 @@ select.mute { appearance: none; -webkit-appearance: none; width: auto; padding-r
 .work-files ul { margin: 8px 0 0; padding-left: 18px; font-size: 12.5px; max-height: 160px; overflow-y: auto; }
 .work-reply { display: flex; gap: 8px; align-items: flex-end; }
 .work-reply textarea { flex: 1; }
+.work-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.work-row select { min-width: 240px; }
+.work-repo { flex: 1; min-width: 260px; }
