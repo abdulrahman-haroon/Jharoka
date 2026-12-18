@@ -12,6 +12,8 @@ const ENGINE_EXE: &str = "piper.exe";
 const DATA_DIR: &str = "espeak-ng-data";
 const MAX_ENTRY_BYTES: u64 = 12_000_000;
 const MAX_TOTAL_BYTES: u64 = 80_000_000;
+const VOICE_REVISION: &str = "9f800697ad9dfc9533f9e6191d04da0ecdd204f5";
+const VOICE_TAG: &str = "r9f8006";
 const SYNTH_TIMEOUT: Duration = Duration::from_secs(30);
 const BASE_LENGTH_SCALE: f32 = 1.0;
 const SPEED_STEP: f32 = 0.06;
@@ -33,23 +35,23 @@ pub const VOICES: [Voice; 2] = [
         id: "amy",
         label: "Amy (woman, calm)",
         model: "en_US-amy-medium",
-        model_url: "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/amy/medium/en_US-amy-medium.onnx",
-        model_sha256: "cf9ccdec59f05adee47173f6fb4d89e8b0c5f30c178748d2572fe4efd1d2724c",
-        model_bytes: 63_221_984,
-        config_url: "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/amy/medium/en_US-amy-medium.onnx.json",
-        config_sha256: "27490c2197e3e7b566b051fc0b1dae21200e72b44c209731419effdbbe0789e5",
-        config_bytes: 6_289,
+        model_url: "https://huggingface.co/rhasspy/piper-voices/resolve/9f800697ad9dfc9533f9e6191d04da0ecdd204f5/en/en_US/amy/medium/en_US-amy-medium.onnx",
+        model_sha256: "b3a6e47b57b8c7fbe6a0ce2518161a50f59a9cdd8a50835c02cb02bdd6206c18",
+        model_bytes: 63_201_294,
+        config_url: "https://huggingface.co/rhasspy/piper-voices/resolve/9f800697ad9dfc9533f9e6191d04da0ecdd204f5/en/en_US/amy/medium/en_US-amy-medium.onnx.json",
+        config_sha256: "95a23eb4d42909d38df73bb9ac7f45f597dbfcde2d1bf9526fdeaf5466977d77",
+        config_bytes: 4_882,
     },
     Voice {
         id: "ryan",
         label: "Ryan (man, steady)",
         model: "en_US-ryan-medium",
-        model_url: "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/ryan/medium/en_US-ryan-medium.onnx",
-        model_sha256: "33b53106e049f68a51f014e4fa10bf5a04e0f7d6668692dc05228cc4554c1d71",
-        model_bytes: 63_221_984,
-        config_url: "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/ryan/medium/en_US-ryan-medium.onnx.json",
-        config_sha256: "d29061675e660113d51f81650e922134d94cab750271f9ce2bcb05121f925a60",
-        config_bytes: 6_382,
+        model_url: "https://huggingface.co/rhasspy/piper-voices/resolve/9f800697ad9dfc9533f9e6191d04da0ecdd204f5/en/en_US/ryan/medium/en_US-ryan-medium.onnx",
+        model_sha256: "abf4c274862564ed647ba0d2c47f8ee7c9b717d27bdad9219100eb310db4047a",
+        model_bytes: 63_201_294,
+        config_url: "https://huggingface.co/rhasspy/piper-voices/resolve/9f800697ad9dfc9533f9e6191d04da0ecdd204f5/en/en_US/ryan/medium/en_US-ryan-medium.onnx.json",
+        config_sha256: "44034c056cb15681b2ad494307c7f3f2e4499d1253c700c711fa0a4607ffe78d",
+        config_bytes: 4_883,
     },
 ];
 
@@ -160,7 +162,13 @@ impl Piper {
     }
 
     fn voice_path(&self, v: &Voice, extension: &str) -> PathBuf {
-        self.dir.join("voices").join(format!("{}.{extension}", v.model))
+        self.dir.join("voices").join(format!("{}.{VOICE_TAG}.{extension}", v.model))
+    }
+
+    fn remove_incompatible(&self, v: &Voice) {
+        for extension in ["onnx", "onnx.json"] {
+            let _ = std::fs::remove_file(self.dir.join("voices").join(format!("{}.{extension}", v.model)));
+        }
     }
 
     fn voice_ready(&self, v: &Voice) -> bool {
@@ -228,6 +236,7 @@ impl Piper {
             let _ = std::fs::remove_dir_all(self.engine_dir());
             std::fs::rename(&staging, self.engine_dir()).map_err(|e| e.to_string())?;
         }
+        self.remove_incompatible(v);
         if !self.voice_path(v, "onnx.json").is_file() {
             self.fetch(v.label, v.config_url, v.config_sha256, v.config_bytes, &self.voice_path(v, "onnx.json")).await?;
         }
@@ -306,6 +315,10 @@ mod tests {
         assert!(ENGINE_URL.starts_with("https://") && VOICES.iter().all(|v| v.model_url.starts_with("https://") && v.config_url.starts_with("https://")));
         assert!(voice("amy").is_some() && voice("ryan").is_some() && voice("../x").is_none());
         assert_eq!(ENGINE_BYTES, 22_477_236);
+        for v in &VOICES {
+            assert!(v.model_url.contains(VOICE_REVISION) && v.config_url.contains(VOICE_REVISION), "{}", v.id);
+            assert_eq!((v.model_bytes, v.config_bytes > 4_000), (63_201_294, true));
+        }
     }
 
     #[test]
@@ -363,6 +376,21 @@ mod tests {
         assert_eq!(length_scale(0), 1.0);
         assert!(length_scale(5) < 1.0 && length_scale(-5) > 1.0);
         assert!((0.5..=1.6).contains(&length_scale(100)) && (0.5..=1.6).contains(&length_scale(-100)));
+    }
+
+    #[test]
+    fn voices_from_the_incompatible_release_are_ignored_and_cleaned_up() {
+        let dir = scratch("stale");
+        std::fs::create_dir_all(dir.join("voices")).unwrap();
+        let v = voice("amy").unwrap();
+        for old in ["en_US-amy-medium.onnx", "en_US-amy-medium.onnx.json"] {
+            std::fs::write(dir.join("voices").join(old), b"old").unwrap();
+        }
+        let piper = Piper::new(dir.clone());
+        assert!(!piper.voice_ready(v));
+        piper.remove_incompatible(v);
+        assert!(std::fs::read_dir(dir.join("voices")).unwrap().next().is_none());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -6,7 +6,8 @@ import { ProjectsView } from "./views/ProjectsView";
 import { GraphView } from "./views/GraphView";
 import { SessionPage } from "./views/SessionPage";
 import { GithubView } from "./views/GithubView";
-import { PageSkeleton } from "./components/Skeleton";
+import { BootScreen, PageSkeleton } from "./components/Skeleton";
+import { Logo } from "./components/Logo";
 import { LiveView } from "./views/LiveView";
 import { InsightsView } from "./views/InsightsView";
 import { HistoryView } from "./views/HistoryView";
@@ -169,7 +170,7 @@ export default function Dashboard() {
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10" /></svg>
           {(needs > 0 || setupNeeded || !!update?.available) && <span className={`sh-menu-badge ${needs > 0 ? "sh-need-bg" : ""}`}>{needs > 0 ? needs : ""}</span>}
         </button>
-        <span className="sh-logo" aria-hidden="true" />
+        <span className="sh-logo" aria-hidden="true"><Logo size={22} /></span>
         <nav className="sh-crumbs" aria-label="Breadcrumb">
           {crumbs.map((c, i) => (
             <span key={i} className="sh-crumb">
@@ -198,7 +199,8 @@ export default function Dashboard() {
         </button>
       </header>
 
-      {fullBleed && page === "home" && (
+      {fullBleed && !data && !error && <BootScreen />}
+      {fullBleed && (!!data || !!error) && page === "home" && (
         <OrbitHome
           data={data}
           tasks={agentTasks}
@@ -212,7 +214,7 @@ export default function Dashboard() {
           onChange={loadAgentTasks}
         />
       )}
-      {fullBleed && page === "cockpit" && (
+      {fullBleed && (!!data || !!error) && page === "cockpit" && (
         <CockpitView
           target={cockpit}
           data={data}

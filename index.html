@@ -5,10 +5,28 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Jharoka</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="stylesheet" href="/splash.css" />
   </head>
 
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div class="splash" role="status" aria-label="Jharoka is starting">
+        <div class="splash-mark">
+          <span class="splash-ring"></span>
+          <svg viewBox="32 32 960 960" aria-hidden="true">
+            <defs>
+              <linearGradient id="st" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#14232e" /><stop offset="1" stop-color="#070b10" /></linearGradient>
+              <radialGradient id="sc" cx="36%" cy="30%" r="78%"><stop offset="0" stop-color="#d9fff8" /><stop offset="0.4" stop-color="#3fe0cc" /><stop offset="1" stop-color="#0b6f68" /></radialGradient>
+            </defs>
+            <rect x="32" y="32" width="960" height="960" rx="228" fill="url(#st)" />
+            <g transform="rotate(-28 512 512)"><ellipse cx="512" cy="512" rx="352" ry="130" fill="none" stroke="#2dd4bf" stroke-opacity="0.55" stroke-width="30" /></g>
+            <circle cx="512" cy="512" r="160" fill="url(#sc)" />
+            <g transform="rotate(-28 512 512)"><path d="M 160 512 A 352 130 0 0 0 864 512" fill="none" stroke="#7de8da" stroke-width="34" stroke-linecap="round" /><circle cx="831" cy="430" r="50" fill="#ffd37a" /></g>
+          </svg>
+        </div>
+        <p class="splash-name">Jharoka</p>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

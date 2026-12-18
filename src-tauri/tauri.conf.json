@@ -19,6 +19,7 @@
         "minWidth": 720,
         "minHeight": 520,
         "center": true,
+        "backgroundColor": "#08090b",
         "visible": false
       },
       {
