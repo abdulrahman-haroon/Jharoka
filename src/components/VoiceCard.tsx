@@ -20,6 +20,7 @@ export function describeIntent(intent: Intent | null): string {
     case "status": return "Show what is running";
     case "stop": return `Stop the running task in ${intent.project}`;
     case "compare": return `Open Compare for ${intent.project}${intent.prompt ? `: ${intent.prompt}` : ""}`;
+    case "recall": return intent.what === "read" ? "Read the last reply aloud" : intent.what === "window" ? "Open the window for the last result" : "Show the last result";
     case "confirm": return "Yes";
     case "cancel": return "Cancel";
     case "unknown": return "Not a command I know. Pick a project to use these words as a task, or say “ask Claude in <project> to …”.";

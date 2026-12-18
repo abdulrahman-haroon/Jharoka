@@ -379,7 +379,7 @@ export const taskStart = (project: string, prompt: string, resume: string | null
 export const taskSetModel = (id: string, model: string) => invoke("task_set_model", { id, model });
 export type ProjectFolder = { name: string; path: string };
 export type Project = { name: string; path: string; source: "added" | "recent" | "found" };
-export type Nav = { page: string; project: string; prompt: string };
+export type Nav = { page: string; project: string; prompt: string; task: string; session: string };
 export const workspaceProjects = () => invoke<Project[]>("workspace_projects");
 export const workspaceRoots = () => invoke<string[]>("workspace_roots");
 export const workspaceAddRoot = () => invoke<string | null>("workspace_add_root");
@@ -414,6 +414,7 @@ export type Intent =
   | { kind: "confirm" }
   | { kind: "cancel" }
   | { kind: "status" }
+  | { kind: "recall"; what: string; project: string | null }
   | { kind: "unknown"; text: string };
 export type VoiceView = {
   phase: "idle" | "listening" | "working" | "ready" | "done" | "failed";
@@ -433,6 +434,7 @@ export type VoiceView = {
   dictate: boolean;
   suggest: string;
   partial: string;
+  hold: boolean;
 };
 export const voiceContext = (project: string | null, local: boolean) => invoke("voice_context", { project, local });
 export const voiceDictation = (on: boolean) => invoke("voice_dictation", { on });

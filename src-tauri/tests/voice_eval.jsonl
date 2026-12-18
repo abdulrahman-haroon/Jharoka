@@ -13,3 +13,7 @@
 {"said":"Clone octocat slash hello world","projects":["AgentPulse"],"intent":"clone"}
 {"said":"Compare agents in agent pulse, refactor the parser","projects":["AgentPulse","web-portal"],"intent":"compare","project":"AgentPulse"}
 {"said":"Good morning how are you today","projects":["AgentPulse","web-portal","BudgetTrackerSystem"],"intent":"unknown"}
+{"said":"Open that window for me","projects":["AgentPulse"],"intent":"recall"}
+{"said":"Show me the response","projects":["AgentPulse"],"intent":"recall"}
+{"said":"What did it say","projects":["AgentPulse"],"intent":"recall"}
+{"said":"Read the reply from agent pulse","projects":["AgentPulse","web-portal"],"intent":"recall"}

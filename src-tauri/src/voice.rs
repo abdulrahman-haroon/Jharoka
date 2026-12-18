@@ -39,6 +39,8 @@ pub struct View {
     pub suggest: String,
     /// What the speech engine makes of the words so far, while the key is still down.
     pub partial: String,
+    /// The task is held for a few seconds before it is sent; Cancel or "wait" stops it.
+    pub hold: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -49,6 +51,7 @@ pub enum Step {
 }
 
 const MAX_TEXT_CHARS: usize = 4_000;
+const HOLD: Duration = Duration::from_secs(4);
 const PREVIEW_EVERY: Duration = Duration::from_millis(900);
 const PREVIEW_MIN_SAMPLES: usize = 12_000;
 
@@ -82,6 +85,8 @@ struct Context {
     local: bool,
     dictate: bool,
     auto: bool,
+    hold: Duration,
+    recent: Option<String>,
     /// Jharoka's own window had the keyboard when the key went down.
     focused: bool,
 }
@@ -131,6 +136,7 @@ fn blank(seq: u64) -> View {
         dictate: false,
         suggest: String::new(),
         partial: String::new(),
+        hold: false,
     }
 }
 
@@ -142,7 +148,7 @@ pub fn needs_confirmation(intent: &Intent) -> bool {
     match intent {
         Intent::Run { .. } | Intent::Clone { .. } | Intent::Stop { .. } | Intent::Compare { .. } => true,
         Intent::Unknown { text } => !text.is_empty(),
-        Intent::Open { .. } | Intent::Status | Intent::Confirm | Intent::Cancel => false,
+        Intent::Open { .. } | Intent::Status | Intent::Recall { .. } | Intent::Confirm | Intent::Cancel => false,
     }
 }
 
@@ -150,6 +156,7 @@ pub fn spoken(view: &View) -> Option<String> {
     match (view.phase, view.intent.as_ref()) {
         (Phase::Failed, _) => Some(view.error.clone()),
         (Phase::Done, _) => Some(view.outcome.clone()),
+        (Phase::Ready, Some(Intent::Run { project, .. })) if view.hold => Some(format!("Sending this to {project}. Say cancel to stop.")),
         (Phase::Ready, Some(Intent::Run { project, .. })) => Some(format!("Send this to {project}? Say yes to confirm.")),
         (Phase::Ready, Some(Intent::Clone { repo })) => Some(format!("Clone {repo}? Say yes to confirm.")),
         (Phase::Ready, Some(Intent::Stop { project })) => Some(format!("Stop the task in {project}? Say yes to confirm.")),
@@ -164,7 +171,7 @@ pub fn plan(intent: &Intent, pending: Option<&Intent>) -> Step {
     match intent {
         Intent::Confirm => pending.map_or(Step::Show, |p| Step::Execute(p.clone())),
         Intent::Cancel => if pending.is_some() { Step::Dismiss } else { Step::Show },
-        Intent::Open { .. } | Intent::Status => Step::Execute(intent.clone()),
+        Intent::Open { .. } | Intent::Status | Intent::Recall { .. } => Step::Execute(intent.clone()),
         _ => Step::Show,
     }
 }
@@ -206,7 +213,7 @@ fn settled(seq: u64, outcome: Result<String, String>, projects: &[String], took_
 
 impl Default for Voice {
     fn default() -> Self {
-        Voice(Arc::new(Mutex::new(Inner { recorder: None, since: None, pending: None, view: blank(0), context: Context::default() })))
+        Voice(Arc::new(Mutex::new(Inner { recorder: None, since: None, pending: None, view: blank(0), context: Context { hold: HOLD, ..Context::default() } })))
     }
 }
 
@@ -338,6 +345,8 @@ impl Voice {
                 ordered.extend(rest);
                 view.suggest = ordered[0].clone();
                 view.choices = ordered;
+            } else if let Some(project) = context.recent.as_ref().filter(|p| projects.contains(p) && crate::context::refers_back(&text)) {
+                view.suggest = project.clone();
             } else if let Some(project) = context.project.as_ref().filter(|p| projects.contains(p)) {
                 view.suggest = project.clone();
             }
@@ -353,8 +362,9 @@ impl Voice {
             };
             if let Some((project, prompt)) = task {
                 let intent = Intent::Run { project, prompt };
-                view.intent = Some(intent.clone());
-                step = Step::Execute(intent);
+                view.intent = Some(intent);
+                view.confirm = true;
+                view.hold = true;
             }
         }
         {
@@ -377,9 +387,31 @@ impl Voice {
         match step {
             Step::Execute(intent) => (callbacks.execute)(intent),
             Step::Show if view.dictate => {}
-            Step::Show => (callbacks.announce)(&view),
+            Step::Show => {
+                (callbacks.announce)(&view);
+                if view.hold {
+                    self.send_after_hold(seq, context.hold, callbacks.clone());
+                }
+            }
             Step::Dismiss => {}
         }
+    }
+
+    fn send_after_hold(&self, seq: u64, hold: Duration, callbacks: Callbacks) {
+        let shared = self.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(hold);
+            let intent = {
+                let mut inner = shared.lock();
+                if inner.view.seq != seq || !inner.view.hold || inner.view.phase != Phase::Ready {
+                    return;
+                }
+                let Some(intent) = inner.pending.take() else { return };
+                inner.view = View { phase: Phase::Working, busy: "Working on it…".into(), hold: false, confirm: false, ..inner.view.clone() };
+                intent
+            };
+            (callbacks.execute)(intent);
+        });
     }
 
     pub fn submit_text(&self, text: &str, projects: Vec<String>, callbacks: Callbacks) -> Result<(), String> {
@@ -419,6 +451,10 @@ impl Voice {
 
     pub fn set_auto_start(&self, on: bool) {
         self.lock().context.auto = on;
+    }
+
+    pub fn set_recent(&self, project: Option<String>) {
+        self.lock().context.recent = project;
     }
 
     pub fn set_dictation(&self, on: bool) {
@@ -493,19 +529,59 @@ mod tests {
     }
 
     #[test]
+    fn do_that_points_at_the_project_that_just_finished() {
+        let voice = Voice::default();
+        voice.set_context(Some("web".into()), false);
+        voice.set_recent(Some("Jharoka".into()));
+        let context = voice.lock().context.clone();
+        voice.complete(1, Ok("now do that again but faster".into()), &names(), Instant::now(), &quiet_callbacks(), None, &context);
+        assert_eq!(voice.view().suggest, "Jharoka");
+        let other = Voice::default();
+        other.set_context(Some("web".into()), false);
+        other.set_recent(Some("Jharoka".into()));
+        let context = other.lock().context.clone();
+        other.complete(1, Ok("add dark mode to the settings page".into()), &names(), Instant::now(), &quiet_callbacks(), None, &context);
+        assert_eq!(other.view().suggest, "web");
+    }
+
+    #[test]
     fn auto_start_runs_a_spoken_task_in_the_suggested_project_without_asking() {
         let voice = Voice::default();
         voice.set_context(Some("web".into()), false);
         voice.set_auto_start(true);
         let context = voice.lock().context.clone();
         voice.complete(1, Ok("fix the login bug".into()), &names(), Instant::now(), &quiet_callbacks(), None, &context);
-        assert_eq!(voice.view().phase, Phase::Working);
-        assert!(voice.pending().is_none());
+        assert!(voice.view().hold && voice.view().confirm);
+        assert!(voice.pending().is_some());
         let other = Voice::default();
         other.set_context(Some("web".into()), false);
         let context = other.lock().context.clone();
         other.complete(1, Ok("fix the login bug".into()), &names(), Instant::now(), &quiet_callbacks(), None, &context);
         assert_eq!(other.view().phase, Phase::Ready);
+    }
+
+    #[test]
+    fn a_held_task_is_sent_after_the_hold_unless_it_is_cancelled() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let log = sent.clone();
+        let callbacks = Callbacks { refine: keep(), execute: Arc::new(move |i| log.lock().unwrap().push(i)), announce: Arc::new(|_| {}), answer: Arc::new(|_| None) };
+        let make = || {
+            let voice = Voice::default();
+            voice.set_context(Some("web".into()), false);
+            voice.set_auto_start(true);
+            voice.lock().context.hold = Duration::from_millis(80);
+            let context = voice.lock().context.clone();
+            voice.complete(1, Ok("fix the login bug".into()), &names(), Instant::now(), &callbacks, None, &context);
+            voice
+        };
+        let kept = make();
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(sent.lock().unwrap().len(), 1);
+        assert_eq!(kept.view().phase, Phase::Working);
+        let cancelled = make();
+        cancelled.cancel();
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(sent.lock().unwrap().len(), 1);
     }
 
     #[test]

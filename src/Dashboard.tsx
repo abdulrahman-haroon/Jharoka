@@ -91,7 +91,7 @@ export default function Dashboard() {
       setOpenSessionId(null);
       setMenu(false);
       if (n.page === "compare") setPage("compare");
-      else openCockpit(n.project);
+      else openCockpit(n.project, { task: n.task || null, session: n.session || null });
     }).catch(() => {});
   }, [openCockpit]);
   useEffect(() => {

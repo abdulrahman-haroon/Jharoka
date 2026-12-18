@@ -150,7 +150,7 @@ export default function VoiceOverlay() {
         </div>
         {(confirming || failed) && (
           <footer className="vcard-foot">
-            {confirming && <span className="vcard-dim">{unknown && !guessed ? "Pick a project, or say “cancel”" : "Or say “yes” / “cancel”"}</span>}
+            {confirming && <span className="vcard-dim">{view.hold ? "Sending in a moment. Say “cancel” to stop" : unknown && !guessed ? "Pick a project, or say “cancel”" : "Or say “yes” / “cancel”"}</span>}
             <span className="vcard-grow" />
             {failed && view.fix.includes("Privacy") && <button type="button" className="vcard-btn" onClick={() => openMicrophoneSettings().catch((e) => setError(String(e)))}>Open microphone settings</button>}
             <button type="button" className="vcard-btn" onClick={dismiss}>{confirming ? "Cancel" : "Dismiss"}</button>

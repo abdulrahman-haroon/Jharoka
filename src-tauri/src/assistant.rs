@@ -14,6 +14,8 @@ pub struct Nav {
     pub page: String,
     pub project: String,
     pub prompt: String,
+    pub task: String,
+    pub session: String,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -153,6 +155,38 @@ fn clone_by_voice(app: &AppHandle, state: &AppState, repo: &str) -> Result<Strin
     Ok(format!("Cloned {name}."))
 }
 
+fn recall(app: &AppHandle, state: &AppState, what: &str, project: Option<&str>) -> Result<String, String> {
+    let now = jiff::Timestamp::now();
+    let found = state.memory.lock().map_err(|e| e.to_string())?.pipe_find(project, now).ok_or("I don't have a recent result to point to.")?;
+    let task = state.tasks.list().into_iter().rev().find(|t| t.session_id.as_deref() == Some(found.session.as_str()));
+    match what {
+        "read" => {
+            let text = match &task {
+                Some(t) => state.tasks.reply_text(&t.id)?.unwrap_or_default(),
+                None => crate::messages_of(state, crate::session_files(state)?.get(&found.session), &found.session).iter().rev().find(|m| m.role == "agent").map(|m| m.text.clone()).unwrap_or_default(),
+            };
+            if text.trim().is_empty() {
+                return Err("There is no reply to read yet.".into());
+            }
+            let line = crate::tts::reply_excerpt(&text);
+            let speak = state.settings.lock().map_err(|e| e.to_string())?.speak.clone();
+            if speak.enabled {
+                state.tts.speak(&line, &speak, &state.piper);
+            }
+            Ok(line)
+        }
+        "window" if task.is_none() => {
+            crate::focus(state, &found.session)?;
+            Ok(format!("Opened the window for {}.", found.project))
+        }
+        _ => {
+            request_nav(state, Nav { page: "work".into(), project: found.project.clone(), task: task.as_ref().map(|t| t.id.clone()).unwrap_or_default(), session: if task.is_some() { String::new() } else { found.session.clone() }, ..Nav::default() });
+            crate::show_main(app);
+            Ok(format!("Showing the latest result in {}.", found.project))
+        }
+    }
+}
+
 pub fn run_intent(app: &AppHandle, intent: Intent) -> Result<String, String> {
     let state = app.state::<AppState>();
     match intent {
@@ -168,7 +202,7 @@ pub fn run_intent(app: &AppHandle, intent: Intent) -> Result<String, String> {
                 Target::New => start_task(app, &state, &project, &prompt, None, None, &[]).map(|_| format!("Started a task in {project}.")),
             }?;
             if !background {
-                request_nav(&state, Nav { page: "work".into(), project: project.clone(), prompt: String::new() });
+                request_nav(&state, Nav { page: "work".into(), project: project.clone(), ..Nav::default() });
                 crate::show_main(app);
             }
             Ok(outcome)
@@ -177,7 +211,7 @@ pub fn run_intent(app: &AppHandle, intent: Intent) -> Result<String, String> {
             if folder_of(&state, &project).is_none() {
                 return Err(format!("I don't know a project called {project}."));
             }
-            request_nav(&state, Nav { page: "work".into(), project: project.clone(), prompt: String::new() });
+            request_nav(&state, Nav { page: "work".into(), project: project.clone(), ..Nav::default() });
             crate::show_main(app);
             Ok(format!("Opened {project}."))
         }
@@ -194,11 +228,12 @@ pub fn run_intent(app: &AppHandle, intent: Intent) -> Result<String, String> {
             if folder_of(&state, &project).is_none() {
                 return Err(format!("I don't know a project called {project}."));
             }
-            request_nav(&state, Nav { page: "compare".into(), project: project.clone(), prompt });
+            request_nav(&state, Nav { page: "compare".into(), project: project.clone(), prompt, ..Nav::default() });
             crate::show_main(app);
             Ok(format!("Opened Compare for {project}. Check the agents and start it there."))
         }
         Intent::Status => Ok(status_text(&state)),
+        Intent::Recall { what, project } => recall(app, &state, &what, project.as_deref()),
         Intent::Unknown { .. } | Intent::Confirm | Intent::Cancel => Err("That isn't something I can do yet.".into()),
     }
 }
@@ -480,6 +515,7 @@ mod tests {
                 Intent::Compare { project, .. } => ("compare", Some(project.as_str())),
                 Intent::Clone { .. } => ("clone", None),
                 Intent::Status => ("status", None),
+                Intent::Recall { .. } => ("recall", None),
                 Intent::Confirm => ("confirm", None),
                 Intent::Cancel => ("cancel", None),
                 Intent::Unknown { .. } => ("unknown", None),

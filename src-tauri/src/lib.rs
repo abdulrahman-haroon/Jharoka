@@ -6,6 +6,7 @@ mod bakeoff;
 mod blueprint;
 mod browse;
 mod codex;
+mod context;
 mod copilot;
 mod download;
 mod events;
@@ -57,6 +58,7 @@ struct AppState {
     live: LiveStore,
     replies: actions::Replies,
     tasks: workspace::Tasks,
+    memory: Mutex<context::Memory>,
     speech: speech::Speech,
     tts: tts::Tts,
     piper: piper::Piper,
@@ -447,6 +449,11 @@ fn on_alert(app: &AppHandle, alert: &events::Alert) {
     }
     // Already looking at the dashboard? Then it's seen, no badge.
     let looking = app.get_webview_window("main").is_some_and(|w| w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false));
+    if alert.kind == AlertKind::Done && !alert.session.is_empty() {
+        if let Ok(mut memory) = app.state::<AppState>().memory.lock() {
+            memory.record(&alert.project, &alert.session, Timestamp::now());
+        }
+    }
     if alert.kind == AlertKind::Done && !alert.session.is_empty() && !looking {
         if let Ok(mut u) = app.state::<AppState>().unchecked.lock() {
             u.insert(alert.session.clone());
@@ -937,6 +944,7 @@ fn spawn_voice_worker(app: AppHandle, keys: std::sync::mpsc::Receiver<bool>) {
     std::thread::spawn(move || {
         let end = |state: &AppState| {
             let (model, projects) = (state.settings.lock().map(|s| s.voice.model.clone()).unwrap_or_default(), assistant::project_names(state));
+            state.voice.set_recent(state.memory.lock().ok().and_then(|m| m.last(Timestamp::now()).map(|r| r.project.clone())));
             state.voice.set_auto_start(state.settings.lock().is_ok_and(|s| s.voice.auto_start));
             state.voice.end(state.speech.clone(), model, projects, assistant::callbacks(&app));
         };
@@ -2325,6 +2333,7 @@ pub fn run() {
                 cache: Mutex::new(logs::LogCache::default()),
                 live: live.clone(),
                 replies: actions::Replies::default(),
+                memory: Mutex::new(context::Memory::default()),
                 tasks: {
                     let tasks = workspace::Tasks::default();
                     let exited = live.clone();

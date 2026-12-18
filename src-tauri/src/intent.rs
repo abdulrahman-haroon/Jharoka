@@ -20,6 +20,7 @@ pub enum Intent {
     Confirm,
     Cancel,
     Status,
+    Recall { what: String, project: Option<String> },
     Unknown { text: String },
 }
 
@@ -88,6 +89,31 @@ fn match_project(heard: &str, projects: &[(String, String)]) -> Option<usize> {
         [(_, i)] => Some(*i),
         [(best, i), (next, _), ..] => (best < next).then_some(*i),
     }
+}
+
+fn recall(ws: &[Word], whole: &str, project_names: &[String]) -> Option<Intent> {
+    let has = |list: &[&str]| ws.iter().any(|w| list.contains(&w.key.as_str()));
+    let first = ws.first().map(|w| w.key.as_str()).unwrap_or_default();
+    let subject = has(&["response", "reply", "result", "answer", "it", "that"]) || whole.contains("what it said") || whole.contains("what you said");
+    let place = has(&["window", "chat", "session", "conversation", "there"]);
+    let what = if matches!(first, "show" | "display" | "bring") && subject {
+        "show"
+    } else if (matches!(first, "open" | "switch" | "go" | "take" | "focus") && (place || matches!(ws.get(1).map(|w| w.key.as_str()), Some("it" | "that")) && ws.len() <= 3)) || whole.starts_with("take me there") {
+        "window"
+    } else if (first == "read" && subject) || whole.starts_with("what did it say") || whole.starts_with("what was the response") || whole.starts_with("what did you say") {
+        "read"
+    } else {
+        return None;
+    };
+    let project = match crate::names::find_in_sentence(&words_text(ws), project_names) {
+        (crate::names::Match::Sure(i), _) => Some(project_names[i].clone()),
+        _ => None,
+    };
+    Some(Intent::Recall { what: what.into(), project })
+}
+
+fn words_text(ws: &[Word]) -> String {
+    ws.iter().map(|w| w.shown.as_str()).collect::<Vec<_>>().join(" ")
 }
 
 fn skip_articles(ws: &[Word], mut from: usize) -> usize {
@@ -181,6 +207,9 @@ pub fn parse(transcript: &str, project_names: &[String]) -> Intent {
         return Intent::Cancel;
     }
     let lead = strip_leading(&ws, &["please", "can", "could", "you"]);
+    if let Some(found) = recall(&ws[lead..], &whole, project_names) {
+        return found;
+    }
     if ws.get(lead).is_some_and(|w| w.key == "clone") {
         let repo = spoken_repo(&ws[lead + 1..]);
         return if repo.is_empty() { Intent::Unknown { text } } else { Intent::Clone { repo } };
@@ -233,6 +262,17 @@ mod tests {
 
     fn run(project: &str, prompt: &str) -> Intent {
         Intent::Run { project: project.into(), prompt: prompt.into() }
+    }
+
+    #[test]
+    fn pointing_back_at_a_result_is_a_recall_not_a_task() {
+        let none = |what: &str| Intent::Recall { what: what.into(), project: None };
+        assert_eq!(parse("Open that window for me", &names()), none("window"));
+        assert_eq!(parse("show me the response", &names()), none("show"));
+        assert_eq!(parse("read it", &names()), none("read"));
+        assert_eq!(parse("what did it say", &names()), none("read"));
+        assert_eq!(parse("Show me the response from api server", &names()), Intent::Recall { what: "show".into(), project: Some("api-server".into()) });
+        assert_eq!(parse("open the project api server", &names()), Intent::Open { project: "api-server".into() });
     }
 
     #[test]
