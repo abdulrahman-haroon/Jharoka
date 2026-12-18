@@ -1,9 +1,13 @@
+use crate::images;
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use serde::Serialize;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
 pub const MAX_ENTRIES: usize = 500;
 pub const MAX_FILE_BYTES: u64 = 512 * 1024;
+pub const MAX_PREVIEW_BYTES: u64 = 3 * 1024 * 1024;
 const BINARY_SNIFF: usize = 8_000;
 const SECRET_SUFFIXES: [&str; 6] = [".pem", ".key", ".pfx", ".p12", ".kdbx", ".keystore"];
 const SECRET_NAMES: [&str; 5] = ["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", ".npmrc"];
@@ -17,11 +21,18 @@ pub struct Entry {
 }
 
 #[derive(Serialize, Debug, PartialEq)]
+pub struct Preview {
+    pub media_type: &'static str,
+    pub data: String,
+}
+
+#[derive(Serialize, Debug, PartialEq)]
 pub struct FileView {
     pub path: String,
     pub text: String,
     pub truncated: bool,
     pub binary: bool,
+    pub image: Option<Preview>,
 }
 
 pub fn hidden(name: &str) -> bool {
@@ -79,10 +90,16 @@ pub fn read(root: &Path, relative: &str) -> Result<FileView, String> {
         return Err("That isn't a file.".into());
     }
     let mut bytes = Vec::new();
-    std::fs::File::open(&file).map_err(|e| e.to_string())?.take(MAX_FILE_BYTES).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    std::fs::File::open(&file).map_err(|e| e.to_string())?.take(MAX_PREVIEW_BYTES).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    if meta.len() <= MAX_PREVIEW_BYTES
+        && let Some(media_type) = images::media_type(&bytes)
+    {
+        return Ok(FileView { path: relative.to_string(), text: String::new(), truncated: false, binary: true, image: Some(Preview { media_type, data: STANDARD.encode(&bytes) }) });
+    }
+    bytes.truncate(MAX_FILE_BYTES as usize);
     let binary = bytes.iter().take(BINARY_SNIFF).any(|b| *b == 0);
     let text = if binary { String::new() } else { String::from_utf8_lossy(&bytes).into_owned() };
-    Ok(FileView { path: relative.to_string(), text, truncated: meta.len() > MAX_FILE_BYTES, binary })
+    Ok(FileView { path: relative.to_string(), text, truncated: meta.len() > MAX_FILE_BYTES, binary, image: None })
 }
 
 #[cfg(test)]
@@ -119,10 +136,28 @@ mod tests {
     #[test]
     fn reading_returns_text_and_marks_binary_files() {
         let (base, root) = project("read");
-        assert_eq!(read(&root, "README.md").unwrap(), FileView { path: "README.md".into(), text: "# Hello\n".into(), truncated: false, binary: false });
+        assert_eq!(read(&root, "README.md").unwrap(), FileView { path: "README.md".into(), text: "# Hello\n".into(), truncated: false, binary: false, image: None });
         let bin = read(&root, "logo.bin").unwrap();
         assert!(bin.binary && bin.text.is_empty());
         assert!(read(&root, "src").is_err());
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn pictures_come_back_as_a_preview_and_other_binaries_do_not() {
+        let (base, root) = project("image");
+        let mut png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+        png.extend_from_slice(&[0; 32]);
+        std::fs::write(root.join("shot.png"), &png).unwrap();
+        let view = read(&root, "shot.png").unwrap();
+        let preview = view.image.expect("preview");
+        assert_eq!((preview.media_type, view.binary, view.text.as_str()), ("image/png", true, ""));
+        assert_eq!(STANDARD.decode(preview.data).unwrap(), png);
+        png.resize(MAX_PREVIEW_BYTES as usize + 1, 0);
+        std::fs::write(root.join("huge.png"), &png).unwrap();
+        let huge = read(&root, "huge.png").unwrap();
+        assert!(huge.image.is_none() && huge.binary);
+        assert!(read(&root, "logo.bin").unwrap().image.is_none());
         std::fs::remove_dir_all(base).unwrap();
     }
 

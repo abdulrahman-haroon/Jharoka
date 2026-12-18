@@ -1,5 +1,10 @@
 use crate::actions;
 use crate::events::{Alert, AlertKind};
+use crate::piper::Piper;
+use crate::settings::SpeakSettings;
+use std::path::PathBuf;
+use std::process::Child;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 const MAX_SPOKEN_CHARS: usize = 240;
@@ -9,6 +14,7 @@ const CODE_RATIO: f32 = 0.25;
 #[derive(Default, Clone)]
 pub struct Tts {
     speaking: Arc<Mutex<Option<u32>>>,
+    generation: Arc<AtomicU64>,
 }
 
 pub fn sanitize(text: &str) -> String {
@@ -57,18 +63,53 @@ pub fn reply_excerpt(text: &str) -> String {
 
 impl Tts {
     pub fn stop(&self) {
+        self.generation.fetch_add(1, Ordering::SeqCst);
         if let Some(pid) = self.speaking.lock().ok().and_then(|mut p| p.take()) {
             let _ = actions::kill_tree(pid);
         }
     }
 
-    pub fn speak(&self, text: &str, voice: &str, rate: i32) {
+    pub fn speak(&self, text: &str, settings: &SpeakSettings, piper: &Piper) {
         let spoken = sanitize(text);
         if spoken.is_empty() {
             return;
         }
         self.stop();
-        let Ok(mut child) = actions::spawn_speech(&spoken, voice, rate) else { return };
+        let generation = self.generation.load(Ordering::SeqCst);
+        if settings.engine == "piper" && piper.ready(&settings.piper_voice) {
+            let (tts, piper, settings) = (self.clone(), piper.clone(), settings.clone());
+            std::thread::spawn(move || {
+                let current = |tts: &Tts| tts.generation.load(Ordering::SeqCst) == generation;
+                match piper.synthesize(&settings.piper_voice, &spoken, settings.rate) {
+                    Ok(wav) if current(&tts) => tts.play(wav),
+                    Ok(wav) => {
+                        let _ = std::fs::remove_file(wav);
+                    }
+                    Err(_) if current(&tts) => tts.say_with_windows(&spoken, &settings),
+                    Err(_) => {}
+                }
+            });
+            return;
+        }
+        self.say_with_windows(&spoken, settings);
+    }
+
+    fn say_with_windows(&self, spoken: &str, settings: &SpeakSettings) {
+        if let Ok(child) = actions::spawn_speech(spoken, &settings.voice, settings.rate) {
+            self.track(child, None);
+        }
+    }
+
+    fn play(&self, wav: PathBuf) {
+        match actions::play_wav(&wav) {
+            Ok(child) => self.track(child, Some(wav)),
+            Err(_) => {
+                let _ = std::fs::remove_file(wav);
+            }
+        }
+    }
+
+    fn track(&self, mut child: Child, cleanup: Option<PathBuf>) {
         let pid = child.id();
         if let Ok(mut current) = self.speaking.lock() {
             *current = Some(pid);
@@ -76,6 +117,9 @@ impl Tts {
         let speaking = self.speaking.clone();
         std::thread::spawn(move || {
             let _ = child.wait();
+            if let Some(file) = cleanup {
+                let _ = std::fs::remove_file(file);
+            }
             if let Ok(mut current) = speaking.lock()
                 && *current == Some(pid)
             {

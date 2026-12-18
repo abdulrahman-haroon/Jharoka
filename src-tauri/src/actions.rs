@@ -635,6 +635,55 @@ pub fn installed_voices() -> Vec<String> {
     Vec::new()
 }
 
+fn exec_with_input(mut cmd: Command, input: &str, timeout: std::time::Duration) -> Result<(bool, String), String> {
+    cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+    let mut child = flags(&mut cmd, CREATE_NO_WINDOW).spawn().map_err(|e| e.to_string())?;
+    let (mut stdin, mut stdout) = (child.stdin.take().ok_or("no stdin")?, child.stdout.take().ok_or("no stdout")?);
+    let input = input.to_string();
+    std::thread::spawn(move || {
+        let _ = stdin.write_all(input.as_bytes());
+    });
+    let reader = std::thread::spawn(move || {
+        let mut text = String::new();
+        let _ = (&mut stdout).take(1_000_000).read_to_string(&mut text);
+        text
+    });
+    let deadline = std::time::Instant::now() + timeout;
+    let status = loop {
+        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+            break status;
+        }
+        if std::time::Instant::now() > deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("The program didn't finish in time.".into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(40));
+    };
+    Ok((status.success(), reader.join().unwrap_or_default()))
+}
+
+pub fn run_with_input(exe: &Path, args: &[&str], dir: &Path, input: &str, timeout: std::time::Duration) -> Result<(bool, String), String> {
+    let mut cmd = command(exe);
+    cmd.args(args).current_dir(dir);
+    exec_with_input(cmd, input, timeout)
+}
+
+const PLAY_SCRIPT: &str = "(New-Object System.Media.SoundPlayer $env:JHAROKA_WAV).PlaySync()";
+
+#[cfg(windows)]
+pub fn play_wav(path: &Path) -> Result<Child, String> {
+    let exe = find_on_path(&["powershell.exe"]).ok_or("PowerShell isn't available.")?;
+    let mut cmd = command(&exe);
+    cmd.args(["-NoProfile", "-NonInteractive", "-Command", PLAY_SCRIPT]).env("JHAROKA_WAV", path).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    flags(&mut cmd, CREATE_NO_WINDOW).spawn().map_err(|e| e.to_string())
+}
+
+#[cfg(not(windows))]
+pub fn play_wav(_path: &Path) -> Result<Child, String> {
+    Err("Playing sound is only available on Windows for now.".into())
+}
+
 pub fn claude_oneshot(system: &str, input: &str, timeout: std::time::Duration) -> Result<String, String> {
     let mut cmd = command(&claude_exe()?);
     cmd.args([
@@ -655,31 +704,8 @@ pub fn claude_oneshot(system: &str, input: &str, timeout: std::time::Duration) -
         "--system-prompt",
         system,
     ])
-    .current_dir(std::env::temp_dir())
-    .stdin(Stdio::piped())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::null());
-    let mut child = flags(&mut cmd, CREATE_NO_WINDOW).spawn().map_err(|e| format!("Couldn't start Claude Code: {e}"))?;
-    let (mut stdin, mut stdout) = (child.stdin.take().ok_or("no stdin")?, child.stdout.take().ok_or("no stdout")?);
-    let input = input.to_string();
-    std::thread::spawn(move || {
-        let _ = stdin.write_all(input.as_bytes());
-    });
-    let reader = std::thread::spawn(move || {
-        let mut text = String::new();
-        let _ = (&mut stdout).take(1_000_000).read_to_string(&mut text);
-        text
-    });
-    let deadline = std::time::Instant::now() + timeout;
-    while child.try_wait().map_err(|e| e.to_string())?.is_none() {
-        if std::time::Instant::now() > deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err("Claude didn't answer in time.".into());
-        }
-        std::thread::sleep(std::time::Duration::from_millis(40));
-    }
-    let output = reader.join().unwrap_or_default();
+    .current_dir(std::env::temp_dir());
+    let (_, output) = exec_with_input(cmd, input, timeout).map_err(|e| if e.contains("in time") { "Claude didn't answer in time.".to_string() } else { format!("Couldn't start Claude Code: {e}") })?;
     let value: serde_json::Value = serde_json::from_str(&output).map_err(|_| "Claude's answer couldn't be read.".to_string())?;
     if value["is_error"] == true {
         return Err("Claude reported an error.".into());

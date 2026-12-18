@@ -7,6 +7,7 @@ mod blueprint;
 mod browse;
 mod codex;
 mod copilot;
+mod download;
 mod events;
 mod folders;
 mod github;
@@ -17,6 +18,7 @@ mod library;
 mod limits;
 mod logs;
 mod mutes;
+mod piper;
 mod policy;
 mod pricing;
 mod projectfiles;
@@ -56,6 +58,7 @@ struct AppState {
     tasks: workspace::Tasks,
     speech: speech::Speech,
     tts: tts::Tts,
+    piper: piper::Piper,
     voice: voice::Voice,
     voice_keys: std::sync::mpsc::Sender<bool>,
     voice_key: Mutex<Option<String>>,
@@ -460,7 +463,8 @@ fn on_alert(app: &AppHandle, alert: &events::Alert) {
     }
     if s.speak.wanted(alert.kind) {
         if let Some(line) = tts::alert_line(alert) {
-            app.state::<AppState>().tts.speak(&line, &s.speak.voice, s.speak.rate);
+            let state = app.state::<AppState>();
+            state.tts.speak(&line, &s.speak, &state.piper);
         }
     }
     if push::wanted(&s.push, alert) {
@@ -878,7 +882,7 @@ fn speak_view(app: &AppHandle, view: &voice::View) {
     let Ok(speak) = state.settings.lock().map(|s| s.speak.clone()) else { return };
     if speak.enabled && speak.replies {
         if let Some(line) = voice::spoken(view) {
-            state.tts.speak(&line, &speak.voice, speak.rate);
+            state.tts.speak(&line, &speak, &state.piper);
         }
     }
 }
@@ -891,8 +895,25 @@ async fn tts_voices(app: AppHandle) -> Result<Vec<String>, String> {
 #[tauri::command]
 fn tts_test(state: TauriState<'_, AppState>, speak: settings::SpeakSettings) -> Result<(), String> {
     settings::validate_speak(&speak)?;
-    state.tts.speak("This is how Jharoka sounds.", &speak.voice, speak.rate);
+    state.tts.speak("This is how Jharoka sounds.", &speak, &state.piper);
     Ok(())
+}
+
+#[tauri::command]
+fn tts_status(state: TauriState<'_, AppState>) -> piper::Status {
+    state.piper.status()
+}
+
+#[tauri::command]
+async fn tts_install(state: TauriState<'_, AppState>, voice: String) -> Result<(), String> {
+    let piper = state.piper.clone();
+    piper.install(&voice).await
+}
+
+#[tauri::command]
+fn tts_remove(state: TauriState<'_, AppState>) -> Result<(), String> {
+    state.tts.stop();
+    state.piper.remove()
 }
 
 #[tauri::command]
@@ -904,7 +925,7 @@ fn tts_stop(state: TauriState<'_, AppState>) {
 fn task_read_aloud(state: TauriState<'_, AppState>, id: String) -> Result<(), String> {
     let text = state.tasks.reply_text(&id)?.ok_or("There is no reply to read yet.")?;
     let speak = state.settings.lock().map_err(|e| e.to_string())?.speak.clone();
-    state.tts.speak(&tts::reply_excerpt(&text), &speak.voice, speak.rate);
+    state.tts.speak(&tts::reply_excerpt(&text), &speak, &state.piper);
     Ok(())
 }
 
@@ -1028,10 +1049,11 @@ fn voice_clear(app: AppHandle) {
 
 fn notify_task_waiting(app: &AppHandle, project: &str, pending: &workspace::Pending) {
     let detail: String = pending.detail.lines().next().unwrap_or("").chars().take(120).collect();
+    let title = if pending.kind == "question" { format!("{project}: Claude has a question") } else { format!("{project}: your OK is needed") };
     let alert = events::Alert {
         kind: AlertKind::NeedsYou,
         project: project.to_string(),
-        title: format!("{project}: your OK is needed"),
+        title,
         body: format!("{}: {detail}", pending.summary),
         session: String::new(),
         took_secs: None,
@@ -1131,6 +1153,11 @@ async fn task_send(app: AppHandle, id: String, message: String, images: Vec<imag
 #[tauri::command]
 async fn task_decide(app: AppHandle, id: String, request_id: String, allow: bool) -> Result<(), String> {
     blocking(app, move |s| s.tasks.decide(&id, &request_id, allow)).await
+}
+
+#[tauri::command]
+async fn task_answer(app: AppHandle, id: String, request_id: String, answers: HashMap<String, String>) -> Result<(), String> {
+    blocking(app, move |s| s.tasks.answer(&id, &request_id, &answers)).await
 }
 
 #[tauri::command]
@@ -2157,6 +2184,7 @@ pub fn run() {
             task_list,
             task_send,
             task_decide,
+            task_answer,
             task_stop,
             task_dismiss,
             voice_status,
@@ -2167,11 +2195,15 @@ pub fn run() {
             voice_clear,
             open_microphone_settings,
             assistant::voice_confirm,
+            assistant::voice_submit_text,
             assistant::voice_overlay_height,
             assistant::take_nav,
             tts_voices,
             tts_test,
             tts_stop,
+            tts_status,
+            tts_install,
+            tts_remove,
             task_read_aloud,
             assistant::workspace_projects,
             assistant::workspace_roots,
@@ -2220,6 +2252,7 @@ pub fn run() {
                 tasks: workspace::Tasks::default(),
                 speech: speech::Speech::new(data.join("voice")),
                 tts: tts::Tts::default(),
+                piper: piper::Piper::new(data.join("tts")),
                 voice: voice::Voice::default(),
                 voice_keys,
                 voice_key: Mutex::new(None),

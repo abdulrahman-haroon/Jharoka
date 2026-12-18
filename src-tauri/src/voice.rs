@@ -40,6 +40,8 @@ pub enum Step {
     Dismiss,
 }
 
+const MAX_TEXT_CHARS: usize = 4_000;
+
 pub type Refine = Arc<dyn Fn(&str, &[String]) -> Option<Intent> + Send + Sync>;
 pub type Execute = Arc<dyn Fn(Intent) + Send + Sync>;
 pub type Announce = Arc<dyn Fn(&View) + Send + Sync>;
@@ -232,30 +234,54 @@ impl Voice {
             let outcome = recorder.finish().and_then(|samples| {
                 if audio::has_speech(&samples) { speech.transcribe(&model, &samples, &projects) } else { Ok(String::new()) }
             });
-            let (view, step) = settled(seq, outcome, &projects, started.elapsed().as_millis() as u64, &callbacks.refine, pending.as_ref());
-            {
-                let mut inner = shared.lock();
-                match &step {
-                    Step::Dismiss => {
-                        inner.pending = None;
-                        inner.view = blank(seq);
-                    }
-                    Step::Execute(_) => {
-                        inner.pending = None;
-                        inner.view = View { phase: Phase::Working, busy: "Working on it…".into(), ..view.clone() };
-                    }
-                    Step::Show => {
-                        inner.pending = view.intent.clone().filter(needs_confirmation);
-                        inner.view = view.clone();
-                    }
+            shared.complete(seq, outcome, &projects, started, &callbacks, pending.as_ref());
+        });
+    }
+
+    fn complete(&self, seq: u64, outcome: Result<String, String>, projects: &[String], started: Instant, callbacks: &Callbacks, pending: Option<&Intent>) {
+        let (view, step) = settled(seq, outcome, projects, started.elapsed().as_millis() as u64, &callbacks.refine, pending);
+        {
+            let mut inner = self.lock();
+            match &step {
+                Step::Dismiss => {
+                    inner.pending = None;
+                    inner.view = blank(seq);
+                }
+                Step::Execute(_) => {
+                    inner.pending = None;
+                    inner.view = View { phase: Phase::Working, busy: "Working on it…".into(), ..view.clone() };
+                }
+                Step::Show => {
+                    inner.pending = view.intent.clone().filter(needs_confirmation);
+                    inner.view = view.clone();
                 }
             }
-            match step {
-                Step::Execute(intent) => (callbacks.execute)(intent),
-                Step::Show => (callbacks.announce)(&view),
-                Step::Dismiss => {}
+        }
+        match step {
+            Step::Execute(intent) => (callbacks.execute)(intent),
+            Step::Show => (callbacks.announce)(&view),
+            Step::Dismiss => {}
+        }
+    }
+
+    pub fn submit_text(&self, text: &str, projects: Vec<String>, callbacks: Callbacks) -> Result<(), String> {
+        let text = text.trim();
+        if text.is_empty() || text.chars().count() > MAX_TEXT_CHARS {
+            return Err("Write between 1 and 4,000 characters.".into());
+        }
+        let (seq, pending) = {
+            let mut inner = self.lock();
+            if matches!(inner.view.phase, Phase::Listening | Phase::Working) {
+                return Err("Still working on the last one.".into());
             }
-        });
+            let seq = inner.view.seq + 1;
+            inner.view = View { phase: Phase::Working, busy: "Understanding…".into(), transcript: text.to_string(), ..blank(seq) };
+            (seq, inner.pending.clone())
+        };
+        let shared = self.clone();
+        let (text, started) = (text.to_string(), Instant::now());
+        std::thread::spawn(move || shared.complete(seq, Ok(text), &projects, started, &callbacks, pending.as_ref()));
+        Ok(())
     }
 
     pub fn take_pending(&self, project: Option<&str>, names: &[String]) -> Result<Intent, String> {
@@ -406,6 +432,31 @@ mod tests {
         assert_eq!(spoken(&failed(1, "No microphone was found.".into(), None)).unwrap(), "No microphone was found.");
         assert_eq!(spoken(&View { phase: Phase::Done, outcome: "Opened Jharoka.".into(), ..blank(1) }).unwrap(), "Opened Jharoka.");
         assert_eq!(spoken(&blank(1)), None);
+    }
+
+    #[test]
+    fn written_commands_follow_the_same_path_as_spoken_ones() {
+        let voice = Voice::default();
+        let seen: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
+        let log = seen.clone();
+        let callbacks = Callbacks { refine: keep(), execute: Arc::new(|_| {}), announce: Arc::new(move |v| log.lock().unwrap().push(v.transcript.clone())) };
+        voice.submit_text("  Ask Claude in Jharoka to fix it  ", names(), callbacks.clone()).unwrap();
+        for _ in 0..100 {
+            if voice.view().phase == Phase::Ready {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let view = voice.view();
+        assert_eq!((view.phase, view.confirm), (Phase::Ready, true));
+        assert_eq!(view.transcript, "Ask Claude in Jharoka to fix it");
+        assert_eq!(voice.pending(), Some(Intent::Run { project: "Jharoka".into(), prompt: "fix it".into() }));
+        assert_eq!(seen.lock().unwrap().len(), 1);
+        for bad in ["", "   ", &"x".repeat(MAX_TEXT_CHARS + 1)] {
+            assert!(voice.submit_text(bad, names(), callbacks.clone()).is_err());
+        }
+        voice.lock().view.phase = Phase::Listening;
+        assert!(voice.submit_text("open Jharoka", names(), callbacks).is_err());
     }
 
     #[test]

@@ -17,6 +17,12 @@ const MAX_FILES: usize = 200;
 const MAX_DETAIL_CHARS: usize = 1_500;
 const MAX_LINE_CHARS: usize = 160;
 const MAX_ERROR_CHARS: usize = 400;
+const MAX_QUESTIONS: usize = 4;
+const MAX_OPTIONS: usize = 8;
+const MAX_ANSWER_CHARS: usize = 500;
+const MAX_COMMANDS: usize = 400;
+const MAX_TODOS: usize = 50;
+const HIDDEN_BLOCKS: [&str; 4] = ["thinking", "redacted_thinking", "tool_result", "citations"];
 const DECLINED: &str = "The user declined this action. Do not retry it; ask what to do instead.";
 
 #[derive(Serialize, Clone, Copy, Debug, PartialEq)]
@@ -36,12 +42,35 @@ pub struct Item {
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct QuestionOption {
+    pub label: String,
+    pub description: String,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Question {
+    pub question: String,
+    pub header: String,
+    pub multi_select: bool,
+    pub options: Vec<QuestionOption>,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Todo {
+    pub content: String,
+    pub status: String,
+    pub active_form: String,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct Pending {
     pub request_id: String,
     pub tool: String,
     pub summary: String,
     pub detail: String,
     pub destructive: bool,
+    pub kind: &'static str,
+    pub questions: Vec<Question>,
     #[serde(skip)]
     input: Value,
 }
@@ -57,6 +86,10 @@ pub struct Task {
     pub files: Vec<String>,
     pub cost_usd: Option<f64>,
     pub error: String,
+    pub started: String,
+    pub model: String,
+    pub commands: Vec<String>,
+    pub todos: Vec<Todo>,
     #[serde(skip)]
     root: PathBuf,
     #[serde(skip)]
@@ -130,6 +163,29 @@ fn describe_tool(name: &str, input: &Value) -> String {
     }
 }
 
+fn parse_questions(input: &Value) -> Vec<Question> {
+    let text = |v: &Value, max: usize| cap(v.as_str().unwrap_or("").trim(), max);
+    input["questions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(MAX_QUESTIONS)
+        .map(|q| Question {
+            question: text(&q["question"], 400),
+            header: text(&q["header"], 40),
+            multi_select: q["multiSelect"] == true,
+            options: q["options"].as_array().into_iter().flatten().take(MAX_OPTIONS).map(|o| QuestionOption { label: text(&o["label"], 120), description: text(&o["description"], 300) }).collect(),
+        })
+        .filter(|q| !q.question.is_empty())
+        .collect()
+}
+
+fn question_for(request_id: &str, input: &Value) -> Pending {
+    let questions = parse_questions(input);
+    let detail = questions.first().map(|q| q.question.clone()).unwrap_or_default();
+    Pending { request_id: request_id.to_string(), tool: "AskUserQuestion".into(), summary: "Claude has a question".into(), detail, destructive: false, kind: "question", questions, input: input.clone() }
+}
+
 fn pending_for(request_id: &str, tool: &str, input: &Value) -> Pending {
     let command = matches!(tool, "Bash" | "PowerShell").then(|| input["command"].as_str()).flatten();
     let (summary, detail) = match command {
@@ -142,6 +198,8 @@ fn pending_for(request_id: &str, tool: &str, input: &Value) -> Pending {
         summary,
         detail: cap(&detail, MAX_DETAIL_CHARS),
         destructive: command.is_some_and(policy::looks_destructive),
+        kind: "permission",
+        questions: Vec::new(),
         input: input.clone(),
     }
 }
@@ -159,6 +217,10 @@ impl Task {
             files: Vec::new(),
             cost_usd: None,
             error: String::new(),
+            started: jiff::Timestamp::now().to_string(),
+            model: String::new(),
+            commands: Vec::new(),
+            todos: Vec::new(),
             root,
             shown_root: folder.to_path_buf(),
             seen: HashSet::new(),
@@ -197,11 +259,7 @@ impl Task {
         let mut out = Outcome::default();
         let Ok(v) = serde_json::from_str::<Value>(line) else { return out };
         match v["type"].as_str() {
-            Some("system") if v["subtype"] == "init" => {
-                if let Some(id) = v["session_id"].as_str() {
-                    self.session_id = Some(id.to_string());
-                }
-            }
+            Some("system") if v["subtype"] == "init" => self.apply_init(&v),
             Some("assistant") => self.apply_assistant(&v),
             Some("control_request") => self.apply_control(&v, &mut out),
             Some("control_cancel_request") => {
@@ -216,6 +274,36 @@ impl Task {
         out
     }
 
+    fn apply_init(&mut self, v: &Value) {
+        if let Some(id) = v["session_id"].as_str() {
+            self.session_id = Some(id.to_string());
+        }
+        if let Some(model) = v["model"].as_str() {
+            self.model = cap(model, 80);
+        }
+        let mut names: Vec<String> = ["slash_commands", "skills"].iter().flat_map(|k| v[*k].as_array().into_iter().flatten()).filter_map(|n| n.as_str()).filter(|n| !n.is_empty() && n.len() <= 120).map(String::from).collect();
+        names.sort();
+        names.dedup();
+        names.truncate(MAX_COMMANDS);
+        if !names.is_empty() {
+            self.commands = names;
+        }
+    }
+
+    fn apply_todos(&mut self, input: &Value) {
+        self.todos = input["todos"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .take(MAX_TODOS)
+            .filter_map(|t| {
+                let content = cap(t["content"].as_str()?.trim(), 300);
+                let status = t["status"].as_str().filter(|s| matches!(*s, "pending" | "in_progress" | "completed")).unwrap_or("pending");
+                Some(Todo { content, status: status.into(), active_form: cap(t["activeForm"].as_str().unwrap_or("").trim(), 300) })
+            })
+            .collect();
+    }
+
     fn apply_assistant(&mut self, v: &Value) {
         let message_id = v["message"]["id"].as_str().unwrap_or("");
         for block in v["message"]["content"].as_array().into_iter().flatten() {
@@ -226,12 +314,18 @@ impl Task {
                         self.push("agent", cap(text, MAX_TEXT_CHARS));
                     }
                 }
-                Some("tool_use") => {
+                Some("tool_use" | "server_tool_use" | "mcp_tool_use") => {
                     let id = block["id"].as_str().unwrap_or("");
                     if !id.is_empty() && self.seen.insert(id.to_string()) {
                         let name = block["name"].as_str().unwrap_or("tool");
+                        if name == "TodoWrite" {
+                            self.apply_todos(&block["input"]);
+                        }
                         self.push("tool", describe_tool(name, &block["input"]));
                     }
+                }
+                Some(other) if !HIDDEN_BLOCKS.contains(&other) && self.seen.insert(format!("{message_id}:{other}")) => {
+                    self.push("note", cap(&format!("[{other}]"), MAX_LINE_CHARS));
                 }
                 _ => {}
             }
@@ -252,7 +346,16 @@ impl Task {
                 self.note_change(tool, input);
                 out.replies.push(allow_line(request_id, input));
             }
-            Verdict::Refuse(reason) => out.replies.push(deny_line(request_id, reason)),
+            Verdict::Question => {
+                let pending = question_for(request_id, input);
+                if pending.questions.is_empty() {
+                    out.replies.push(deny_line(request_id, "The question could not be read."));
+                    return;
+                }
+                self.pending.push(pending.clone());
+                self.status = Status::Waiting;
+                out.asked = Some(pending);
+            }
             Verdict::Ask => {
                 let pending = pending_for(request_id, tool, input);
                 self.pending.push(pending.clone());
@@ -282,12 +385,34 @@ impl Task {
         }
     }
 
+    pub fn answer(&mut self, request_id: &str, answers: &HashMap<String, String>) -> Result<String, String> {
+        let at = self.pending.iter().position(|p| p.request_id == request_id && p.kind == "question").ok_or("That question is no longer waiting.")?;
+        let questions = &self.pending[at].questions;
+        for q in questions {
+            let given = answers.get(&q.question).map(|a| a.trim()).unwrap_or("");
+            if given.is_empty() || given.chars().count() > MAX_ANSWER_CHARS {
+                return Err("Answer every question first.".into());
+            }
+        }
+        if answers.keys().any(|k| !questions.iter().any(|q| q.question == *k)) {
+            return Err("That answer doesn't belong to this question.".into());
+        }
+        let pending = self.pending.remove(at);
+        self.resume_if_clear();
+        let mut updated = pending.input.clone();
+        updated["answers"] = json!(answers);
+        Ok(allow_line(request_id, &updated))
+    }
+
     pub fn decide(&mut self, request_id: &str, allow: bool) -> Result<String, String> {
         let at = self.pending.iter().position(|p| p.request_id == request_id).ok_or("That request is no longer waiting.")?;
+        if allow && self.pending[at].kind == "question" {
+            return Err("Answer the question instead.".into());
+        }
         let pending = self.pending.remove(at);
         self.resume_if_clear();
         if !allow {
-            return Ok(deny_line(request_id, DECLINED));
+            return Ok(deny_line(request_id, if pending.kind == "question" { "The user chose not to answer." } else { DECLINED }));
         }
         self.note_change(&pending.tool, &pending.input);
         Ok(allow_line(request_id, &pending.input))
@@ -410,6 +535,11 @@ impl Tasks {
             }
             Ok((e.task.add_user(message, images), e.stdin.clone()))
         })??;
+        write_line(&stdin, &line)
+    }
+
+    pub fn answer(&self, id: &str, request_id: &str, answers: &HashMap<String, String>) -> Result<(), String> {
+        let (line, stdin) = self.with(id, |e| e.task.answer(request_id, answers).map(|l| (l, e.stdin.clone())))??;
         write_line(&stdin, &line)
     }
 
@@ -566,13 +696,95 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    fn ask_input() -> Value {
+        json!({ "questions": [{ "question": "Which color?", "header": "Color", "multiSelect": false, "options": [{ "label": "Red", "description": "warm" }, { "label": "Blue", "description": "cool" }] }] })
+    }
+
     #[test]
-    fn questions_are_refused_and_unknown_requests_get_an_error() {
+    fn a_question_waits_for_an_answer_and_sends_it_back_with_the_questions() {
+        let dir = sandbox("question");
+        let mut t = task(&dir);
+        let out = t.apply_line(&request("q1", "AskUserQuestion", ask_input()));
+        let asked = out.asked.expect("asked");
+        assert_eq!((asked.kind, asked.summary.as_str(), asked.questions.len(), asked.questions[0].options.len()), ("question", "Claude has a question", 1, 2));
+        assert_eq!(t.status, Status::Waiting);
+        let answers = HashMap::from([("Which color?".to_string(), "Blue".to_string())]);
+        let line = t.answer("q1", &answers).unwrap();
+        let v: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(v["response"]["response"]["behavior"], "allow");
+        assert_eq!(v["response"]["response"]["updatedInput"]["answers"]["Which color?"], "Blue");
+        assert_eq!(v["response"]["response"]["updatedInput"]["questions"][0]["header"], "Color");
+        assert_eq!(t.status, Status::Working);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_question_cannot_be_allowed_and_needs_every_answer() {
+        let dir = sandbox("question-rules");
+        let mut t = task(&dir);
+        t.apply_line(&request("q2", "AskUserQuestion", ask_input()));
+        assert!(t.decide("q2", true).is_err());
+        assert!(t.answer("q2", &HashMap::new()).is_err());
+        assert!(t.answer("q2", &HashMap::from([("Which color?".to_string(), "  ".to_string())])).is_err());
+        assert!(t.answer("q2", &HashMap::from([("Which color?".to_string(), "Red".to_string()), ("Other".to_string(), "x".to_string())])).is_err());
+        assert!(t.answer("nope", &HashMap::new()).is_err());
+        assert_eq!(behavior(&t.decide("q2", false).unwrap()), "deny");
+        t.apply_line(&request("q3", "Bash", json!({ "command": "ls -la" })));
+        assert!(t.answer("q3", &HashMap::new()).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_unreadable_question_is_declined_instead_of_hanging() {
+        let dir = sandbox("question-empty");
+        let mut t = task(&dir);
+        let out = t.apply_line(&request("q4", "AskUserQuestion", json!({ "questions": [] })));
+        assert_eq!(behavior(&out.replies[0]), "deny");
+        assert!(out.asked.is_none() && t.pending.is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn startup_lists_the_commands_skills_and_model() {
+        let dir = sandbox("init-commands");
+        let mut t = task(&dir);
+        t.apply_line(r#"{"type":"system","subtype":"init","session_id":"s","model":"claude-opus-5-5","slash_commands":["compact","review"],"skills":["review","ponytail:ponytail"]}"#);
+        assert_eq!(t.model, "claude-opus-5-5");
+        assert_eq!(t.commands, ["compact", "ponytail:ponytail", "review"]);
+        t.apply_line(r#"{"type":"system","subtype":"init","session_id":"s"}"#);
+        assert_eq!(t.commands.len(), 3);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_plan_follows_the_agents_todo_list() {
+        let dir = sandbox("todos");
+        let mut t = task(&dir);
+        let todos = json!({ "todos": [{ "content": "Read code", "status": "completed", "activeForm": "Reading code" }, { "content": "Write fix", "status": "in_progress", "activeForm": "Writing fix" }, { "content": "Odd", "status": "mystery" }, { "status": "pending" }] });
+        let line = json!({ "type": "assistant", "message": { "id": "m9", "content": [{ "type": "tool_use", "id": "u9", "name": "TodoWrite", "input": todos }] } }).to_string();
+        t.apply_line(&line);
+        let view: Vec<(&str, &str)> = t.todos.iter().map(|d| (d.content.as_str(), d.status.as_str())).collect();
+        assert_eq!(view, [("Read code", "completed"), ("Write fix", "in_progress"), ("Odd", "pending")]);
+        assert_eq!(t.items.last().unwrap().kind, "tool");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn new_kinds_of_output_show_up_instead_of_vanishing() {
+        let dir = sandbox("unknown-blocks");
+        let mut t = task(&dir);
+        let line = |blocks: Value| json!({ "type": "assistant", "message": { "id": "m10", "content": blocks } }).to_string();
+        t.apply_line(&line(json!([{ "type": "thinking", "thinking": "hmm" }, { "type": "web_search_result", "x": 1 }])));
+        t.apply_line(&line(json!([{ "type": "web_search_result", "x": 1 }])));
+        t.apply_line(&line(json!([{ "type": "mcp_tool_use", "id": "m1", "name": "mcp__docs__search", "input": { "path": "readme" } }])));
+        assert_eq!(t.items, vec![Item { kind: "note", text: "[web_search_result]".into() }, Item { kind: "tool", text: "mcp__docs__search: readme".into() }]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn unknown_requests_get_an_error() {
         let dir = sandbox("refuse");
         let mut t = task(&dir);
-        let out = t.apply_line(&request("r6", "AskUserQuestion", json!({})));
-        assert_eq!(behavior(&out.replies[0]), "deny");
-        assert!(out.asked.is_none());
         let other = json!({ "type": "control_request", "request_id": "r7", "request": { "subtype": "hook_callback" } }).to_string();
         let out = t.apply_line(&other);
         let v: Value = serde_json::from_str(&out.replies[0]).unwrap();
@@ -717,6 +929,30 @@ mod tests {
         let again = wait_for(&tasks, |t| t.status == Status::Idle && t.items.iter().any(|i| i.kind == "you" && i.text.contains("pong")));
         assert!(again.items.iter().any(|i| i.kind == "agent" && i.text.to_lowercase().contains("pong")));
 
+        tasks.stop(&id).unwrap();
+        wait_for(&tasks, |t| t.status == Status::Stopped);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    #[ignore = "starts the real Claude Code and spends a few cents; run with JHAROKA_REAL_TASK=1 ANTHROPIC_MODEL=haiku"]
+    fn real_claude_asks_a_question_and_uses_the_answer() {
+        if std::env::var_os("JHAROKA_REAL_TASK").is_none() {
+            return;
+        }
+        let dir = sandbox("real-question");
+        let tasks = Tasks::default();
+        let on_ask: OnAsk = Arc::new(|_, _| {});
+        let prompt = "Use the AskUserQuestion tool to ask me which color I prefer: red or blue. Then tell me the color I chose in one word.";
+        let id = tasks.start("demo", &dir, None, prompt, &[], on_ask).unwrap();
+        let waiting = wait_for(&tasks, |t| t.status == Status::Waiting);
+        let question = waiting.pending[0].clone();
+        assert_eq!(question.kind, "question");
+        let text = question.questions[0].question.clone();
+        let blue = question.questions[0].options.iter().find(|o| o.label.to_lowercase().contains("blue")).expect("a blue option").label.clone();
+        tasks.answer(&id, &question.request_id, &HashMap::from([(text, blue)])).unwrap();
+        let done = wait_for(&tasks, |t| t.status == Status::Idle);
+        assert!(done.items.iter().any(|i| i.kind == "agent" && i.text.to_lowercase().contains("blue")), "{:?}", done.items);
         tasks.stop(&id).unwrap();
         wait_for(&tasks, |t| t.status == Status::Stopped);
         std::fs::remove_dir_all(dir).unwrap();

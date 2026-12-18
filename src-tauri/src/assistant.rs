@@ -252,6 +252,17 @@ pub async fn task_changes(app: AppHandle, id: String) -> Result<actions::Changes
 }
 
 #[tauri::command]
+pub async fn voice_submit_text(app: AppHandle, text: String) -> Result<(), String> {
+    let handle = app.clone();
+    blocking(app, move |state| {
+        state.voice.submit_text(&text, project_names(state), callbacks(&handle))?;
+        crate::show_voice_overlay(&handle);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
 pub fn voice_overlay_height(app: AppHandle, height: f64) {
     crate::place_voice_overlay(&app, height.clamp(100.0, 360.0));
 }

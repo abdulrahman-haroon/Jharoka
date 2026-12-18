@@ -1,7 +1,6 @@
-use crate::{actions, audio};
+use crate::{actions, audio, download};
 use serde::Serialize;
-use sha2::{Digest, Sha256};
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -83,10 +82,6 @@ struct Progress {
 pub struct Speech {
     dir: PathBuf,
     progress: Arc<Mutex<Progress>>,
-}
-
-fn to_hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 fn wanted_member(name: &str) -> bool {
@@ -229,51 +224,9 @@ impl Speech {
         Ok(())
     }
 
-    async fn download(&self, what: &str, url: &str, sha256: &str, max_bytes: u64, target: &Path) -> Result<(), String> {
-        if rustls::crypto::CryptoProvider::get_default().is_none() {
-            let _ = rustls::crypto::ring::default_provider().install_default();
-        }
-        let client = reqwest::Client::builder()
-            .connect_timeout(Duration::from_secs(20))
-            .read_timeout(Duration::from_secs(60))
-            .redirect(reqwest::redirect::Policy::custom(|attempt| if attempt.url().scheme() == "https" && attempt.previous().len() < 5 { attempt.follow() } else { attempt.stop() }))
-            .build()
-            .map_err(|e| e.to_string())?;
-        let mut response = client.get(url).send().await.map_err(|e| format!("Couldn't download {what}: {e}"))?;
-        if !response.status().is_success() {
-            return Err(format!("Couldn't download {what}: the server answered {}.", response.status()));
-        }
-        let total = response.content_length().unwrap_or(max_bytes).min(max_bytes);
-        if let Some(parent) = target.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
-        let part = target.with_extension("part");
-        let outcome = self.stream_to(&mut response, &part, what, total, max_bytes, sha256).await;
-        if outcome.is_err() {
-            let _ = std::fs::remove_file(&part);
-            return outcome;
-        }
-        std::fs::rename(&part, target).map_err(|e| e.to_string())
-    }
-
-    async fn stream_to(&self, response: &mut reqwest::Response, part: &Path, what: &str, total: u64, max_bytes: u64, sha256: &str) -> Result<(), String> {
-        let mut file = std::fs::File::create(part).map_err(|e| e.to_string())?;
-        let mut hasher = Sha256::new();
-        let mut done = 0u64;
-        while let Some(chunk) = response.chunk().await.map_err(|e| format!("The download of {what} stopped: {e}"))? {
-            done += chunk.len() as u64;
-            if done > max_bytes {
-                return Err(format!("The download of {what} is larger than expected."));
-            }
-            hasher.update(&chunk);
-            file.write_all(&chunk).map_err(|e| e.to_string())?;
-            self.set(|p| p.installing = Some(Installing { what: what.to_string(), done, total }));
-        }
-        file.flush().map_err(|e| e.to_string())?;
-        if done != max_bytes || to_hex(&hasher.finalize()) != sha256 {
-            return Err(format!("The download of {what} did not match its expected checksum, so it was discarded."));
-        }
-        Ok(())
+    async fn download(&self, what: &str, url: &str, sha256: &str, exact_bytes: u64, target: &Path) -> Result<(), String> {
+        let label = what.to_string();
+        download::fetch(what, url, sha256, exact_bytes, target, &|done, total| self.set(|p| p.installing = Some(Installing { what: label.clone(), done, total }))).await
     }
 
     pub fn transcribe(&self, model_id: &str, samples: &[i16], project_names: &[String]) -> Result<String, String> {
@@ -330,6 +283,7 @@ impl Speech {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
 
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("jharoka-speech-{name}-{}", std::process::id()));
@@ -345,11 +299,6 @@ mod tests {
             writer.write_all(data).unwrap();
         }
         writer.finish().unwrap();
-    }
-
-    #[test]
-    fn checksums_are_lowercase_hex() {
-        assert_eq!(to_hex(&Sha256::digest(b"abc")), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
     }
 
     #[test]

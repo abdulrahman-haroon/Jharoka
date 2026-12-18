@@ -5,16 +5,15 @@ use std::path::{Path, PathBuf};
 pub enum Verdict {
     Allow,
     Ask,
-    Refuse(&'static str),
+    Question,
 }
 
 const EDIT_TOOLS: [&str; 4] = ["Edit", "Write", "MultiEdit", "NotebookEdit"];
 const GUARDED_DIRS: [&str; 2] = [".git", ".claude"];
-const NO_QUESTIONS: &str = "This window cannot show questions yet. Ask in plain text instead and wait for the answer.";
 
 pub fn decide(tool: &str, input: &Value, root: &Path) -> Verdict {
     if tool == "AskUserQuestion" {
-        return Verdict::Refuse(NO_QUESTIONS);
+        return Verdict::Question;
     }
     if EDIT_TOOLS.contains(&tool) && edit_target(input).is_some_and(|target| inside_project(root, target)) {
         return Verdict::Allow;
@@ -156,8 +155,8 @@ mod tests {
     }
 
     #[test]
-    fn questions_are_refused_with_a_reason() {
-        assert!(matches!(decide("AskUserQuestion", &json!({}), Path::new(".")), Verdict::Refuse(m) if !m.is_empty()));
+    fn questions_are_shown_to_the_user() {
+        assert_eq!(decide("AskUserQuestion", &json!({}), Path::new(".")), Verdict::Question);
     }
 
     #[test]

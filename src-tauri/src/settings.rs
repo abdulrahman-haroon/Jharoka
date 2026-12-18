@@ -76,7 +76,10 @@ pub fn validate_voice(v: &VoiceSettings) -> Result<(), String> {
 pub struct SpeakSettings {
     /// Off by default. Short spoken lines when an agent finishes or needs you, and answers to voice commands.
     pub enabled: bool,
+    /// "windows" (the voices Windows ships) or "piper" (a downloaded natural voice).
+    pub engine: String,
     pub voice: String,
+    pub piper_voice: String,
     pub rate: i32,
     pub on_done: bool,
     pub on_needs_you: bool,
@@ -85,7 +88,7 @@ pub struct SpeakSettings {
 
 impl Default for SpeakSettings {
     fn default() -> Self {
-        Self { enabled: false, voice: String::new(), rate: 0, on_done: true, on_needs_you: true, replies: true }
+        Self { enabled: false, engine: "windows".into(), voice: String::new(), piper_voice: "amy".into(), rate: 0, on_done: true, on_needs_you: true, replies: true }
     }
 }
 
@@ -102,6 +105,9 @@ impl SpeakSettings {
 pub fn validate_speak(s: &SpeakSettings) -> Result<(), String> {
     if !(-10..=10).contains(&s.rate) {
         return Err("Speaking speed must be between -10 and 10.".into());
+    }
+    if !["windows", "piper"].contains(&s.engine.as_str()) || crate::piper::voice(&s.piper_voice).is_none() {
+        return Err("Unknown voice engine.".into());
     }
     if s.voice.len() > 80 || !s.voice.chars().all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '.' | '(' | ')' | '_' | ',')) {
         return Err("Unknown voice.".into());
@@ -366,7 +372,8 @@ mod tests {
         speak.on_done = false;
         assert!(!speak.wanted(crate::events::AlertKind::Done));
         assert!(validate_speak(&SpeakSettings { voice: "Microsoft Zira Desktop".into(), rate: 3, ..Default::default() }).is_ok());
-        for bad in [SpeakSettings { rate: 11, ..Default::default() }, SpeakSettings { rate: -11, ..Default::default() }, SpeakSettings { voice: "x;rm".into(), ..Default::default() }, SpeakSettings { voice: "v".repeat(81), ..Default::default() }] {
+        assert!(validate_speak(&SpeakSettings { engine: "piper".into(), piper_voice: "ryan".into(), ..Default::default() }).is_ok());
+        for bad in [SpeakSettings { rate: 11, ..Default::default() }, SpeakSettings { rate: -11, ..Default::default() }, SpeakSettings { voice: "x;rm".into(), ..Default::default() }, SpeakSettings { voice: "v".repeat(81), ..Default::default() }, SpeakSettings { engine: "cloud".into(), ..Default::default() }, SpeakSettings { piper_voice: "../x".into(), ..Default::default() }] {
             assert!(validate_speak(&bad).is_err());
         }
     }
