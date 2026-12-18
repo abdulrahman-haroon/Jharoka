@@ -1654,6 +1654,18 @@ async fn read_session_thread(app: AppHandle, id: String) -> Result<Thread, Strin
     .await
 }
 
+#[tauri::command]
+async fn read_agent_thread(app: AppHandle, session: String, agent: String) -> Result<Thread, String> {
+    blocking(app, move |state| {
+        let path = state.cache.lock().map_err(|e| e.to_string())?.subagent_file(&session, &agent).ok_or("That agent's log was not found")?;
+        let mut messages = transcript::read_agent_thread(&path);
+        let hidden = messages.len().saturating_sub(MAX_SHOWN_MESSAGES);
+        messages.drain(..hidden);
+        Ok(Thread { messages, hidden })
+    })
+    .await
+}
+
 const MAX_PEEK_CHARS: usize = 1500;
 
 /// The agent's last message in a session, for the widget's "last output" peek (maintainer decision,
@@ -2192,6 +2204,7 @@ pub fn run() {
             session_history,
             read_session,
             read_session_thread,
+            read_agent_thread,
             last_reply,
             search_conversations,
             handoff,

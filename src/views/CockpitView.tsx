@@ -65,16 +65,19 @@ function writeStored(key: string, value: string) {
   }
 }
 
-function RunningAgents({ agents }: { agents: Agent[] }) {
+function RunningAgents({ agents, onOpen }: { agents: Agent[]; onOpen: (a: Agent) => void }) {
   return (
     <ul className="ck-agents" aria-label="Agents working in the background">
       {agents.map((a) => (
         <li key={a.id}>
-          <span className="ck-agents-spin" aria-hidden="true" />
-          <span className="ck-agents-kind">{a.kind}</span>
-          <span className="ck-agents-what">{a.description || "Working"}</span>
-          {a.background && <span className="ck-agents-bg">background</span>}
-          <span className="ck-agents-time sh-t3">{a.started ? since(a.started) : ""}</span>
+          <button type="button" className="ck-agents-row" onClick={() => onOpen(a)} title="See what this agent is doing">
+            {a.running ? <span className="ck-agents-spin" aria-hidden="true" /> : <span className="sh-dot sh-done" aria-hidden="true" />}
+            <span className="ck-agents-kind">{a.kind}</span>
+            <span className="ck-agents-what">{a.description || "Working"}</span>
+            {a.background && <span className="ck-agents-bg">background</span>}
+            <span className="ck-agents-time sh-t3">{a.started ? since(a.started) : ""}</span>
+            <span className="ck-agents-open sh-accent-t">View</span>
+          </button>
         </li>
       ))}
     </ul>
@@ -97,6 +100,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, voice,
   const [history, setHistory] = useState<SessionRow[]>([]);
   const [inspector, setInspector] = useState(readInspector);
   const [error, setError] = useState("");
+  const [openAgent, setOpenAgent] = useState<Agent | null>(null);
   const [newProject, setNewProject] = useState(project);
   const [newModel, setNewModel] = useState("");
   const [modelPick, setModelPick] = useState("");
@@ -152,6 +156,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, voice,
 
   const selKey = sel.kind === "new" ? "new" : `${sel.kind}:${sel.id}`;
   useEffect(() => setModelPick(""), [selKey, project]);
+  useEffect(() => setOpenAgent(null), [selKey, project]);
   const task = sel.kind === "task" ? tasks.find((t) => t.id === sel.id) ?? null : null;
   const row = sel.kind === "session" ? history.find((s) => s.id === sel.id) ?? null : null;
   const liveSession = data?.sessions.find((s) => s.id === (task?.session_id ?? (sel.kind === "session" ? sel.id : undefined))) ?? null;
@@ -345,8 +350,17 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, voice,
           </div>
         )}
         {task && <TaskThread t={task} onChange={onChange} onError={setError} />}
-        {sel.kind === "session" && runningElsewhere && liveSession && liveSession.agents.some((a) => a.running) && <RunningAgents agents={liveSession.agents.filter((a) => a.running)} />}
-        {sel.kind === "session" && sessionProvider && <SessionThread id={sel.id} provider={sessionProvider} running={runningElsewhere} />}
+        {sel.kind === "session" && liveSession && liveSession.agents.length > 0 && !openAgent && (runningElsewhere || liveSession.agents.some((a) => a.running)) && <RunningAgents agents={liveSession.agents.slice(0, 6)} onOpen={setOpenAgent} />}
+        {sel.kind === "session" && openAgent && (
+          <div className="ck-agent-bar">
+            <button type="button" className="sh-btn sh-ghost" onClick={() => setOpenAgent(null)}>← Back to the conversation</button>
+            <span className="ck-agents-kind">{openAgent.kind}</span>
+            <span className="ck-agents-what">{openAgent.description || "Sub-agent"}</span>
+            <span className="sh-s sh-t3">{(liveSession?.agents.find((a) => a.id === openAgent.id) ?? openAgent).running ? "working now" : "finished"}</span>
+          </div>
+        )}
+        {sel.kind === "session" && sessionProvider && openAgent && <SessionThread key={openAgent.id} id={sel.id} provider={sessionProvider} running={(liveSession?.agents.find((a) => a.id === openAgent.id) ?? openAgent).running} agent={openAgent.id} />}
+        {sel.kind === "session" && sessionProvider && !openAgent && <SessionThread id={sel.id} provider={sessionProvider} running={runningElsewhere} />}
         {sel.kind === "session" && !sessionProvider && <div className="ck-feed"><p className="sh-s sh-t3 ck-center">Loading…</p></div>}
         {sel.kind === "task" && !task && <div className="ck-feed"><p className="sh-s sh-t3 ck-center">Opening the task…</p></div>}
 

@@ -31,6 +31,7 @@ fn main() {
         "session_history",
         "read_session",
         "read_session_thread",
+        "read_agent_thread",
         "last_reply",
         "search_conversations",
         "handoff",

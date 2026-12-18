@@ -31,6 +31,7 @@
     "allow-session-history",
     "allow-read-session",
     "allow-read-session-thread",
+    "allow-read-agent-thread",
     "allow-search-conversations",
     "allow-handoff",
     "allow-set-marks",

@@ -9,7 +9,7 @@ use serde_json::Value;
 use std::collections::HashSet;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const MAX_MESSAGE_CHARS: usize = 20_000;
 
@@ -153,6 +153,15 @@ fn claude_steps(line: &str) -> Vec<String> {
 /// The conversation with what the agent did in between: for Claude, each tool call as one short
 /// line (tool name and the first line of its command or path, never file contents or results).
 pub fn read_thread(files: &[(PathBuf, Provider)]) -> Vec<Entry> {
+    thread_of(files, false)
+}
+
+/// What one sub-agent did: its task, its messages and its tool calls (its log is all side-chain).
+pub fn read_agent_thread(path: &Path) -> Vec<Entry> {
+    thread_of(&[(path.to_path_buf(), Provider::Claude)], true)
+}
+
+fn thread_of(files: &[(PathBuf, Provider)], sidechain: bool) -> Vec<Entry> {
     let mut seen = HashSet::new();
     let mut raw: Vec<Entry> = Vec::new();
     for (path, provider) in files {
@@ -160,6 +169,13 @@ pub fn read_thread(files: &[(PathBuf, Provider)]) -> Vec<Entry> {
         for bytes in BufReader::new(file).split(b'\n').map_while(Result::ok) {
             let Ok(line) = std::str::from_utf8(&bytes) else { continue };
             let line = line.trim_end();
+            let flipped;
+            let line = if sidechain && line.contains("\"isSidechain\":true") {
+                flipped = line.replace("\"isSidechain\":true", "\"isSidechain\":false");
+                flipped.as_str()
+            } else {
+                line
+            };
             let steps = if *provider == Provider::Claude { claude_steps(line) } else { Vec::new() };
             let (role, text, at) = match parse(line, *provider) {
                 Some((role, text, at)) => (role.to_string(), text, at),
@@ -341,6 +357,24 @@ mod tests {
         assert_eq!(thread[0].steps, ["Read: x.rs"]);
         std::fs::remove_file(one).unwrap();
         std::fs::remove_file(two).unwrap();
+    }
+
+    #[test]
+    fn a_sub_agent_thread_shows_its_task_and_steps() {
+        let p = log(
+            "agent",
+            &[
+                r#"{"type":"user","isSidechain":true,"timestamp":"2026-12-18T10:00:00Z","message":{"content":"design a logo"}}"#,
+                r#"{"type":"assistant","isSidechain":true,"timestamp":"2026-12-18T10:00:01Z","message":{"content":[{"type":"tool_use","id":"a","name":"Bash","input":{"command":"node make.mjs"}}]}}"#,
+                r#"{"type":"assistant","isSidechain":true,"timestamp":"2026-12-18T10:00:02Z","message":{"content":[{"type":"text","text":"Done."}]}}"#,
+            ],
+        );
+        let thread = read_agent_thread(&p);
+        assert_eq!(thread.len(), 3);
+        assert_eq!((thread[0].role.as_str(), thread[0].text.as_str()), ("you", "design a logo"));
+        assert_eq!(thread[1].steps, ["Bash: node make.mjs"]);
+        assert!(read_thread(&[(p.clone(), Provider::Claude)]).is_empty());
+        std::fs::remove_file(p).unwrap();
     }
 
     #[test]

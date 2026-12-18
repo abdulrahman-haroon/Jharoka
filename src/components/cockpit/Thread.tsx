@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { readSessionThread, taskAnswer, taskDecide, type AgentTask, type Provider, type ThreadMessage, type Question, type TaskItem, type TaskRequest } from "../../api";
+import { readAgentThread, readSessionThread, taskAnswer, taskDecide, type AgentTask, type Provider, type ThreadMessage, type Question, type TaskItem, type TaskRequest } from "../../api";
 import { providerName } from "../Agents";
 import { Markdown } from "../../features/Markdown";
 import { imagesFor, splitAttached } from "../../features/sentImages";
@@ -188,18 +188,18 @@ export function TaskThread({ t, onChange, onError }: { t: AgentTask; onChange: (
 
 const LIVE_REFRESH_MS = 3000;
 
-export function SessionThread({ id, provider, running }: { id: string; provider: Provider; running: boolean }) {
+export function SessionThread({ id, provider, running, agent }: { id: string; provider: Provider; running: boolean; agent?: string }) {
   const [data, setData] = useState<{ messages: ThreadMessage[]; hidden: number } | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
     let alive = true;
     setData(null);
     setError("");
-    const load = () => readSessionThread(id).then((d) => alive && setData(d)).catch((e) => alive && setError(String(e)));
+    const load = () => (agent ? readAgentThread(id, agent) : readSessionThread(id)).then((d) => alive && setData(d)).catch((e) => alive && setError(String(e)));
     load();
     const timer = running ? setInterval(load, LIVE_REFRESH_MS) : undefined;
     return () => { alive = false; if (timer) clearInterval(timer); };
-  }, [id, running]);
+  }, [id, running, agent]);
   return (
     <Feed follow={data}>
       {error && <p className="sh-error" role="alert">{error}</p>}
@@ -207,7 +207,7 @@ export function SessionThread({ id, provider, running }: { id: string; provider:
       {data?.hidden ? <div className="ck-note sh-s sh-t3"><span>{data.hidden} older messages not shown</span></div> : null}
       {data && data.messages.length === 0 && <p className="sh-s sh-t3 ck-center">No conversation text found for this session.</p>}
       {data?.messages.map((m, i) => (m.role === "you"
-        ? <div key={i} className="ck-you">{m.text}</div>
+        ? <div key={i} className="ck-you">{agent && <span className="sh-cap ck-task">Task given</span>}{m.text}</div>
         : <div key={i} className="ck-agent">{(i === 0 || data.messages[i - 1].role !== "agent") && <Who name={providerName(provider)} />}{m.text && <Prose text={m.text} />}{m.steps.length > 0 && <Steps steps={m.steps} />}</div>))}
     </Feed>
   );

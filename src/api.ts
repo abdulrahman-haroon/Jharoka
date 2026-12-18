@@ -132,6 +132,7 @@ export const sessionHistory = () => invoke<SessionRow[]>("session_history");
 export const lastReply = (id: string) => invoke<string>("last_reply", { id });
 export type ThreadMessage = Message & { steps: string[] };
 export const readSessionThread = (id: string) => invoke<{ messages: ThreadMessage[]; hidden: number }>("read_session_thread", { id });
+export const readAgentThread = (session: string, agent: string) => invoke<{ messages: ThreadMessage[]; hidden: number }>("read_agent_thread", { session, agent });
 export const readSession = (id: string) => invoke<{ messages: Message[]; hidden: number }>("read_session", { id });
 export const searchConversations = (query: string) => invoke<{ id: string; snippet: string }[]>("search_conversations", { query });
 export const handoff = (id: string) => invoke<string>("handoff", { id });

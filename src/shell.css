@@ -668,3 +668,11 @@ html, body, #root { height: 100%; overflow: hidden; }
 .ck-agents-bg { flex: none; font-size: 10px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--sh-t3); }
 .ck-agents-time { flex: none; }
 :root[data-motion="reduced"] .ck-agents-spin { animation: none; }
+
+.ck-agents li { display: block; }
+.ck-agents-row { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; padding: 4px 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; border-radius: 4px; }
+.ck-agents-row:hover .ck-agents-what { color: var(--sh-t1); }
+.ck-agents-open { flex: none; opacity: 0; font-weight: 600; }
+.ck-agents-row:hover .ck-agents-open, .ck-agents-row:focus-visible .ck-agents-open { opacity: 1; }
+.ck-agent-bar { display: flex; align-items: center; gap: 8px; padding: 8px 24px; border-top: 1px solid var(--sh-hair); background: color-mix(in srgb, var(--sh-work) 6%, transparent); font-size: 12px; line-height: 16px; min-width: 0; }
+.ck-task { display: block; margin-bottom: 4px; }
