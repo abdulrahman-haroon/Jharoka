@@ -158,6 +158,10 @@ impl Speech {
         self.dir.join("audio")
     }
 
+    pub fn has_model(&self, id: &str) -> bool {
+        model(id).is_some_and(|m| self.model_path(m).is_file())
+    }
+
     fn model_path(&self, m: &Model) -> PathBuf {
         self.dir.join("models").join(m.file)
     }

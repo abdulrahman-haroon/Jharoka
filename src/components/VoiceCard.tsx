@@ -112,6 +112,13 @@ export function VoiceCard({ voice, save }: Props) {
             ))}
           </div>
 
+          {installed && !busy && voice.model !== "fast" && !status?.models.find((m) => m.id === "fast")?.installed && (
+            <p className="field-hint">
+              The text you see while speaking comes from the Fast model.{" "}
+              <button type="button" className="link-btn" onClick={() => { setError(""); voiceInstall("fast").catch((e) => setError(String(e))); }}>Download it (181 MB)</button>{" "}
+              to see your words appear as you talk. The More accurate model still writes the final text.
+            </p>
+          )}
           {!installed && !busy && (
             <div className="voice-row">
               <button type="button" className="primary" onClick={() => { setError(""); voiceInstall(voice.model).catch((e) => setError(String(e))); }}>Download the speech engine and model</button>

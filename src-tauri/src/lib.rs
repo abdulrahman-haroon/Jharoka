@@ -955,10 +955,9 @@ fn spawn_voice_worker(app: AppHandle, keys: std::sync::mpsc::Receiver<bool>) {
                         (false, true, _) | (true, true, false) => {
                             state.tts.stop();
                             let focused = app.get_webview_window("main").is_some_and(|w| w.is_focused().unwrap_or(false));
-                            let live = state.settings.lock().ok().filter(|s| s.voice.model == "fast").map(|s| (s.voice.model.clone(), assistant::project_names(&state)));
-                            let live: Option<voice::Live> = live.map(|(model, projects)| {
-                                let speech = state.speech.clone();
-                                Arc::new(move |samples: &[i16]| speech.transcribe(&model, samples, &projects).ok().map(|t| intent::clean_transcript(&t))) as voice::Live
+                            let live: Option<voice::Live> = state.speech.has_model("fast").then(|| {
+                                let (speech, projects) = (state.speech.clone(), assistant::project_names(&state));
+                                Arc::new(move |samples: &[i16]| speech.transcribe("fast", samples, &projects).ok().map(|t| intent::clean_transcript(&t))) as voice::Live
                             });
                             let _ = state.voice.begin(toggle, focused, live);
                             show_voice_overlay(&app);
