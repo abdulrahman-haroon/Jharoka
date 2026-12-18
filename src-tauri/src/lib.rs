@@ -1186,7 +1186,15 @@ async fn task_answer(app: AppHandle, id: String, request_id: String, answers: Ha
 
 #[tauri::command]
 async fn task_stop(app: AppHandle, id: String) -> Result<(), String> {
-    blocking(app, move |s| s.tasks.stop(&id)).await
+    blocking(app, move |s| {
+        let session = s.tasks.list().into_iter().find(|t| t.id == id).and_then(|t| t.session_id);
+        s.tasks.stop(&id)?;
+        if let Some(session) = session {
+            s.stopped.lock().map_err(|e| e.to_string())?.insert(session, Timestamp::now());
+        }
+        Ok(())
+    })
+    .await
 }
 
 #[tauri::command]
