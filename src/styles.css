@@ -1527,3 +1527,26 @@ select.mute { appearance: none; -webkit-appearance: none; width: auto; padding-r
 .d-minus { color: var(--up); }
 .run-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; }
 .run-actions button { padding: 5px 12px; font-size: 12.5px; }
+
+/* ---------- Workspace ---------- */
+.work { display: flex; flex-direction: column; gap: 16px; }
+.work-new { display: flex; flex-direction: column; gap: 14px; }
+.work-field { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
+.work-field select, .work-field textarea, .work-reply textarea { font: inherit; font-size: 13.5px; font-weight: 400; color: var(--ink); background: var(--page); border: 1px solid var(--border-strong); border-radius: 10px; padding: 9px 12px; max-width: 100%; }
+.work-field select { align-self: flex-start; min-width: 240px; }
+.work-field textarea, .work-reply textarea { resize: vertical; }
+.work-task { display: flex; flex-direction: column; gap: 12px; }
+.work-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+.work-head h3 { font-size: 15px; font-weight: 650; overflow-wrap: anywhere; margin-bottom: 4px; }
+.work-cost { margin-left: 10px; font-size: 12px; }
+.work-feed { display: flex; flex-direction: column; gap: 8px; max-height: 460px; overflow-y: auto; padding-right: 4px; }
+.work-item { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13.5px; }
+.work-you { align-self: flex-end; max-width: 85%; background: var(--accent-soft); border-radius: 12px; padding: 8px 12px; }
+.work-agent { color: var(--ink); }
+.work-tool { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+.work-danger { font-size: 12px; font-weight: 650; color: var(--up); }
+.work-actions { justify-content: flex-end; }
+.work-files summary { cursor: pointer; font-size: 12.5px; color: var(--ink-2); }
+.work-files ul { margin: 8px 0 0; padding-left: 18px; font-size: 12.5px; max-height: 160px; overflow-y: auto; }
+.work-reply { display: flex; gap: 8px; align-items: flex-end; }
+.work-reply textarea { flex: 1; }

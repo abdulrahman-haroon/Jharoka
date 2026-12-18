@@ -11,6 +11,7 @@ mod library;
 mod limits;
 mod logs;
 mod mutes;
+mod policy;
 mod pricing;
 mod projectfiles;
 mod push;
@@ -21,6 +22,7 @@ mod sound;
 mod starter;
 mod stats;
 mod transcript;
+mod workspace;
 
 use events::{AlertKind, LiveStore, State};
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
@@ -41,6 +43,7 @@ struct AppState {
     cache: Mutex<logs::LogCache>,
     live: LiveStore,
     replies: actions::Replies,
+    tasks: workspace::Tasks,
     /// Session states from the latest dashboard, so actions can refuse to touch running sessions.
     states: Mutex<HashMap<String, &'static str>>,
     /// Installed copy of the hook script that settings.json points at.
@@ -798,6 +801,59 @@ fn cancel_reply(state: TauriState<'_, AppState>, id: String) {
 #[tauri::command]
 fn dismiss_reply(state: TauriState<'_, AppState>, id: String) {
     state.replies.dismiss(&id);
+}
+
+fn notify_task_waiting(app: &AppHandle, project: &str, pending: &workspace::Pending) {
+    let detail: String = pending.detail.lines().next().unwrap_or("").chars().take(120).collect();
+    let alert = events::Alert {
+        kind: AlertKind::NeedsYou,
+        project: project.to_string(),
+        title: format!("{project}: your OK is needed"),
+        body: format!("{}: {detail}", pending.summary),
+        session: String::new(),
+        took_secs: None,
+    };
+    on_alert(app, &alert);
+}
+
+/// Starts a Claude Code task in a project's folder. The UI sends the project name and the task;
+/// the folder comes from our log index, never from the UI.
+#[tauri::command]
+async fn task_start(app: AppHandle, project: String, prompt: String) -> Result<String, String> {
+    let handle = app.clone();
+    blocking(app, move |s| {
+        let folder = project_folder(s, &project)?.ok_or("This project's folder is unknown.")?;
+        let dir = starter::existing_dir(&folder)?;
+        let on_ask: workspace::OnAsk = Arc::new(move |project, pending| notify_task_waiting(&handle, project, pending));
+        s.tasks.start(&project, &dir, &prompt, on_ask)
+    })
+    .await
+}
+
+#[tauri::command]
+fn task_list(state: TauriState<'_, AppState>) -> Vec<workspace::Task> {
+    state.tasks.list()
+}
+
+#[tauri::command]
+async fn task_send(app: AppHandle, id: String, message: String) -> Result<(), String> {
+    blocking(app, move |s| s.tasks.send(&id, &message)).await
+}
+
+/// Answers one permission request of a task. Only a request the task is waiting on can be answered.
+#[tauri::command]
+async fn task_decide(app: AppHandle, id: String, request_id: String, allow: bool) -> Result<(), String> {
+    blocking(app, move |s| s.tasks.decide(&id, &request_id, allow)).await
+}
+
+#[tauri::command]
+async fn task_stop(app: AppHandle, id: String) -> Result<(), String> {
+    blocking(app, move |s| s.tasks.stop(&id)).await
+}
+
+#[tauri::command]
+fn task_dismiss(state: TauriState<'_, AppState>, id: String) -> Result<(), String> {
+    state.tasks.dismiss(&id)
 }
 
 /// Everything the UI shows, computed from logs (cached, incremental) and live hook state.
@@ -1801,7 +1857,13 @@ pub fn run() {
             shortcuts,
             send_reply,
             cancel_reply,
-            dismiss_reply
+            dismiss_reply,
+            task_start,
+            task_list,
+            task_send,
+            task_decide,
+            task_stop,
+            task_dismiss
         ])
         .setup(|app| {
             let home = app.path().home_dir()?;
@@ -1834,6 +1896,7 @@ pub fn run() {
                 cache: Mutex::new(logs::LogCache::default()),
                 live: live.clone(),
                 replies: actions::Replies::default(),
+                tasks: workspace::Tasks::default(),
                 states: Mutex::new(HashMap::new()),
                 script_path,
                 claude_limits_path: data.join("claude-limits.json"),
@@ -1936,8 +1999,13 @@ pub fn run() {
             }
             _ => {}
         })
-        .run(tauri::generate_context!())
-        .expect("error while running AgentPulse");
+        .build(tauri::generate_context!())
+        .expect("error while building AgentPulse")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                app.state::<AppState>().tasks.stop_all();
+            }
+        });
 }
 
 #[cfg(test)]

@@ -330,3 +330,24 @@ export const stopSession = (id: string) => invoke("stop_session", { id });
 export const markSessionIdle = (id: string) => invoke("mark_session_idle", { id });
 export const forkSession = (id: string) => invoke("fork_session", { id });
 export const continueSession = (id: string, agent: StartAgent, summary: string, next: string) => invoke<string>("continue_session", { id, agent, summary, next });
+
+export type TaskStatus = "working" | "waiting" | "idle" | "error" | "stopped";
+export type TaskItem = { kind: "you" | "agent" | "tool"; text: string };
+export type TaskRequest = { request_id: string; tool: string; summary: string; detail: string; destructive: boolean };
+export type AgentTask = {
+  id: string;
+  project: string;
+  status: TaskStatus;
+  session_id: string | null;
+  items: TaskItem[];
+  pending: TaskRequest[];
+  files: string[];
+  cost_usd: number | null;
+  error: string;
+};
+export const taskStart = (project: string, prompt: string) => invoke<string>("task_start", { project, prompt });
+export const taskList = () => invoke<AgentTask[]>("task_list");
+export const taskSend = (id: string, message: string) => invoke("task_send", { id, message });
+export const taskDecide = (id: string, requestId: string, allow: boolean) => invoke("task_decide", { id, requestId, allow });
+export const taskStop = (id: string) => invoke("task_stop", { id });
+export const taskDismiss = (id: string) => invoke("task_dismiss", { id });

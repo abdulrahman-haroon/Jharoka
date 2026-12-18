@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-task-send"
+description = "Enables the task_send command without any pre-configured scope."
+commands.allow = ["task_send"]
+
+[[permission]]
+identifier = "deny-task-send"
+description = "Denies the task_send command without any pre-configured scope."
+commands.deny = ["task_send"]

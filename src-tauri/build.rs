@@ -63,6 +63,12 @@ fn main() {
         "send_reply",
         "cancel_reply",
         "dismiss_reply",
+        "task_start",
+        "task_list",
+        "task_send",
+        "task_decide",
+        "task_stop",
+        "task_dismiss",
     ])))
     .expect("failed to run tauri-build");
 }

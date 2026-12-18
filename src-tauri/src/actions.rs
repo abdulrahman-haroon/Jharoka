@@ -379,6 +379,10 @@ pub fn stop_agent(pid: u32) -> Result<(), String> {
     if !is_agent_process(pid) {
         return Err("That session is not running any more.".into());
     }
+    kill_tree(pid)
+}
+
+pub fn kill_tree(pid: u32) -> Result<(), String> {
     let pid_text = pid.to_string();
     let mut cmd = command(Path::new(if cfg!(windows) { "taskkill.exe" } else { "kill" }));
     cmd.args(if cfg!(windows) { vec!["/PID", pid_text.as_str(), "/T", "/F"] } else { vec!["-TERM", pid_text.as_str()] }).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
@@ -737,6 +741,30 @@ pub fn agent_available(agent: StartAgent) -> Result<PathBuf, String> {
 
 pub fn start_agent(agent: StartAgent, exe: &Path, dir: &Path, line: &'static str) -> Result<(), String> {
     spawn_in_console(exe, &agent.args(line), dir)
+}
+
+pub fn spawn_claude_task(dir: &Path) -> Result<Child, String> {
+    if !dir.is_dir() {
+        return Err("This project's folder no longer exists.".into());
+    }
+    let mut cmd = command(&claude_exe()?);
+    cmd.args([
+        "-p",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--permission-mode",
+        "default",
+        "--permission-prompt-tool",
+        "stdio",
+    ])
+    .current_dir(dir)
+    .stdin(Stdio::piped())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
+    flags(&mut cmd, CREATE_NO_WINDOW).spawn().map_err(|e| format!("Couldn't start Claude Code: {e}"))
 }
 
 #[derive(Deserialize)]

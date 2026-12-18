@@ -61,6 +61,12 @@
     "allow-shortcuts",
     "allow-send-reply",
     "allow-cancel-reply",
-    "allow-dismiss-reply"
+    "allow-dismiss-reply",
+    "allow-task-start",
+    "allow-task-list",
+    "allow-task-send",
+    "allow-task-decide",
+    "allow-task-stop",
+    "allow-task-dismiss"
   ]
 }

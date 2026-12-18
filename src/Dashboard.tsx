@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { autoCheckEnabled, backgroundTasks, checkUpdate, hookStatus, toggleWidget, useDashboard, type BackgroundTask, type HookStatus, type UpdateInfo } from "./api";
-import { ChartIcon, CheckIcon, InboxIcon, ReportIcon, CompareIcon, PrIcon, ListIcon, FolderIcon, GraphIcon, PinIcon, PulseIcon, RefreshIcon, SlidersIcon, SparkIcon, PlusIcon, SpinIcon } from "./components/Icons";
+import { autoCheckEnabled, backgroundTasks, checkUpdate, hookStatus, taskList, toggleWidget, useDashboard, type AgentTask, type BackgroundTask, type HookStatus, type UpdateInfo } from "./api";
+import { ChartIcon, CheckIcon, InboxIcon, ReportIcon, CompareIcon, PrIcon, ListIcon, FolderIcon, GraphIcon, PinIcon, PulseIcon, RefreshIcon, SlidersIcon, SparkIcon, PlusIcon, SpinIcon, TerminalIcon } from "./components/Icons";
 import { Logo } from "./components/Logo";
 import { SessionsView } from "./views/SessionsView";
 import { ProjectsView } from "./views/ProjectsView";
@@ -17,6 +17,7 @@ import { ReportView } from "./views/ReportView";
 import { ReviewView } from "./views/ReviewView";
 import { CompareView } from "./views/CompareView";
 import { StartView } from "./views/StartView";
+import { WorkspaceView } from "./views/WorkspaceView";
 import { UpdatesCard } from "./components/UpdatesCard";
 import { HomeView } from "./views/HomeView";
 
@@ -26,6 +27,7 @@ const PAGES = [
   { id: "review", group: "Watch", label: "Review", icon: <InboxIcon />, subtitle: "Look at what finished, one session at a time" },
   { id: "sessions", group: "Watch", label: "Sessions", icon: <ListIcon />, subtitle: "Find, organize and hand off your conversations" },
   { id: "recap", group: "Watch", label: "Recap", icon: <CheckIcon size={18} />, subtitle: "What got done on a day, and how long it waited for you" },
+  { id: "work", group: "Build", label: "Workspace", icon: <TerminalIcon size={18} />, subtitle: "Give Claude a task and watch it work, without opening a terminal" },
   { id: "start", group: "Build", label: "New project", icon: <PlusIcon />, subtitle: "Describe an idea; your agent researches, proposes and sets up the repo" },
   { id: "compare", group: "Build", label: "Compare", icon: <CompareIcon />, subtitle: "Give one task to several agents and keep the best result" },
   { id: "projects", group: "Build", label: "Projects", icon: <FolderIcon />, subtitle: "Every agent's work, grouped by project" },
@@ -54,12 +56,20 @@ export default function Dashboard() {
   // Poll faster while an approval counts down or a quick reply is streaming in.
   useEffect(() => setFast(!!data && (data.approvals.length > 0 || data.replies.some((r) => r.status === "running"))), [data]);
   const [tasks, setTasks] = useState<BackgroundTask[]>([]);
+  const [agentTasks, setAgentTasks] = useState<AgentTask[]>([]);
+  const loadAgentTasks = useCallback(() => { taskList().then(setAgentTasks).catch(() => {}); }, []);
   useEffect(() => {
     const tick = () => backgroundTasks().then((t) => setTasks(t ?? [])).catch(() => {});
     tick();
     const t = setInterval(tick, 1500);
     return () => clearInterval(t);
   }, []);
+  useEffect(() => {
+    loadAgentTasks();
+    const t = setInterval(loadAgentTasks, 1000);
+    return () => clearInterval(t);
+  }, [loadAgentTasks]);
+  const taskWaiting = agentTasks.filter((t) => t.status === "waiting").length;
   const [hooks, setHooks] = useState<HookStatus | null>(null);
   const recheck = useCallback(() => { hookStatus().then(setHooks).catch(() => {}); }, []);
   useEffect(recheck, [recheck]);
@@ -109,6 +119,7 @@ export default function Dashboard() {
                 {p.icon}
                 <span className="nav-label">{p.label}</span>
                 {p.id === "live" && needs > 0 && <span className="nav-count">{needs}</span>}
+                {p.id === "work" && taskWaiting > 0 && <span className="nav-count">{taskWaiting}</span>}
               </button>
             ))}
           </div>
@@ -177,6 +188,8 @@ export default function Dashboard() {
             }}
             onSession={setOpenSessionId}
           />
+        ) : page === "work" ? (
+          <WorkspaceView data={data} tasks={agentTasks} onChange={loadAgentTasks} />
         ) : page === "start" ? (
           <StartView />
         ) : page === "github" ? (
