@@ -387,13 +387,30 @@ fn answer_by_voice(app: &AppHandle, heard: &str) -> Option<Result<String, String
     None
 }
 
+fn smart_context(app: &AppHandle) -> crate::smart::Ctx {
+    let state = app.state::<AppState>();
+    let now = jiff::Timestamp::now();
+    let last_result = state.memory.lock().ok().and_then(|m| m.last(now).map(|r| (r.project.clone(), now.duration_since(r.at).as_secs() / 60)));
+    let mut recent: Vec<(String, String)> = state.tasks.list().into_iter().rev().filter_map(|t| t.items.iter().find(|i| i.kind == "you").map(|i| (t.project.clone(), i.text.lines().next().unwrap_or("").to_string()))).collect();
+    if let Ok(rows) = crate::all_sessions(&state) {
+        let mut rows: Vec<&crate::stats::SessionRow> = rows.iter().filter(|r| !r.saved).collect();
+        rows.sort_by(|a, b| b.last_active.cmp(&a.last_active));
+        for r in rows.into_iter().take(40) {
+            if !recent.iter().any(|(p, _)| p.eq_ignore_ascii_case(&r.project)) {
+                recent.push((r.project.clone(), if r.marks.name.is_empty() { r.title.clone() } else { r.marks.name.clone() }));
+            }
+        }
+    }
+    crate::smart::Ctx { screen: state.voice.screen_project(), last_result, recent }
+}
+
 pub fn callbacks(app: &AppHandle) -> Callbacks {
     let executor = app.clone();
     let announcer = app.clone();
     let refiner = app.clone();
     let answerer = app.clone();
     Callbacks {
-        refine: Arc::new(move |text, names| crate::smart::interpret(&refiner, text, names)),
+        refine: Arc::new(move |text, names| crate::smart::interpret(&refiner, text, names, &smart_context(&refiner))),
         execute: Arc::new(move |intent| {
             let app = executor.clone();
             std::thread::spawn(move || {

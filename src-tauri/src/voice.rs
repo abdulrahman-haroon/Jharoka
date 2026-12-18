@@ -480,6 +480,10 @@ impl Voice {
         self.lock().context.auto = on;
     }
 
+    pub fn screen_project(&self) -> Option<String> {
+        self.lock().context.project.clone()
+    }
+
     pub fn set_recent(&self, project: Option<String>) {
         self.lock().context.recent = project;
     }
