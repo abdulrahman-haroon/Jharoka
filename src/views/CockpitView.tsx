@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { projectBranch, sessionHistory, taskDismiss, taskReadAloud, taskSend, taskStart, taskStop, workspaceForgetFolder, type AgentTask, type Dashboard, type Project, type SessionRow } from "../api";
+import { projectBranch, sessionHistory, taskDismiss, taskReadAloud, taskSend, taskSetModel, taskStart, taskStop, workspaceForgetFolder, type AgentTask, type Dashboard, type Project, type SessionRow } from "../api";
 import { providerName } from "../components/Agents";
 import { PlusIcon, SearchIcon } from "../components/Icons";
 import { MODEL_CHOICES, modelName } from "../features/models";
@@ -37,6 +37,7 @@ const RAIL_OPEN = 240;
 const RAIL_CLOSED = 56;
 const LIST_WIDTH = 264;
 const MIN_THREAD = 420;
+const where = (entrypoint: string) => (entrypoint.includes("vscode") ? "VS Code" : entrypoint === "visual-studio" ? "Visual Studio" : "a terminal");
 const STATUS_TEXT: Record<AgentTask["status"], string> = { working: "Working", waiting: "Waiting for you", idle: "Ready", error: "Failed", stopped: "Stopped" };
 
 function readInspector() {
@@ -82,6 +83,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, voice,
   const [error, setError] = useState("");
   const [newProject, setNewProject] = useState(project);
   const [newModel, setNewModel] = useState("");
+  const [modelPick, setModelPick] = useState("");
   const [railOpen, setRailOpen] = useState(() => readStored(RAIL_KEY, "closed") === "open");
   const [railFilter, setRailFilter] = useState("");
   const [inspWidth, setInspWidth] = useState(() => Number(readStored(WIDTH_KEY, String(DEFAULT_INSPECTOR))) || DEFAULT_INSPECTOR);
@@ -105,7 +107,9 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, voice,
 
   const own = useMemo(() => tasks.filter((t) => sameProject(t.project, project)).slice().reverse(), [tasks, project]);
   const taskSessions = new Set(own.map((t) => t.session_id).filter(Boolean));
-  const earlier = history.filter((s) => sameProject(s.project, project) && !taskSessions.has(s.id)).slice(0, 40);
+  const liveElsewhere = (data?.sessions ?? []).filter((s) => sameProject(s.project, project) && (s.state === "working" || s.state === "needs_you") && !taskSessions.has(s.id));
+  const liveIds = new Set(liveElsewhere.map((s) => s.id));
+  const earlier = history.filter((s) => sameProject(s.project, project) && !taskSessions.has(s.id) && !liveIds.has(s.id)).slice(0, 40);
 
   useEffect(() => {
     setError("");
@@ -122,14 +126,19 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, voice,
     let live = true;
     const load = () => sessionHistory().then((rows) => live && setHistory(rows)).catch(() => {});
     load();
-    const t = setInterval(load, 30000);
+    const t = setInterval(load, 8000);
     return () => { live = false; clearInterval(t); };
   }, [project]);
 
+  const selKey = sel.kind === "new" ? "new" : `${sel.kind}:${sel.id}`;
+  useEffect(() => setModelPick(""), [selKey, project]);
   const task = sel.kind === "task" ? tasks.find((t) => t.id === sel.id) ?? null : null;
   const row = sel.kind === "session" ? history.find((s) => s.id === sel.id) ?? null : null;
-  const liveSession = data?.sessions.find((s) => s.id === (task?.session_id ?? row?.id)) ?? null;
-  const title = task ? taskTitle(task) : row ? row.marks.name || row.title || row.last_prompt || "Conversation" : sel.kind === "new" ? "New task" : "";
+  const liveSession = data?.sessions.find((s) => s.id === (task?.session_id ?? (sel.kind === "session" ? sel.id : undefined))) ?? null;
+  const runningElsewhere = sel.kind === "session" && !!liveSession && (liveSession.state === "working" || liveSession.state === "needs_you");
+  const sessionProvider = row?.provider ?? liveSession?.provider ?? null;
+  const sessionTitle = row ? row.marks.name || row.title || row.last_prompt || "Conversation" : liveSession?.title || "Conversation";
+  const title = task ? taskTitle(task) : sel.kind === "session" ? sessionTitle : sel.kind === "new" ? "New task" : "";
   useEffect(() => { onTitle(title); }, [title, onTitle]);
   useEffect(() => () => onTitle(""), [onTitle]);
 
@@ -170,11 +179,20 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, voice,
   };
   const commands = task?.commands.length ? task.commands : own.find((t) => t.commands.length)?.commands ?? tasks.find((t) => t.commands.length)?.commands ?? [];
   const startTask = (name: string, text: string, resume: string | null, images: Parameters<typeof taskStart>[3]) =>
-    taskStart(name, text, resume, images, newModel || null).then((id) => {
+    taskStart(name, text, resume, images, (sel.kind === "new" ? newModel : modelPick) || null).then((id) => {
       onChange();
       if (!sameProject(name, project)) onProject(name);
       setSel({ kind: "task", id });
+      return id;
     });
+  const liveTask = !!task && (task.status === "working" || task.status === "waiting" || task.status === "idle");
+  const pickModel = (id: string) => {
+    if (!id) return;
+    if (liveTask && task) {
+      setError("");
+      taskSetModel(task.id, id).then(onChange).catch((e) => setError(String(e)));
+    } else setModelPick(id);
+  };
   const run = (work: Promise<unknown>) => { setError(""); work.then(onChange).catch((e) => setError(String(e))); };
   const five = data ? claudeFiveHour(data.limits) : null;
   const week = data?.limits.find((l) => l.provider === "claude" && /week/i.test(l.window));
@@ -227,7 +245,15 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, voice,
         </div>
         <div className="ck-list-scroll">
           <h2 className="sh-cap ck-grp">Active</h2>
-          {own.length === 0 && <p className="ck-none sh-s sh-t3">No tasks yet.</p>}
+          {own.length === 0 && liveElsewhere.length === 0 && <p className="ck-none sh-s sh-t3">Nothing is running in this project.</p>}
+          {liveElsewhere.map((s) => (
+            <button key={s.id} type="button" className={`ck-conv ${sel.kind === "session" && sel.id === s.id ? "ck-conv-on" : ""}`} aria-current={sel.kind === "session" && sel.id === s.id ? "true" : undefined} onClick={() => setSel({ kind: "session", id: s.id })}>
+              <span className={`sh-dot sh-${s.state === "needs_you" ? "need" : "work"}`} aria-hidden="true" />
+              <span className="ck-conv-title">{s.title || "Conversation"}</span>
+              <span className="ck-conv-time">{since(s.state_since ?? s.last_active)}</span>
+              <span className="ck-conv-meta">{providerName(s.provider)} · {s.state === "needs_you" ? "waiting for you" : "working"} in {where(s.entrypoint)}</span>
+            </button>
+          ))}
           {own.map((t) => (
             <button key={t.id} type="button" className={`ck-conv ${sel.kind === "task" && sel.id === t.id ? "ck-conv-on" : ""}`} aria-current={sel.kind === "task" && sel.id === t.id ? "true" : undefined} onClick={() => setSel({ kind: "task", id: t.id })}>
               <span className={`sh-dot sh-${taskTone(t.status)}`} aria-hidden="true" />
@@ -263,10 +289,11 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, voice,
         <header className="ck-head">
           <h2 className="ck-title" title={title}>{title}</h2>
           {task && <span className={`ck-state ck-state-${taskTone(task.status)} sh-s`}><span className={`sh-dot sh-${taskTone(task.status)}`} aria-hidden="true" />{STATUS_TEXT[task.status]}</span>}
-          {row && <span className="ck-state sh-s sh-t3">Read only{resumable ? " · reply to continue it" : ""}</span>}
+          {sel.kind === "session" && runningElsewhere && liveSession && <span className="ck-state ck-state-work sh-s"><span className="sh-dot sh-work" aria-hidden="true" />{liveSession.state === "needs_you" ? "Waiting for you" : "Working"} in {where(liveSession.entrypoint)} · live view</span>}
+          {row && !runningElsewhere && <span className="ck-state sh-s sh-t3">Read only{resumable ? " · reply to continue it" : ""}</span>}
           <span className="sh-grow" />
           {task && <span className="sh-s sh-t3 ck-meta">{modelName(task.model)}{task.context_pct != null ? ` · ${task.context_pct}% context` : ""} · {duration(Date.now() - Date.parse(task.started))}</span>}
-          {row && <span className="sh-s sh-t3 ck-meta">{providerName(row.provider)}{row.model ? ` · ${row.model}` : ""}</span>}
+          {sel.kind === "session" && sessionProvider && <span className="sh-s sh-t3 ck-meta">{providerName(sessionProvider)}{(row?.model ?? liveSession?.model) ? ` · ${modelName(row?.model ?? liveSession?.model ?? "")}` : ""}{liveSession?.context_pct != null ? ` · ${liveSession.context_pct}% context` : ""}</span>}
           {task && !live && <button type="button" className="sh-btn sh-ghost" onClick={() => run(taskDismiss(task.id).then(() => setSel({ kind: "new" })))}>Dismiss</button>}
           <button type="button" className={`sh-icon-btn ck-insp-toggle ${inspector ? "ck-insp-toggle-on" : ""}`} onClick={toggleInspector} aria-pressed={inspector} aria-label={inspector ? "Hide inspector" : "Show inspector"} title={inspector ? "Hide inspector" : "Show inspector"}>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5" /><path d="M15 4v16" /></svg>
@@ -298,20 +325,21 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, voice,
           </div>
         )}
         {task && <TaskThread t={task} onChange={onChange} onError={setError} />}
-        {row && <SessionThread id={row.id} provider={row.provider} />}
-        {sel.kind === "session" && !row && <div className="ck-feed"><p className="sh-s sh-t3 ck-center">Loading…</p></div>}
+        {sel.kind === "session" && sessionProvider && <SessionThread id={sel.id} provider={sessionProvider} running={runningElsewhere} />}
+        {sel.kind === "session" && !sessionProvider && <div className="ck-feed"><p className="sh-s sh-t3 ck-center">Loading…</p></div>}
         {sel.kind === "task" && !task && <div className="ck-feed"><p className="sh-s sh-t3 ck-center">Opening the task…</p></div>}
 
         {error && <p className="sh-error ck-err" role="alert">{error}<button type="button" className="sh-link" onClick={() => setError("")}>Dismiss</button></p>}
 
         <div className="ck-compose-wrap">
           {sel.kind === "new" && (
-            <Composer key={`new-${project}`} label="The task" placeholder={newProject ? `Ask Claude in ${newProject} to …` : "Add a project first"} canSend={!!newProject} working={false} commands={commands} voice={voice} sendLabel="Start" autoFocus onError={setError}
+            <Composer key={`new-${project}`} imageKey="new" label="The task" placeholder={newProject ? `Ask Claude in ${newProject} to …` : "Add a project first"} canSend={!!newProject} working={false} commands={commands} voice={voice} sendLabel="Start" autoFocus onError={setError}
               onSend={(text, images) => startTask(newProject, text, null, images)} />
           )}
-          {task && <SessionStrip task={task} />}
+          {task && <SessionStrip model={task.model} picked={liveTask ? "" : modelPick} context={task.context_pct} contextTokens={task.context_tokens} mode={task.details.permission_mode} applies={liveTask ? "now" : "next"} onPick={pickModel} />}
+          {row && resumable && !runningElsewhere && <SessionStrip model={row.model} picked={modelPick} context={liveSession?.context_pct ?? null} contextTokens={null} mode="default" applies="next" onPick={pickModel} />}
           {task && (
-            <Composer key={task.id} label="Your next message" voice={voice} commands={commands} onError={setError}
+            <Composer key={task.id} imageKey={task.id} label="Your next message" voice={voice} commands={commands} onError={setError}
               placeholder={task.status === "idle" ? "Reply, or give the next step" : task.status === "waiting" ? "Claude is waiting for your answer above" : live ? "Claude is working. Stop it to change course." : task.session_id ? "Continue this conversation" : "This task can't be continued"}
               canSend={task.status === "idle" || ((task.status === "error" || task.status === "stopped") && !!task.session_id)}
               working={!!live}
@@ -319,8 +347,9 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, voice,
               onReadAloud={task.items.some((i) => i.kind === "agent") ? () => run(taskReadAloud(task.id)) : undefined}
               onSend={(text, images) => (task.status === "idle" ? taskSend(task.id, text, images).then(onChange) : startTask(task.project, text, task.session_id, images))} />
           )}
-          {row && (resumable
-            ? <Composer key={row.id} label="Continue this conversation" placeholder="Continue this conversation with Claude" canSend working={false} commands={commands} voice={voice} sendLabel="Continue" onError={setError}
+          {sel.kind === "session" && runningElsewhere && liveSession && <p className="ck-readonly sh-s sh-t3">This conversation is running in {where(liveSession.entrypoint)} right now, so Jharoka shows it live and can't send to it. You can continue it here once it finishes.</p>}
+          {row && !runningElsewhere && (resumable
+            ? <Composer key={row.id} imageKey={`row:${row.id}`} label="Continue this conversation" placeholder="Continue this conversation with Claude" canSend working={false} commands={commands} voice={voice} sendLabel="Continue" onError={setError}
                 onSend={(text, images) => startTask(project, text, row.id, images)} />
             : <p className="ck-readonly sh-s sh-t3">{row.saved ? "Only a saved copy of this conversation is left, so it can't be continued." : `${providerName(row.provider)} conversations can be read here but only Claude Code ones can be continued.`}</p>)}
         </div>
@@ -329,7 +358,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, voice,
       {inspector && (
         <>
           <div className="ck-resizer" role="separator" aria-orientation="vertical" aria-label="Resize the inspector" aria-valuenow={insp} aria-valuemin={MIN_INSPECTOR} aria-valuemax={maxInspector} tabIndex={0} onPointerDown={dragInspector} onKeyDown={nudgeInspector} onDoubleClick={() => setWide((w) => !w)} style={{ right: insp - 3 }} />
-          <Inspector project={project} task={task} row={row} live={liveSession} wide={wide} onWide={() => setWide((w) => !w)} onClose={toggleInspector} />
+          <Inspector project={project} task={task} row={row} live={liveSession} wide={wide} picked={liveTask ? "" : modelPick} canSwitchNow={liveTask} onPickModel={pickModel} onWide={() => setWide((w) => !w)} onClose={toggleInspector} />
         </>
       )}
     </div>

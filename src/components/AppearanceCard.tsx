@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { getMode, getScheme, SCHEMES, setMode, setScheme, type Mode, type SchemeId } from "../theme";
+import { getMode, getReduceMotion, getScheme, SCHEMES, setMode, setReduceMotion, setScheme, type Mode, type SchemeId } from "../theme";
 import { CheckIcon } from "./Icons";
 
 const MODES: [Mode, string][] = [["system", "System"], ["light", "Light"], ["dark", "Dark"]];
@@ -7,6 +7,7 @@ const MODES: [Mode, string][] = [["system", "System"], ["light", "Light"], ["dar
 export function AppearanceCard() {
   const [scheme, setSchemeState] = useState<SchemeId>(getScheme);
   const [mode, setModeState] = useState<Mode>(getMode);
+  const [still, setStill] = useState(getReduceMotion);
 
   return (
     <section className="card">
@@ -30,6 +31,14 @@ export function AppearanceCard() {
               </button>
             ))}
           </div>
+        </div>
+        <div>
+          <span className="field-label">Motion</span>
+          <label className="check-row">
+            <input type="checkbox" checked={still} onChange={(e) => { setReduceMotion(e.target.checked); setStill(e.target.checked); }} />
+            Turn animations off
+          </label>
+          <span className="field-hint">Jharoka's animations follow this setting only. They don't depend on Windows' animation effects.</span>
         </div>
       </div>
     </section>

@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Attachment } from "../../api";
 import { AttachmentList, IMAGE_TYPES, MAX_ATTACHMENTS, useAttachments, useImageDrop } from "../Attachments";
 import { StopIcon, VolumeIcon } from "../Icons";
+import { rememberImages } from "../../features/sentImages";
 import { Level, MicButton, hotkeyLabel, type VoiceInfo } from "../../features/voice";
 
 type Props = {
@@ -11,6 +12,7 @@ type Props = {
   commands: string[];
   voice: VoiceInfo;
   label: string;
+  imageKey: string;
   sendLabel?: string;
   autoFocus?: boolean;
   onSend: (text: string, images: Attachment[]) => Promise<unknown>;
@@ -21,7 +23,7 @@ type Props = {
 
 const MAX_HEIGHT = 220;
 
-export function Composer({ placeholder, canSend, working, commands, voice, label, sendLabel = "Send", autoFocus, onSend, onStop, onReadAloud, onError }: Props) {
+export function Composer({ placeholder, canSend, working, commands, voice, label, imageKey, sendLabel = "Send", autoFocus, onSend, onStop, onReadAloud, onError }: Props) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [menuAt, setMenuAt] = useState(0);
@@ -51,8 +53,9 @@ export function Composer({ placeholder, canSend, working, commands, voice, label
     const words = text.trim();
     if (!words || busy || !canSend) return;
     setBusy(true);
+    const previews = attachments.items.map((i) => ({ src: i.preview, name: i.name }));
     onSend(words, attachments.payload)
-      .then(() => { setText(""); attachments.clear(); })
+      .then((result) => { rememberImages(typeof result === "string" ? result : imageKey, words, previews); setText(""); attachments.clear(); })
       .catch((e) => onError(String(e)))
       .finally(() => setBusy(false));
   };

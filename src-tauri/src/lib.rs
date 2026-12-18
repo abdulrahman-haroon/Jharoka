@@ -893,10 +893,9 @@ async fn tts_voices(app: AppHandle) -> Result<Vec<String>, String> {
 }
 
 #[tauri::command]
-fn tts_test(state: TauriState<'_, AppState>, speak: settings::SpeakSettings) -> Result<(), String> {
+async fn tts_test(app: AppHandle, speak: settings::SpeakSettings) -> Result<(), String> {
     settings::validate_speak(&speak)?;
-    state.tts.speak("This is how Jharoka sounds.", &speak, &state.piper);
-    Ok(())
+    blocking(app, move |state| state.tts.speak_checked("This is how Jharoka sounds.", &speak, &state.piper)).await
 }
 
 #[tauri::command]
@@ -1936,28 +1935,47 @@ fn rect_cover(cx: f32, cy: f32, x0: f32, y0: f32, x1: f32, y1: f32, r: f32) -> f
     (0.5 - sd).clamp(0.0, 1.0)
 }
 
+const ORBIT_TILT_DEG: f32 = -28.0;
+const ORBIT_A: f32 = 11.4;
+const ORBIT_B: f32 = 4.5;
+const ORBIT_HALF_WIDTH: f32 = 1.2;
+
+fn orbit_cover(x: f32, y: f32) -> (f32, f32) {
+    let theta = ORBIT_TILT_DEG.to_radians();
+    let (dx, dy) = (x - 16.0, y - 16.0);
+    let xr = dx * theta.cos() + dy * theta.sin();
+    let yr = -dx * theta.sin() + dy * theta.cos();
+    let f = (xr / ORBIT_A).powi(2) + (yr / ORBIT_B).powi(2);
+    let g = ((xr / (ORBIT_A * ORBIT_A)).powi(2) + (yr / (ORBIT_B * ORBIT_B)).powi(2)).sqrt().max(1e-6);
+    let cover = (ORBIT_HALF_WIDTH + 0.5 - ((f - 1.0) / (2.0 * g)).abs()).clamp(0.0, 1.0);
+    if yr > 0.0 { (0.0, cover) } else { (cover, 0.0) }
+}
+
 fn tray_icon(light: [u8; 3], badge: bool) -> Image<'static> {
     const N: usize = 32;
-    const BG: [u8; 3] = [0x15, 0x1a, 0x23];
-    const PAPER: [u8; 3] = [0xee, 0xf2, 0xf7];
-    const QUIET_PANE: [u8; 3] = [0x9a, 0x97, 0x90];
-    const DOT: [u8; 3] = [0x34, 0xd3, 0x99];
+    const BG: [f32; 3] = [13.0, 23.0, 31.0];
+    const RING: [f32; 3] = [79.0, 224.0, 208.0];
+    const SATELLITE: [f32; 3] = [255.0, 211.0, 122.0];
+    const SATELLITE_AT: (f32, f32) = (23.6, 9.0);
+    const DOT: [f32; 3] = [52.0, 211.0, 153.0];
     const DOT_AT: (f32, f32) = (25.5, 6.5);
     let mut px = Vec::with_capacity(N * N * 4);
     for y in 0..N {
         for x in 0..N {
             let (cx, cy) = (x as f32 + 0.5, y as f32 + 0.5);
             let tile = rect_cover(cx, cy, 0.0, 0.0, 32.0, 32.0, 8.0);
-            let window = rect_cover(cx, cy, 4.0, 8.0, 23.0, 24.0, 3.0).max(rect_cover(cx, cy, 3.0, 26.0, 29.0, 28.5, 1.2));
-            let status = rect_cover(cx, cy, 6.5, 10.5, 12.5, 21.5, 1.2);
-            let quiet = rect_cover(cx, cy, 14.5, 10.5, 20.5, 15.5, 1.2).max(rect_cover(cx, cy, 14.5, 16.5, 20.5, 21.5, 1.2));
+            let (back, front) = orbit_cover(cx, cy);
+            let core = (5.8 - (cx - 16.0).hypot(cy - 16.0) + 0.5).clamp(0.0, 1.0);
+            let satellite = (2.3 - (cx - SATELLITE_AT.0).hypot(cy - SATELLITE_AT.1) + 0.5).clamp(0.0, 1.0);
             let d = (cx - DOT_AT.0).hypot(cy - DOT_AT.1);
             let (dot, gap) = if badge { ((5.5 - d).clamp(0.0, 1.0), (7.5 - d).clamp(0.0, 1.0)) } else { (0.0, 0.0) };
             let c = |i: usize| {
-                let base = BG[i] as f32 * (1.0 - window) + PAPER[i] as f32 * window;
-                let base = base * (1.0 - quiet) + QUIET_PANE[i] as f32 * quiet;
-                let base = base * (1.0 - status) + light[i] as f32 * status;
-                (base * (1.0 - dot) + DOT[i] as f32 * dot) as u8
+                let mut v = BG[i];
+                v = v * (1.0 - back * 0.6) + RING[i] * back * 0.6;
+                v = v * (1.0 - core) + light[i] as f32 * core;
+                v = v * (1.0 - front) + RING[i] * front;
+                v = v * (1.0 - satellite) + SATELLITE[i] * satellite;
+                (v * (1.0 - dot) + DOT[i] * dot) as u8
             };
             px.extend_from_slice(&[c(0), c(1), c(2), ((tile * (1.0 - gap)).max(dot) * 255.0) as u8]);
         }
@@ -2388,24 +2406,34 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tray_icon_is_a_window_with_a_status_pane() {
+    fn tray_icon_is_an_orbit_with_the_status_as_its_core() {
         let px = tray_icon(WORKING, false).rgba().to_vec();
         let at = |x: usize, y: usize| &px[(y * 32 + x) * 4..(y * 32 + x) * 4 + 4];
-        assert_eq!(at(0, 0)[3], 0); // rounded corner is transparent
-        assert_eq!(at(16, 2)[3], 255); // inside the square
-        assert_eq!(&at(9, 16)[..3], &WORKING); // the status pane
-        assert_eq!(&at(17, 13)[..3], &[0x9a, 0x97, 0x90]); // a quiet pane
-        assert_eq!(&at(16, 27)[..3], &[0xee, 0xf2, 0xf7]); // the ledge
-        assert_eq!(&at(25, 6)[..3], &[0x15, 0x1a, 0x23]); // no badge: plain tile there
+        assert_eq!(at(0, 0)[3], 0);
+        assert_eq!(at(16, 2)[3], 255);
+        assert_eq!(&at(16, 16)[..3], &WORKING);
+        assert_eq!(&at(24, 9)[..3], &[255, 211, 122]);
+        let ring = (0..32).flat_map(|y| (0..32).map(move |x| (x, y))).filter(|&(x, y)| matches!(at(x, y), [r, g, b, 255] if (*r as i32 - 79).abs() < 12 && (*g as i32 - 224).abs() < 12 && (*b as i32 - 208).abs() < 12)).count();
+        assert!(ring > 15, "the orbit ring is drawn: {ring}");
+        assert_eq!(&at(25, 6)[..3], &[13, 23, 31]);
+    }
+
+    #[test]
+    fn each_status_colours_only_the_core() {
+        for light in [QUIET, WORKING, NEEDS_YOU] {
+            let px = tray_icon(light, false).rgba().to_vec();
+            assert_eq!(&px[(16 * 32 + 16) * 4..(16 * 32 + 16) * 4 + 3], &light);
+        }
+        assert_ne!(tray_icon(QUIET, false).rgba(), tray_icon(NEEDS_YOU, false).rgba());
     }
 
     #[test]
     fn unchecked_badge_is_a_green_dot_cut_into_the_corner() {
         let px = tray_icon(QUIET, true).rgba().to_vec();
         let at = |x: usize, y: usize| &px[(y * 32 + x) * 4..(y * 32 + x) * 4 + 4];
-        assert_eq!(at(25, 6), &[0x34, 0xd3, 0x99, 255]); // the dot
-        assert_eq!(at(19, 6)[3], 0); // transparent gap between dot and tile
-        assert_eq!(&at(9, 16)[..3], &QUIET); // the status pane is untouched
+        assert_eq!(at(25, 6), &[0x34, 0xd3, 0x99, 255]);
+        assert_eq!(at(19, 6)[3], 0);
+        assert_eq!(&at(16, 16)[..3], &QUIET);
     }
 
     #[test]

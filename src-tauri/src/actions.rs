@@ -635,10 +635,22 @@ pub fn installed_voices() -> Vec<String> {
     Vec::new()
 }
 
-fn exec_with_input(mut cmd: Command, input: &str, timeout: std::time::Duration) -> Result<(bool, String), String> {
-    cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+pub struct Finished {
+    pub ok: bool,
+    pub code: Option<i32>,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+fn exec_with_input(mut cmd: Command, input: &str, timeout: std::time::Duration) -> Result<Finished, String> {
+    cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = flags(&mut cmd, CREATE_NO_WINDOW).spawn().map_err(|e| e.to_string())?;
-    let (mut stdin, mut stdout) = (child.stdin.take().ok_or("no stdin")?, child.stdout.take().ok_or("no stdout")?);
+    let (mut stdin, mut stdout, mut stderr) = (child.stdin.take().ok_or("no stdin")?, child.stdout.take().ok_or("no stdout")?, child.stderr.take().ok_or("no stderr")?);
+    let errors = std::thread::spawn(move || {
+        let mut text = String::new();
+        let _ = (&mut stderr).take(8 * 1024).read_to_string(&mut text);
+        text
+    });
     let input = input.to_string();
     std::thread::spawn(move || {
         let _ = stdin.write_all(input.as_bytes());
@@ -660,10 +672,10 @@ fn exec_with_input(mut cmd: Command, input: &str, timeout: std::time::Duration) 
         }
         std::thread::sleep(std::time::Duration::from_millis(40));
     };
-    Ok((status.success(), reader.join().unwrap_or_default()))
+    Ok(Finished { ok: status.success(), code: status.code(), stdout: reader.join().unwrap_or_default(), stderr: errors.join().unwrap_or_default() })
 }
 
-pub fn run_with_input(exe: &Path, args: &[&str], dir: &Path, input: &str, timeout: std::time::Duration) -> Result<(bool, String), String> {
+pub fn run_with_input(exe: &Path, args: &[&str], dir: &Path, input: &str, timeout: std::time::Duration) -> Result<Finished, String> {
     let mut cmd = command(exe);
     cmd.args(args).current_dir(dir);
     exec_with_input(cmd, input, timeout)
@@ -705,7 +717,7 @@ pub fn claude_oneshot(system: &str, input: &str, timeout: std::time::Duration) -
         system,
     ])
     .current_dir(std::env::temp_dir());
-    let (_, output) = exec_with_input(cmd, input, timeout).map_err(|e| if e.contains("in time") { "Claude didn't answer in time.".to_string() } else { format!("Couldn't start Claude Code: {e}") })?;
+    let output = exec_with_input(cmd, input, timeout).map(|f| f.stdout).map_err(|e| if e.contains("in time") { "Claude didn't answer in time.".to_string() } else { format!("Couldn't start Claude Code: {e}") })?;
     let value: serde_json::Value = serde_json::from_str(&output).map_err(|_| "Claude's answer couldn't be read.".to_string())?;
     if value["is_error"] == true {
         return Err("Claude reported an error.".into());

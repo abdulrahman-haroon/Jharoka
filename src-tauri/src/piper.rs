@@ -84,6 +84,7 @@ pub struct Status {
 struct Progress {
     installing: Option<Installing>,
     error: String,
+    failure: String,
 }
 
 #[derive(Clone)]
@@ -132,6 +133,13 @@ fn extract_engine(zip_path: &Path, into: &Path) -> Result<usize, String> {
     Ok(written)
 }
 
+pub fn failure_text(code: Option<i32>, stderr: &str) -> String {
+    let tail: Vec<&str> = stderr.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let last: String = tail.iter().rev().take(3).rev().copied().collect::<Vec<_>>().join(" | ").chars().take(300).collect();
+    let how = code.map_or("was stopped".to_string(), |c| format!("exited with code {c}"));
+    if last.is_empty() { format!("The voice engine {how} and gave no reason.") } else { format!("The voice engine {how}: {last}") }
+}
+
 pub fn length_scale(rate: i32) -> f32 {
     (BASE_LENGTH_SCALE - rate.clamp(-10, 10) as f32 * SPEED_STEP).clamp(0.5, 1.6)
 }
@@ -170,7 +178,7 @@ impl Piper {
             engine: self.engine_dir().join(ENGINE_EXE).is_file(),
             voices: VOICES.iter().map(|v| VoiceStatus { id: v.id, label: v.label, installed: self.voice_ready(v) }).collect(),
             installing: progress.as_ref().ok().and_then(|p| p.installing.clone()),
-            error: progress.as_ref().map(|p| p.error.clone()).unwrap_or_default(),
+            error: progress.as_ref().map(|p| if p.error.is_empty() { p.failure.clone() } else { p.error.clone() }).unwrap_or_default(),
         }
     }
 
@@ -244,10 +252,16 @@ impl Piper {
         let data = engine.join(DATA_DIR).to_string_lossy().into_owned();
         let output = wav.to_string_lossy().into_owned();
         let args = ["--model", &model, "--config", &config, "--espeak_data", &data, "--output_file", &output, "--length_scale", &scale];
-        let (ok, _) = actions::run_with_input(&engine.join(ENGINE_EXE), &args, &engine, &format!("{}\n", text.replace('\n', " ")), SYNTH_TIMEOUT)?;
-        if !ok || !wav.is_file() {
+        let outcome = actions::run_with_input(&engine.join(ENGINE_EXE), &args, &engine, &format!("{}\n", text.replace('\n', " ")), SYNTH_TIMEOUT);
+        let failure = match &outcome {
+            Err(e) => Some(format!("The voice engine couldn't start: {e}")),
+            Ok(done) if !done.ok || !wav.is_file() => Some(failure_text(done.code, &done.stderr)),
+            Ok(_) => None,
+        };
+        self.set(|p| p.failure = failure.clone().unwrap_or_default());
+        if let Some(message) = failure {
             let _ = std::fs::remove_file(&wav);
-            return Err("The voice engine couldn't speak that.".into());
+            return Err(message);
         }
         Ok(wav)
     }
@@ -334,6 +348,14 @@ mod tests {
         std::fs::write(&archive, b"not a zip").unwrap();
         assert!(extract_engine(&archive, &dir.join("three")).is_err());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_failure_names_the_exit_code_and_the_last_lines_of_the_engine() {
+        assert_eq!(failure_text(Some(1), "loading\n\nerror: no such file\nabort"), "The voice engine exited with code 1: loading | error: no such file | abort");
+        assert_eq!(failure_text(None, ""), "The voice engine was stopped and gave no reason.");
+        assert_eq!(failure_text(Some(-1073741515), "  \n"), "The voice engine exited with code -1073741515 and gave no reason.");
+        assert!(failure_text(Some(1), &"x".repeat(5000)).chars().count() < 400);
     }
 
     #[test]

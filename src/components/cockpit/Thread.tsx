@@ -1,6 +1,9 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { readSession, taskAnswer, taskDecide, type AgentTask, type Message, type Provider, type Question, type TaskItem, type TaskRequest } from "../../api";
 import { providerName } from "../Agents";
+import { Markdown } from "../../features/Markdown";
+import { imagesFor, splitAttached } from "../../features/sentImages";
+import { useLightbox } from "../Lightbox";
 import { toolLine } from "../../features/tools";
 
 type Block = { kind: "you"; text: string } | { kind: "agent"; text: string; steps: string[] } | { kind: "note"; text: string };
@@ -19,14 +22,7 @@ function blocks(items: TaskItem[]): Block[] {
 }
 
 export function Prose({ text }: { text: string }) {
-  const parts = text.split(/```[^\n]*\n?/);
-  return (
-    <div className="ck-prose">
-      {parts.map((part, i) => (i % 2 === 1
-        ? <pre key={i} className="ck-code">{part.replace(/\n$/, "")}</pre>
-        : part.trim() && <p key={i}>{part.trim()}</p>))}
-    </div>
-  );
+  return <Markdown text={text} />;
 }
 
 function Who({ name }: { name: string }) {
@@ -146,12 +142,32 @@ export function QuestionCard({ taskId, r, onDone, onError }: { taskId: string; r
   );
 }
 
+function YouBubble({ taskId, text, onOpen }: { taskId: string; text: string; onOpen: (src: string, alt: string) => void }) {
+  const { body, count } = splitAttached(text);
+  const shown = imagesFor(taskId, body);
+  return (
+    <div className="ck-you">
+      {body}
+      {count > 0 && shown.length === 0 && <div className="ck-you-note sh-s sh-t3">{count} image{count === 1 ? "" : "s"} attached</div>}
+      {shown.length > 0 && (
+        <ul className="ck-you-images" aria-label="Attached images">
+          {shown.map((img, i) => (
+            <li key={i}><button type="button" className="attach-open" onClick={() => onOpen(img.src, img.name)} aria-label={`View ${img.name} full size`} title="Click to enlarge"><img src={img.src} alt={img.name} /></button></li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 export function TaskThread({ t, onChange, onError }: { t: AgentTask; onChange: () => void; onError: (m: string) => void }) {
   const list = blocks(t.items);
+  const lightbox = useLightbox();
   return (
     <Feed follow={`${t.items.length}:${t.pending.length}:${t.status}`}>
+      {lightbox.node}
       {list.map((b, i) => (b.kind === "you"
-        ? <div key={i} className="ck-you">{b.text}</div>
+        ? <YouBubble key={i} taskId={t.id} text={b.text} onOpen={lightbox.open} />
         : b.kind === "note"
           ? <div key={i} className="ck-note sh-s sh-t3"><span>{b.text}</span></div>
           : (
@@ -170,16 +186,20 @@ export function TaskThread({ t, onChange, onError }: { t: AgentTask; onChange: (
   );
 }
 
-export function SessionThread({ id, provider }: { id: string; provider: Provider }) {
+const LIVE_REFRESH_MS = 3000;
+
+export function SessionThread({ id, provider, running }: { id: string; provider: Provider; running: boolean }) {
   const [data, setData] = useState<{ messages: Message[]; hidden: number } | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
-    let live = true;
+    let alive = true;
     setData(null);
     setError("");
-    readSession(id).then((d) => live && setData(d)).catch((e) => live && setError(String(e)));
-    return () => { live = false; };
-  }, [id]);
+    const load = () => readSession(id).then((d) => alive && setData(d)).catch((e) => alive && setError(String(e)));
+    load();
+    const timer = running ? setInterval(load, LIVE_REFRESH_MS) : undefined;
+    return () => { alive = false; if (timer) clearInterval(timer); };
+  }, [id, running]);
   return (
     <Feed follow={data}>
       {error && <p className="sh-error" role="alert">{error}</p>}

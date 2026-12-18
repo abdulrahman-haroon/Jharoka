@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from "react";
 import type { Attachment } from "../api";
 import { CloseIcon } from "./Icons";
+import { useLightbox } from "./Lightbox";
 
 const MAX_IMAGES = 4;
 const MAX_BYTES = 5 * 1024 * 1024;
@@ -68,13 +69,17 @@ export function AttachmentBar({ attachments, disabled }: Props) {
 
 export function AttachmentList({ attachments }: { attachments: ReturnType<typeof useAttachments> }) {
   const { items, problem, remove } = attachments;
+  const lightbox = useLightbox();
   return (
     <>
+      {lightbox.node}
       {items.length > 0 && (
         <ul className="attach-list">
           {items.map((item, i) => (
             <li key={i}>
-              <img src={item.preview} alt={item.name} />
+              <button type="button" className="attach-open" onClick={() => lightbox.open(item.preview, item.name)} aria-label={`View ${item.name} full size`} title="Click to enlarge">
+                <img src={item.preview} alt={item.name} />
+              </button>
               <button type="button" className="attach-remove" aria-label={`Remove ${item.name}`} onClick={() => remove(i)}><CloseIcon size={12} /></button>
             </li>
           ))}

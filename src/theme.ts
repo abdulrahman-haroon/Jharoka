@@ -13,6 +13,7 @@ export const SCHEMES: { id: SchemeId; label: string; swatch: string }[] = [
 
 const SCHEME_KEY = "agentpulse.scheme";
 const MODE_KEY = "agentpulse.mode";
+const MOTION_KEY = "agentpulse.reduceMotion";
 
 function read(key: string): string | null {
   try {
@@ -34,8 +35,24 @@ export function getMode(): Mode {
 
 const dark = () => window.matchMedia("(prefers-color-scheme: dark)");
 
+export function getReduceMotion(): boolean {
+  return read(MOTION_KEY) === "on";
+}
+
+export function setReduceMotion(on: boolean) {
+  try {
+    if (on) localStorage.setItem(MOTION_KEY, "on");
+    else localStorage.removeItem(MOTION_KEY);
+  } catch {
+    return;
+  } finally {
+    applyTheme();
+  }
+}
+
 export function applyTheme() {
   const root = document.documentElement;
+  root.dataset.motion = getReduceMotion() ? "reduced" : "full";
   const mode = getMode();
   root.dataset.scheme = getScheme();
   root.dataset.mode = mode === "system" ? (dark().matches ? "dark" : "light") : mode;
@@ -66,6 +83,6 @@ export function watchTheme() {
   applyTheme();
   dark().addEventListener("change", applyTheme);
   window.addEventListener("storage", (e) => {
-    if (e.key === SCHEME_KEY || e.key === MODE_KEY) applyTheme();
+    if (e.key === SCHEME_KEY || e.key === MODE_KEY || e.key === MOTION_KEY) applyTheme();
   });
 }

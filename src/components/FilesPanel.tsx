@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { projectFile, projectTree, type FileEntry, type FileView } from "../api";
 import { FolderIcon } from "./Icons";
+import { useLightbox } from "./Lightbox";
 
 const size = (n: number) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`);
 const join = (dir: string, name: string) => (dir ? `${dir}/${name}` : name);
@@ -11,6 +12,7 @@ export function FilesPanel({ project, focusView = false }: { project: string; fo
   const [file, setFile] = useState<FileView | null>(null);
   const [error, setError] = useState("");
   const [wrap, setWrap] = useState(false);
+  const lightbox = useLightbox();
 
   useEffect(() => { setDir(""); setFile(null); }, [project]);
   useEffect(() => {
@@ -32,6 +34,7 @@ export function FilesPanel({ project, focusView = false }: { project: string; fo
 
   return (
     <div className={`files ${reading ? "files-reading" : ""}`}>
+      {lightbox.node}
       <div className="files-bar">
         {reading ? (
           <>
@@ -65,7 +68,9 @@ export function FilesPanel({ project, focusView = false }: { project: string; fo
           {!file && <p className="muted">Pick a file to read it. This is read-only. Secrets such as .env files and keys are never shown.</p>}
           {file?.image && (
             <figure className="files-image">
-              <img src={`data:${file.image.media_type};base64,${file.image.data}`} alt={file.path} />
+              <button type="button" className="attach-open files-image-open" onClick={() => lightbox.open(`data:${file.image!.media_type};base64,${file.image!.data}`, file.path)} aria-label={`View ${file.path} full size`} title="Click to enlarge">
+                <img src={`data:${file.image.media_type};base64,${file.image.data}`} alt={file.path} />
+              </button>
               <figcaption className="field-hint">{file.path}</figcaption>
             </figure>
           )}

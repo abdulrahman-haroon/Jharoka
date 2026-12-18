@@ -69,6 +69,26 @@ impl Tts {
         }
     }
 
+    pub fn speak_checked(&self, text: &str, settings: &SpeakSettings, piper: &Piper) -> Result<(), String> {
+        let spoken = sanitize(text);
+        if spoken.is_empty() {
+            return Ok(());
+        }
+        self.stop();
+        if settings.engine != "piper" {
+            return actions::spawn_speech(&spoken, &settings.voice, settings.rate).map(|child| self.track(child, None));
+        }
+        if !piper.ready(&settings.piper_voice) {
+            return Err("That natural voice isn't downloaded yet. Download it first.".into());
+        }
+        let wav = piper.synthesize(&settings.piper_voice, &spoken, settings.rate)?;
+        let child = actions::play_wav(&wav).inspect_err(|_| {
+            let _ = std::fs::remove_file(&wav);
+        })?;
+        self.track(child, Some(wav));
+        Ok(())
+    }
+
     pub fn speak(&self, text: &str, settings: &SpeakSettings, piper: &Piper) {
         let spoken = sanitize(text);
         if spoken.is_empty() {

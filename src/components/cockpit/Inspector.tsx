@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import { sessionDiff, taskChanges, taskSetModel, type AgentTask, type Changes, type Session, type SessionRow } from "../../api";
-import { MODEL_CHOICES, choiceFor, modelName } from "../../features/models";
+import { sessionDiff, taskChanges, type AgentTask, type Changes, type Session, type SessionRow } from "../../api";
+import { modelName } from "../../features/models";
+import { ModelSelect } from "./ModelSelect";
 import { Diff } from "../Diff";
 import { FilesPanel } from "../FilesPanel";
 import { CheckIcon, CloseIcon } from "../Icons";
@@ -124,31 +125,19 @@ function List({ items, empty }: { items: string[]; empty: string }) {
   return <ul className="ck-sess-list">{items.map((i) => <li key={i} title={i}>{i}</li>)}</ul>;
 }
 
-function SessionTab({ task, row, live }: { task: AgentTask | null; row: SessionRow | null; live: Session | null }) {
-  const [error, setError] = useState("");
+function SessionTab({ task, row, live, picked, canSwitchNow, onPickModel }: { task: AgentTask | null; row: SessionRow | null; live: Session | null; picked: string; canSwitchNow: boolean; onPickModel: (id: string) => void }) {
   if (!task && !row) return <p className="ck-insp-empty sh-s sh-t3">Pick a task or conversation to see its session details.</p>;
   const model = task?.model ?? row?.model ?? "";
   const pct = task?.context_pct ?? live?.context_pct ?? null;
   const d = task?.details;
-  const change = (id: string) => {
-    if (!task || !id) return;
-    setError("");
-    taskSetModel(task.id, id).catch((e) => setError(String(e)));
-  };
   return (
     <div className="ck-session">
-      {error && <p className="sh-error" role="alert">{error}</p>}
       <dl className="ck-sess">
         <Row label="Model">
-          {task ? (
-            <span className="ck-sess-pick">
-              <select className="sh-input" value={choiceFor(task.model)} onChange={(e) => change(e.target.value)} aria-label="Model for this conversation" disabled={task.status === "stopped" || task.status === "error"}>
-                {!choiceFor(task.model) && <option value="">{modelName(task.model)}</option>}
-                {MODEL_CHOICES.filter((m) => m.id).map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
-              </select>
-              <span className="sh-s sh-t3">{modelName(task.model)}. Applies from your next message.</span>
-            </span>
-          ) : <span>{modelName(model)}</span>}
+          <span className="ck-sess-pick">
+            <ModelSelect model={model} picked={picked} onPick={onPickModel} />
+            <span className="sh-s sh-t3">{modelName(model)}. {canSwitchNow ? "A change applies from your next message." : "A change is used when you continue this conversation."}</span>
+          </span>
         </Row>
         <Row label="Context window">
           {pct != null ? (
@@ -208,7 +197,7 @@ function CostTab({ task, row, live }: { task: AgentTask | null; row: SessionRow 
   );
 }
 
-export function Inspector({ project, task, row, live, wide, onWide, onClose }: { project: string; task: AgentTask | null; row: SessionRow | null; live: Session | null; wide: boolean; onWide: () => void; onClose: () => void }) {
+export function Inspector({ project, task, row, live, wide, picked, canSwitchNow, onPickModel, onWide, onClose }: { project: string; task: AgentTask | null; row: SessionRow | null; live: Session | null; wide: boolean; picked: string; canSwitchNow: boolean; onPickModel: (id: string) => void; onWide: () => void; onClose: () => void }) {
   const [tab, setTab] = useState<Tab>("changes");
   const changes = useChanges(task, row);
   const changed = changes.files.length + (changes.changes?.untracked.length ?? 0);
@@ -244,7 +233,7 @@ export function Inspector({ project, task, row, live, wide, onWide, onClose }: {
       </div>
       <div id="ck-tabpanel" className="ck-tabpanel" role="tabpanel" aria-labelledby={`ck-tab-${tab}`}>
         {tab === "changes" && <ChangesTab data={changes} />}
-        {tab === "session" && <SessionTab task={task} row={row} live={live} />}
+        {tab === "session" && <SessionTab task={task} row={row} live={live} picked={picked} canSwitchNow={canSwitchNow} onPickModel={onPickModel} />}
         {tab === "files" && (project ? <div className="ck-files-panel"><FilesPanel project={project} focusView /></div> : <p className="ck-insp-empty sh-s sh-t3">Pick a project.</p>)}
         {tab === "plan" && <PlanTab task={task} />}
         {tab === "cost" && <CostTab task={task} row={row} live={live} />}

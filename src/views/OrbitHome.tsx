@@ -256,7 +256,7 @@ export function OrbitHome({ data, tasks, projects, voice, onProject, onTask, onO
       </aside>
 
       <main className="orbit-stage" aria-label="Projects">
-        <div className="orbit-field" ref={fieldRef}>
+        <div className={`orbit-field ${working ? "orbit-field-work" : ""}`} ref={fieldRef}>
           {w > 0 && (
             <>
               <svg className="orbit-svg" width={w} height={h} aria-hidden="true">
