@@ -467,6 +467,31 @@ pub fn workspace_remove_root(state: TauriState<'_, AppState>, path: String) -> R
 #[cfg(test)]
 mod tests {
     #[test]
+    fn recorded_utterances_resolve_as_expected() {
+        for (n, line) in include_str!("../tests/voice_eval.jsonl").lines().filter(|l| !l.trim().is_empty()).enumerate() {
+            let row: serde_json::Value = serde_json::from_str(line).unwrap();
+            let projects: Vec<String> = row["projects"].as_array().unwrap().iter().map(|p| p.as_str().unwrap().to_string()).collect();
+            let said = row["said"].as_str().unwrap();
+            let heard = crate::intent::parse(said, &projects);
+            let (kind, project) = match &heard {
+                Intent::Run { project, .. } => ("run", Some(project.as_str())),
+                Intent::Open { project } => ("open", Some(project.as_str())),
+                Intent::Stop { project } => ("stop", Some(project.as_str())),
+                Intent::Compare { project, .. } => ("compare", Some(project.as_str())),
+                Intent::Clone { .. } => ("clone", None),
+                Intent::Status => ("status", None),
+                Intent::Confirm => ("confirm", None),
+                Intent::Cancel => ("cancel", None),
+                Intent::Unknown { .. } => ("unknown", None),
+            };
+            assert_eq!(kind, row["intent"].as_str().unwrap(), "row {}: {said}", n + 1);
+            if let Some(expected) = row["project"].as_str() {
+                assert_eq!(project, Some(expected), "row {}: {said}", n + 1);
+            }
+        }
+    }
+
+    #[test]
     fn a_spoken_task_continues_what_exists_before_starting_anything() {
         let mut idle = task(Status::Idle);
         idle.id = "t1".into();
