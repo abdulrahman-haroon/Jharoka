@@ -6,6 +6,7 @@ const svg = (size: number, children: React.ReactNode) => (
   </svg>
 );
 
+export const HomeIcon = ({ size = 18 }: P) => svg(size, <><path d="M4 11l8-7 8 7" /><path d="M6 10v10h12V10" /><path d="M10 20v-6h4v6" /></>);
 export const PulseIcon = ({ size = 18 }: P) => svg(size, <path d="M3 12h4l2.5-6 5 12 2.5-6h4" />);
 export const MessageIcon = ({ size = 18 }: P) => svg(size, <><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z" /><path d="M8.5 11h7" /><path d="M8.5 14.5h4" /></>);
 export const EditIcon = ({ size = 18 }: P) => svg(size, <><path d="M4 20h4L19 9l-4-4L4 16z" /><path d="M13.5 6.5l4 4" /></>);

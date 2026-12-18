@@ -36,7 +36,7 @@ export default function VoiceOverlay() {
     return () => clearInterval(t);
   }, []);
 
-  useEffect(() => { setError(""); setPick(null); setMore(false); setBusy(false); }, [seq, phase]);
+  useEffect(() => { setError(""); setPick(view?.suggest || null); setMore(false); setBusy(false); }, [seq, phase]);
 
   useEffect(() => {
     if (phase === "working") setSince(Date.now());
@@ -78,7 +78,7 @@ export default function VoiceOverlay() {
     voiceConfirm(project).catch((e) => { setError(String(e)); setBusy(false); });
   };
 
-  if (!view || phase === "idle") return <div className="vcard-root vcard-empty" ref={root} />;
+  if (!view || phase === "idle" || ((phase === "listening" || phase === "working") && view.quiet) || (phase === "ready" && view.dictate)) return <div className="vcard-root vcard-empty" ref={root} />;
 
   if (phase === "listening" || phase === "working") {
     return (

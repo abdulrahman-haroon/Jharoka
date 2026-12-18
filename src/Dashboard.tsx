@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { autoCheckEnabled, backgroundTasks, checkUpdate, getSettings, hookStatus, takeNav, taskList, toggleWidget, useDashboard, workspaceProjects, type AgentTask, type BackgroundTask, type HookStatus, type Nav, type Project, type UpdateInfo, type VoiceSettings } from "./api";
-import { ChartIcon, CheckIcon, InboxIcon, ReportIcon, CompareIcon, PrIcon, ListIcon, FolderIcon, GraphIcon, PulseIcon, RefreshIcon, SlidersIcon, SparkIcon, PlusIcon, SpinIcon, TerminalIcon } from "./components/Icons";
+import { autoCheckEnabled, backgroundTasks, checkUpdate, getSettings, hookStatus, takeNav, taskList, toggleWidget, useDashboard, voiceContext, workspaceProjects, type AgentTask, type BackgroundTask, type HookStatus, type Nav, type Project, type UpdateInfo, type VoiceSettings } from "./api";
+import { ChartIcon, CheckIcon, InboxIcon, ReportIcon, CompareIcon, PrIcon, ListIcon, FolderIcon, GraphIcon, HomeIcon, PulseIcon, RefreshIcon, SlidersIcon, SparkIcon, PlusIcon, SpinIcon, TerminalIcon } from "./components/Icons";
 import { SessionsView } from "./views/SessionsView";
 import { ProjectsView } from "./views/ProjectsView";
 import { GraphView } from "./views/GraphView";
@@ -126,6 +126,18 @@ export default function Dashboard() {
 
   const sessions = data?.sessions ?? [];
   const infos = useMemo(() => projectInfos(projects, agentTasks, sessions), [projects, agentTasks, sessions]);
+  const voiceProject = (page === "cockpit" ? cockpit.project : "") || infos[0]?.name || null;
+  const ownsMic = (page === "home" || page === "cockpit") && !openSessionId;
+  useEffect(() => {
+    const sync = () => voiceContext(voiceProject, ownsMic && document.hasFocus()).catch(() => {});
+    sync();
+    window.addEventListener("focus", sync);
+    window.addEventListener("blur", sync);
+    return () => {
+      window.removeEventListener("focus", sync);
+      window.removeEventListener("blur", sync);
+    };
+  }, [voiceProject, ownsMic]);
   const taskPending = agentTasks.reduce((n, t) => n + t.pending.length, 0);
   const needs = (data ? Math.max(data.needs_you, data.approvals.length) : 0) + taskPending;
   const working = (data?.working ?? 0) + agentTasks.filter((t) => t.status === "working" && !sessions.some((s) => s.id === t.session_id && s.state === "working")).length;
@@ -169,6 +181,11 @@ export default function Dashboard() {
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10" /></svg>
           {(needs > 0 || setupNeeded || !!update?.available) && <span className={`sh-menu-badge ${needs > 0 ? "sh-need-bg" : ""}`}>{needs > 0 ? needs : ""}</span>}
         </button>
+        {(page !== "home" || openSessionId) && (
+          <button type="button" className="sh-menu" onClick={() => navigate("home")} aria-label="Home" title="Home">
+            <HomeIcon size={16} />
+          </button>
+        )}
         <nav className="sh-crumbs" aria-label="Breadcrumb">
           {crumbs.map((c, i) => (
             <span key={i} className="sh-crumb">

@@ -1040,6 +1040,16 @@ fn open_microphone_settings() -> Result<(), String> {
 }
 
 #[tauri::command]
+fn voice_context(state: TauriState<'_, AppState>, project: Option<String>, local: bool) {
+    state.voice.set_context(project, local);
+}
+
+#[tauri::command]
+fn voice_dictation(state: TauriState<'_, AppState>, on: bool) {
+    state.voice.set_dictation(on);
+}
+
+#[tauri::command]
 fn voice_clear(app: AppHandle) {
     if let Some(state) = app.try_state::<AppState>() {
         state.voice.cancel();
@@ -2240,6 +2250,8 @@ pub fn run() {
             voice_remove,
             voice_state,
             voice_hold,
+            voice_context,
+            voice_dictation,
             voice_clear,
             open_microphone_settings,
             assistant::voice_confirm,

@@ -78,6 +78,8 @@ fn main() {
         "voice_remove",
         "voice_state",
         "voice_hold",
+        "voice_context",
+        "voice_dictation",
         "voice_clear",
         "open_microphone_settings",
         "voice_confirm",

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-voice-dictation"
+description = "Enables the voice_dictation command without any pre-configured scope."
+commands.allow = ["voice_dictation"]
+
+[[permission]]
+identifier = "deny-voice-dictation"
+description = "Denies the voice_dictation command without any pre-configured scope."
+commands.deny = ["voice_dictation"]

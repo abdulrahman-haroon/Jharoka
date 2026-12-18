@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ProjectInfo } from "../features/projects";
-import { CloseIcon, PinIcon, SearchIcon } from "./Icons";
+import { CloseIcon, HomeIcon, PinIcon, SearchIcon } from "./Icons";
 
 export type NavPage = { id: string; group: string; label: string; icon: ReactNode; subtitle: string };
 
@@ -109,10 +109,16 @@ export function NavDrawer({ open, onClose, pages, groups, current, badges, proje
           <kbd>Esc</kbd>
           <button type="button" className="sh-icon-btn" onClick={onClose} aria-label="Close menu"><CloseIcon size={14} /></button>
         </div>
+        <button type="button" className={`nd-item nd-home ${current === "home" ? "nd-on" : ""}`} aria-current={current === "home" ? "page" : undefined} onClick={() => onPage("home")}>
+          <span className="nd-icon" aria-hidden="true"><HomeIcon size={16} /></span>
+          <span className="nd-label">Home</span>
+          <span className="nd-sub">All projects and agents</span>
+          {badge("home")}
+        </button>
         <div className="nd-scroll" onKeyDown={onListKey}>
           {q && projectBlock}
           {groups.map((group) => {
-            const items = pageHits.filter((p) => p.group === group);
+            const items = pageHits.filter((p) => p.group === group && p.id !== "home");
             if (items.length === 0) return null;
             return (
               <div key={group} className="nd-group" role="group" aria-label={group}>

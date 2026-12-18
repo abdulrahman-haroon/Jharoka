@@ -707,3 +707,6 @@ html, body, #root { height: 100%; overflow: hidden; }
 .ck-head > .ck-title { min-width: 4ch; }
 @container (max-width: 760px) { .ck-meta { display: none; } }
 @container (max-width: 560px) { .ck-state { display: none; } }
+
+.nd-home { flex: none; width: auto; margin: 8px 8px 0; height: 36px; background: var(--sh-raise); color: var(--sh-t1); font-weight: 600; }
+.nd-home .nd-sub { margin-left: auto; font-weight: 400; }

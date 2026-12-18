@@ -77,6 +77,8 @@
     "allow-voice-remove",
     "allow-voice-state",
     "allow-voice-hold",
+    "allow-voice-context",
+    "allow-voice-dictation",
     "allow-voice-clear",
     "allow-open-microphone-settings",
     "allow-voice-confirm",

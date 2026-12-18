@@ -31,6 +31,12 @@ pub struct View {
     pub level: f32,
     pub took_ms: Option<u64>,
     pub seq: u64,
+    /// The open window shows its own microphone indicator, so the overlay stays out of the way.
+    pub quiet: bool,
+    /// These words belong in the message box that is open, not in a new task.
+    pub dictate: bool,
+    /// A project to pre-select when the words name none.
+    pub suggest: String,
 }
 
 #[derive(Debug, PartialEq)]
@@ -58,6 +64,14 @@ struct Inner {
     since: Option<Instant>,
     pending: Option<Intent>,
     view: View,
+    context: Context,
+}
+
+#[derive(Clone, Default)]
+struct Context {
+    project: Option<String>,
+    local: bool,
+    dictate: bool,
 }
 
 #[derive(Clone)]
@@ -101,6 +115,9 @@ fn blank(seq: u64) -> View {
         level: 0.0,
         took_ms: None,
         seq,
+        quiet: false,
+        dictate: false,
+        suggest: String::new(),
     }
 }
 
@@ -175,7 +192,7 @@ fn settled(seq: u64, outcome: Result<String, String>, projects: &[String], took_
 
 impl Default for Voice {
     fn default() -> Self {
-        Voice(Arc::new(Mutex::new(Inner { recorder: None, since: None, pending: None, view: blank(0) })))
+        Voice(Arc::new(Mutex::new(Inner { recorder: None, since: None, pending: None, view: blank(0), context: Context::default() })))
     }
 }
 
@@ -210,7 +227,8 @@ impl Voice {
             Ok(recorder) => {
                 inner.recorder = Some(recorder);
                 inner.since = Some(Instant::now());
-                inner.view = View { phase: Phase::Listening, toggle, ..blank(seq) };
+                let quiet = inner.context.local;
+                inner.view = View { phase: Phase::Listening, toggle, quiet, ..blank(seq) };
                 Ok(())
             }
             Err(error) => {
@@ -221,12 +239,12 @@ impl Voice {
     }
 
     pub fn end(&self, speech: Speech, model: String, projects: Vec<String>, callbacks: Callbacks) {
-        let (recorder, seq, pending) = {
+        let (recorder, seq, pending, context) = {
             let mut inner = self.lock();
             let Some(recorder) = inner.recorder.take() else { return };
             inner.since = None;
             inner.view.phase = Phase::Working;
-            (recorder, inner.view.seq, inner.pending.clone())
+            (recorder, inner.view.seq, inner.pending.clone(), inner.context.clone())
         };
         let shared = self.clone();
         let started = Instant::now();
@@ -234,12 +252,19 @@ impl Voice {
             let outcome = recorder.finish().and_then(|samples| {
                 if audio::has_speech(&samples) { speech.transcribe(&model, &samples, &projects) } else { Ok(String::new()) }
             });
-            shared.complete(seq, outcome, &projects, started, &callbacks, pending.as_ref());
+            shared.complete(seq, outcome, &projects, started, &callbacks, pending.as_ref(), &context);
         });
     }
 
-    fn complete(&self, seq: u64, outcome: Result<String, String>, projects: &[String], started: Instant, callbacks: &Callbacks, pending: Option<&Intent>) {
-        let (view, step) = settled(seq, outcome, projects, started.elapsed().as_millis() as u64, &callbacks.refine, pending);
+    fn complete(&self, seq: u64, outcome: Result<String, String>, projects: &[String], started: Instant, callbacks: &Callbacks, pending: Option<&Intent>, context: &Context) {
+        let (mut view, step) = settled(seq, outcome, projects, started.elapsed().as_millis() as u64, &callbacks.refine, pending);
+        if matches!(view.intent, Some(Intent::Unknown { .. })) && view.phase == Phase::Ready {
+            if context.dictate {
+                view = View { dictate: true, confirm: false, choices: Vec::new(), ..view };
+            } else if let Some(project) = context.project.as_ref().filter(|p| projects.contains(p)) {
+                view.suggest = project.clone();
+            }
+        }
         {
             let mut inner = self.lock();
             match &step {
@@ -252,7 +277,7 @@ impl Voice {
                     inner.view = View { phase: Phase::Working, busy: "Working on it…".into(), ..view.clone() };
                 }
                 Step::Show => {
-                    inner.pending = view.intent.clone().filter(needs_confirmation);
+                    inner.pending = view.intent.clone().filter(needs_confirmation).filter(|_| !view.dictate);
                     inner.view = view.clone();
                 }
             }
@@ -269,18 +294,18 @@ impl Voice {
         if text.is_empty() || text.chars().count() > MAX_TEXT_CHARS {
             return Err("Write between 1 and 4,000 characters.".into());
         }
-        let (seq, pending) = {
+        let (seq, pending, context) = {
             let mut inner = self.lock();
             if matches!(inner.view.phase, Phase::Listening | Phase::Working) {
                 return Err("Still working on the last one.".into());
             }
             let seq = inner.view.seq + 1;
             inner.view = View { phase: Phase::Working, busy: "Understanding…".into(), transcript: text.to_string(), ..blank(seq) };
-            (seq, inner.pending.clone())
+            (seq, inner.pending.clone(), Context { dictate: false, ..inner.context.clone() })
         };
         let shared = self.clone();
         let (text, started) = (text.to_string(), Instant::now());
-        std::thread::spawn(move || shared.complete(seq, Ok(text), &projects, started, &callbacks, pending.as_ref()));
+        std::thread::spawn(move || shared.complete(seq, Ok(text), &projects, started, &callbacks, pending.as_ref(), &context));
         Ok(())
     }
 
@@ -291,6 +316,16 @@ impl Voice {
         inner.pending = None;
         inner.view = View { phase: Phase::Working, busy: "Working on it…".into(), confirm: false, choices: Vec::new(), ..inner.view.clone() };
         Ok(resolved)
+    }
+
+    pub fn set_context(&self, project: Option<String>, local: bool) {
+        let mut inner = self.lock();
+        inner.context.project = project;
+        inner.context.local = local;
+    }
+
+    pub fn set_dictation(&self, on: bool) {
+        self.lock().context.dictate = on;
     }
 
     pub fn busy(&self, text: &str) {
@@ -324,6 +359,43 @@ mod tests {
 
     fn names() -> Vec<String> {
         vec!["Jharoka".to_string(), "web".to_string()]
+    }
+
+    fn quiet_callbacks() -> Callbacks {
+        Callbacks { refine: keep(), execute: Arc::new(|_| {}), announce: Arc::new(|_| {}) }
+    }
+
+    #[test]
+    fn plain_words_go_to_the_open_chat_when_one_can_take_them() {
+        let voice = Voice::default();
+        voice.set_context(Some("web".into()), true);
+        voice.set_dictation(true);
+        let context = voice.lock().context.clone();
+        voice.complete(1, Ok("good morning".into()), &names(), Instant::now(), &quiet_callbacks(), None, &context);
+        let view = voice.view();
+        assert!(view.dictate && !view.confirm && view.choices.is_empty());
+        assert!(voice.pending().is_none());
+    }
+
+    #[test]
+    fn plain_words_suggest_the_current_project_otherwise() {
+        let voice = Voice::default();
+        voice.set_context(Some("web".into()), true);
+        let context = voice.lock().context.clone();
+        voice.complete(1, Ok("good morning".into()), &names(), Instant::now(), &quiet_callbacks(), None, &context);
+        let view = voice.view();
+        assert_eq!((view.dictate, view.suggest.as_str(), view.confirm), (false, "web", true));
+        assert!(voice.pending().is_some());
+    }
+
+    #[test]
+    fn spoken_commands_still_win_over_dictation() {
+        let voice = Voice::default();
+        voice.set_dictation(true);
+        let context = voice.lock().context.clone();
+        voice.complete(1, Ok("Ask Claude in Jharoka to fix it".into()), &names(), Instant::now(), &quiet_callbacks(), None, &context);
+        assert!(!voice.view().dictate);
+        assert!(matches!(voice.pending(), Some(Intent::Run { .. })));
     }
 
     fn keep() -> Refine {

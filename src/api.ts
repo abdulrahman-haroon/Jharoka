@@ -429,7 +429,12 @@ export type VoiceView = {
   level: number;
   took_ms: number | null;
   seq: number;
+  quiet: boolean;
+  dictate: boolean;
+  suggest: string;
 };
+export const voiceContext = (project: string | null, local: boolean) => invoke("voice_context", { project, local });
+export const voiceDictation = (on: boolean) => invoke("voice_dictation", { on });
 export const voiceStatus = () => invoke<VoiceStatus>("voice_status");
 export const voiceInstall = (model: string) => invoke("voice_install", { model });
 export const voiceRemove = () => invoke("voice_remove");

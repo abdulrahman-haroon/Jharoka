@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { voiceClear, type Attachment } from "../../api";
+import { voiceClear, voiceDictation, type Attachment } from "../../api";
 import { AttachmentList, IMAGE_TYPES, MAX_ATTACHMENTS, useAttachments, useImageDrop } from "../Attachments";
 import { StopIcon, VolumeIcon } from "../Icons";
 import { rememberImages } from "../../features/sentImages";
@@ -41,9 +41,21 @@ export function Composer({ placeholder, canSend, working, commands, voice, label
     el.style.height = `${Math.min(MAX_HEIGHT, el.scrollHeight)}px`;
   }, [text]);
   useEffect(() => { if (autoFocus) area.current?.focus(); }, [autoFocus]);
+  const ready = canSend && !busy;
+  useEffect(() => {
+    const sync = () => voiceDictation(ready && document.hasFocus()).catch(() => {});
+    sync();
+    window.addEventListener("focus", sync);
+    window.addEventListener("blur", sync);
+    return () => {
+      window.removeEventListener("focus", sync);
+      window.removeEventListener("blur", sync);
+      voiceDictation(false).catch(() => {});
+    };
+  }, [ready]);
   const heard = voice.view;
   useEffect(() => {
-    if (!heard || heard.phase !== "ready" || heard.intent?.kind !== "unknown" || !heard.transcript || !canSend || busy || !document.hasFocus()) return;
+    if (!heard || heard.phase !== "ready" || !heard.dictate || !heard.transcript) return;
     setText((current) => (current.trim() ? `${current.trimEnd()} ${heard.transcript}` : heard.transcript));
     area.current?.focus();
     voiceClear().catch(() => {});
