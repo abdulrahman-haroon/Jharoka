@@ -1,5 +1,6 @@
 mod actions;
 mod alerts;
+mod audio;
 mod bakeoff;
 mod blueprint;
 mod codex;
@@ -8,6 +9,7 @@ mod events;
 mod folders;
 mod github;
 mod hooks;
+mod intent;
 mod library;
 mod limits;
 mod logs;
@@ -20,9 +22,11 @@ mod recap;
 mod scan;
 mod settings;
 mod sound;
+mod speech;
 mod starter;
 mod stats;
 mod transcript;
+mod voice;
 mod workspace;
 
 use events::{AlertKind, LiveStore, State};
@@ -45,6 +49,10 @@ struct AppState {
     live: LiveStore,
     replies: actions::Replies,
     tasks: workspace::Tasks,
+    speech: speech::Speech,
+    voice: voice::Voice,
+    voice_keys: std::sync::mpsc::Sender<bool>,
+    voice_key: Mutex<Option<String>>,
     folders: Mutex<Vec<folders::Folder>>,
     folders_path: PathBuf,
     /// Session states from the latest dashboard, so actions can refuse to touch running sessions.
@@ -116,9 +124,10 @@ fn get_settings(state: TauriState<'_, AppState>) -> Result<settings::Settings, S
 }
 
 #[tauri::command]
-fn save_settings(state: TauriState<'_, AppState>, settings: settings::Settings) -> Result<settings::Settings, String> {
+fn save_settings(app: AppHandle, state: TauriState<'_, AppState>, settings: settings::Settings) -> Result<settings::Settings, String> {
     settings::save(&state.settings_path, &settings)?;
     *state.settings.lock().map_err(|e| e.to_string())? = settings.clone();
+    apply_voice_hotkey(&app)?;
     Ok(settings)
 }
 
@@ -804,6 +813,173 @@ fn cancel_reply(state: TauriState<'_, AppState>, id: String) {
 #[tauri::command]
 fn dismiss_reply(state: TauriState<'_, AppState>, id: String) {
     state.replies.dismiss(&id);
+}
+
+fn all_project_names(state: &AppState) -> Vec<String> {
+    let mut names: Vec<String> = state.folders.lock().map(|f| f.iter().map(|f| f.name.clone()).collect()).unwrap_or_default();
+    if let Ok(cache) = state.cache.lock() {
+        for meta in cache.meta().values().filter(|m| !m.cwd.is_empty()) {
+            let name = logs::project_name(&meta.cwd);
+            if name != "unknown" && !names.contains(&name) {
+                names.push(name);
+            }
+        }
+    }
+    names
+}
+
+const VOICE_MAX_HOLD: Duration = Duration::from_secs(audio::MAX_SECONDS as u64 + 2);
+
+fn ensure_voice_overlay(app: &AppHandle) -> Option<tauri::WebviewWindow> {
+    if let Some(existing) = app.get_webview_window("voice") {
+        return Some(existing);
+    }
+    tauri::WebviewWindowBuilder::new(app, "voice", tauri::WebviewUrl::App("index.html".into()))
+        .title("Jharoka voice")
+        .inner_size(440.0, 118.0)
+        .visible(false)
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .maximizable(false)
+        .minimizable(false)
+        .focused(false)
+        .focusable(false)
+        .build()
+        .map_err(|e| eprintln!("[agentpulse] voice indicator: {e}"))
+        .ok()
+}
+
+fn show_voice_overlay(app: &AppHandle) {
+    let Some(overlay) = ensure_voice_overlay(app) else { return };
+    if let (Ok(Some(monitor)), Ok(size)) = (app.primary_monitor(), overlay.outer_size()) {
+        let (origin, area) = (monitor.position(), monitor.size());
+        let margin = (96.0 * monitor.scale_factor()) as i32;
+        let x = origin.x + (area.width as i32 - size.width as i32) / 2;
+        let y = origin.y + area.height as i32 - size.height as i32 - margin;
+        let _ = overlay.set_position(tauri::PhysicalPosition::new(x, y));
+    }
+    let _ = overlay.show();
+}
+
+fn spawn_voice_worker(app: AppHandle, keys: std::sync::mpsc::Receiver<bool>) {
+    std::thread::spawn(move || {
+        let end = |state: &AppState| {
+            let (model, projects) = (state.settings.lock().map(|s| s.voice.model.clone()).unwrap_or_default(), all_project_names(state));
+            state.voice.end(state.speech.clone(), model, projects);
+        };
+        let (mut down, mut last) = (false, std::time::Instant::now());
+        loop {
+            let state = app.state::<AppState>();
+            match keys.recv_timeout(Duration::from_secs(1)) {
+                Ok(pressed) => {
+                    let repeat = pressed && down && last.elapsed() < Duration::from_secs(1);
+                    (down, last) = (pressed, std::time::Instant::now());
+                    if repeat {
+                        continue;
+                    }
+                    let toggle = state.settings.lock().is_ok_and(|s| s.voice.mode == "toggle");
+                    let listening = state.voice.listening_for().is_some();
+                    match (toggle, pressed, listening) {
+                        (false, true, _) | (true, true, false) => {
+                            let _ = state.voice.begin(toggle);
+                            show_voice_overlay(&app);
+                        }
+                        (false, false, _) | (true, true, true) => end(&state),
+                        (true, false, _) => {}
+                    }
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    if state.voice.listening_for().is_some_and(|held| held > VOICE_MAX_HOLD) {
+                        end(&state);
+                    }
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
+    });
+}
+
+fn apply_voice_hotkey(app: &AppHandle) -> Result<(), String> {
+    use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+    let state = app.state::<AppState>();
+    let wanted = state.settings.lock().map_err(|e| e.to_string())?.voice.clone();
+    let mut current = state.voice_key.lock().map_err(|e| e.to_string())?;
+    if let Some(old) = current.take() {
+        let _ = app.global_shortcut().unregister(old.as_str());
+    }
+    if !wanted.enabled {
+        state.voice.cancel();
+        return Ok(());
+    }
+    if [WIDGET_HOTKEY, JUMP_HOTKEY].iter().any(|k| k.eq_ignore_ascii_case(&wanted.hotkey)) {
+        return Err("That key combination is already used for another Jharoka shortcut.".into());
+    }
+    app.global_shortcut()
+        .on_shortcut(wanted.hotkey.as_str(), |app, _, event| {
+            let _ = app.state::<AppState>().voice_keys.send(event.state == ShortcutState::Pressed);
+        })
+        .map_err(|_| "Another program is already using that key combination.".to_string())?;
+    *current = Some(wanted.hotkey);
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        ensure_voice_overlay(&handle);
+    });
+    Ok(())
+}
+
+#[derive(serde::Serialize)]
+struct VoiceStatus {
+    #[serde(flatten)]
+    speech: speech::Status,
+    hotkey_active: bool,
+}
+
+#[tauri::command]
+fn voice_status(state: TauriState<'_, AppState>) -> VoiceStatus {
+    VoiceStatus { speech: state.speech.status(), hotkey_active: state.voice_key.lock().is_ok_and(|k| k.is_some()) }
+}
+
+/// Downloads the speech engine and the chosen model after the user clicks. Both are checked
+/// against checksums pinned in the app before they are used.
+#[tauri::command]
+async fn voice_install(state: TauriState<'_, AppState>, model: String) -> Result<(), String> {
+    let speech = state.speech.clone();
+    speech.install(&model).await
+}
+
+#[tauri::command]
+fn voice_remove(state: TauriState<'_, AppState>) -> Result<(), String> {
+    state.speech.remove_models()
+}
+
+#[tauri::command]
+fn voice_state(app: AppHandle) -> voice::View {
+    app.try_state::<AppState>().map_or_else(voice::idle, |state| state.voice.view())
+}
+
+/// The on-screen "hold to talk" button: the same path as the hotkey, so it can be tried without it.
+#[tauri::command]
+fn voice_hold(state: TauriState<'_, AppState>, down: bool) -> Result<(), String> {
+    if !state.settings.lock().is_ok_and(|s| s.voice.enabled) {
+        return Err("Turn voice input on in Settings first.".into());
+    }
+    state.voice_keys.send(down).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn open_microphone_settings() -> Result<(), String> {
+    actions::open_microphone_settings()
+}
+
+#[tauri::command]
+fn voice_clear(app: AppHandle) {
+    if let Some(state) = app.try_state::<AppState>() {
+        state.voice.cancel();
+    }
 }
 
 fn notify_task_waiting(app: &AppHandle, project: &str, pending: &workspace::Pending) {
@@ -1959,6 +2135,13 @@ pub fn run() {
             task_decide,
             task_stop,
             task_dismiss,
+            voice_status,
+            voice_install,
+            voice_remove,
+            voice_state,
+            voice_hold,
+            voice_clear,
+            open_microphone_settings,
             workspace_folders,
             workspace_add_folder,
             workspace_clone,
@@ -1986,6 +2169,7 @@ pub fn run() {
                 }
             }
             let widget_flag = data.join("widget-visible");
+            let (voice_keys, voice_keys_rx) = std::sync::mpsc::channel::<bool>();
             let mutes_path = data.join("mutes.json");
             app.manage(AppState {
                 mutes: Mutex::new(mutes::load(&mutes_path)),
@@ -1996,6 +2180,10 @@ pub fn run() {
                 live: live.clone(),
                 replies: actions::Replies::default(),
                 tasks: workspace::Tasks::default(),
+                speech: speech::Speech::new(data.join("voice")),
+                voice: voice::Voice::default(),
+                voice_keys,
+                voice_key: Mutex::new(None),
                 folders: Mutex::new(folders::load(&data.join("folders.json"))),
                 folders_path: data.join("folders.json"),
                 states: Mutex::new(HashMap::new()),
@@ -2077,6 +2265,10 @@ pub fn run() {
 
             let events_file = data.join("events.jsonl");
             events::spawn_watcher(app.handle().clone(), events_file, live, approvals, on_alert);
+            spawn_voice_worker(app.handle().clone(), voice_keys_rx);
+            if let Err(e) = apply_voice_hotkey(app.handle()) {
+                eprintln!("[agentpulse] voice hotkey: {e}");
+            }
             spawn_monitor(app.handle().clone());
             spawn_github_refresher(app.handle().clone());
             spawn_keeper(app.handle().clone());

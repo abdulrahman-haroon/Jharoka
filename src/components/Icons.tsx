@@ -28,6 +28,7 @@ export const CloseIcon = ({ size = 14 }: P) => svg(size, <><path d="M6 6l12 12" 
 export const CheckIcon = ({ size = 14 }: P) => svg(size, <path d="M5 12.5l4.5 4.5L19 7" />);
 export const InfoIcon = ({ size = 14 }: P) => svg(size, <><circle cx="12" cy="12" r="9" /><path d="M12 11v5" /><path d="M12 7.5v.5" /></>);
 export const PrIcon = ({ size = 14 }: P) => svg(size, <><circle cx="6" cy="6" r="2.5" /><circle cx="6" cy="18" r="2.5" /><circle cx="18" cy="18" r="2.5" /><path d="M6 8.5v7" /><path d="M18 15.5V9a3 3 0 0 0-3-3h-3" /><path d="M14 3l-2 3 2 3" /></>);
+export const MicIcon = ({ size = 18 }: P) => svg(size, <><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0" /><path d="M12 18v3" /></>);
 export const StopIcon = ({ size = 14 }: P) => svg(size, <rect x="6" y="6" width="12" height="12" rx="2" />);
 export const AlertIcon = ({ size = 14 }: P) => svg(size, <><path d="M12 8v5" /><path d="M12 16.5v.5" /><circle cx="12" cy="12" r="9" /></>);
 export const SpinIcon = ({ size = 14 }: P) => svg(size, <path d="M12 3a9 9 0 1 0 9 9" />);

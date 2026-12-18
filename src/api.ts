@@ -269,7 +269,8 @@ export type AlertSettings = {
   quiet_allow_needs_you: boolean;
 };
 export type GithubSettings = { enabled: boolean; all_accounts: boolean };
-export type Settings = { github: GithubSettings; alerts: AlertSettings; push: PushSettings; approvals: ApprovalSettings; sound: SoundSettings; limits: LimitSettings; history: HistorySettings };
+export type VoiceSettings = { enabled: boolean; hotkey: string; model: string; mode: "hold" | "toggle" };
+export type Settings = { github: GithubSettings; alerts: AlertSettings; push: PushSettings; approvals: ApprovalSettings; sound: SoundSettings; limits: LimitSettings; history: HistorySettings; voice: VoiceSettings };
 export const decidePermission = (requestId: string, allow: boolean, reason: string) =>
   invoke("decide_permission", { requestId, allow, reason });
 export const getSettings = () => invoke<Settings>("get_settings");
@@ -356,3 +357,27 @@ export const taskSend = (id: string, message: string) => invoke("task_send", { i
 export const taskDecide = (id: string, requestId: string, allow: boolean) => invoke("task_decide", { id, requestId, allow });
 export const taskStop = (id: string) => invoke("task_stop", { id });
 export const taskDismiss = (id: string) => invoke("task_dismiss", { id });
+
+export type VoiceModel = { id: string; label: string; installed: boolean };
+export type VoiceStatus = {
+  supported: boolean;
+  engine: boolean;
+  models: VoiceModel[];
+  installing: { what: string; done: number; total: number } | null;
+  error: string;
+  hotkey_active: boolean;
+};
+export type Intent =
+  | { kind: "run"; project: string; prompt: string }
+  | { kind: "open"; project: string }
+  | { kind: "clone"; repo: string }
+  | { kind: "status" }
+  | { kind: "unknown"; text: string };
+export type VoiceView = { phase: "idle" | "listening" | "working" | "ready" | "failed"; transcript: string; intent: Intent | null; error: string; fix: string; toggle: boolean; level: number; took_ms: number | null; seq: number };
+export const voiceStatus = () => invoke<VoiceStatus>("voice_status");
+export const voiceInstall = (model: string) => invoke("voice_install", { model });
+export const voiceRemove = () => invoke("voice_remove");
+export const voiceState = () => invoke<VoiceView>("voice_state");
+export const voiceHold = (down: boolean) => invoke("voice_hold", { down });
+export const voiceClear = () => invoke("voice_clear");
+export const openMicrophoneSettings = () => invoke("open_microphone_settings");

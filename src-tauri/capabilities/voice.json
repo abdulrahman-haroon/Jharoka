@@ -1,0 +1,11 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "voice",
+  "description": "Microphone indicator: read the voice state, dismiss it, hide itself. Nothing else.",
+  "windows": ["voice"],
+  "permissions": [
+    "allow-voice-state",
+    "allow-voice-clear",
+    "core:window:allow-hide"
+  ]
+}

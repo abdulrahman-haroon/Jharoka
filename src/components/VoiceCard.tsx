@@ -1,0 +1,170 @@
+import { useCallback, useEffect, useState } from "react";
+import { openMicrophoneSettings, voiceClear, voiceHold, voiceInstall, voiceRemove, voiceState, voiceStatus, type Intent, type VoiceSettings, type VoiceStatus, type VoiceView } from "../api";
+
+type Props = { voice: VoiceSettings; save: (v: VoiceSettings) => Promise<void> };
+
+const MODIFIER_KEYS = ["Control", "Shift", "Alt", "Meta"];
+
+export function hotkeyFromEvent(e: KeyboardEvent): string | null {
+  if (MODIFIER_KEYS.includes(e.key)) return null;
+  const key = e.code.startsWith("Key") ? e.code.slice(3) : e.code.startsWith("Digit") ? e.code.slice(5) : e.code;
+  const parts = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && "Super"].filter(Boolean);
+  return [...parts, key].join("+");
+}
+
+export function describeIntent(intent: Intent | null): string {
+  switch (intent?.kind) {
+    case "run": return `Start a task in ${intent.project}: ${intent.prompt}`;
+    case "open": return `Open the project ${intent.project}`;
+    case "clone": return `Clone ${intent.repo} from GitHub`;
+    case "status": return "Show what is running";
+    case "unknown": return "Heard as plain text. Say “ask Claude in <project> to …” to start a task in a project.";
+    default: return "";
+  }
+}
+
+const megabytes = (n: number) => `${Math.round(n / 1_048_576)} MB`;
+
+export function VoiceCard({ voice, save }: Props) {
+  const [status, setStatus] = useState<VoiceStatus | null>(null);
+  const [view, setView] = useState<VoiceView | null>(null);
+  const [error, setError] = useState("");
+  const [capturing, setCapturing] = useState(false);
+
+  useEffect(() => {
+    const tick = () => {
+      voiceStatus().then(setStatus).catch(() => {});
+      voiceState().then(setView).catch(() => {});
+    };
+    tick();
+    const t = setInterval(tick, 400);
+    return () => clearInterval(t);
+  }, []);
+
+  useEffect(() => {
+    if (!capturing) return;
+    const onKey = (e: KeyboardEvent) => {
+      e.preventDefault();
+      if (e.key === "Escape") return setCapturing(false);
+      const combo = hotkeyFromEvent(e);
+      if (!combo) return;
+      setCapturing(false);
+      update({ hotkey: combo });
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [capturing]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const update = useCallback((patch: Partial<VoiceSettings>) => {
+    setError("");
+    save({ ...voice, ...patch }).catch((e) => setError(String(e)));
+  }, [save, voice]);
+
+  const installed = status?.models.find((m) => m.id === voice.model)?.installed && status.engine;
+  const busy = !!status?.installing;
+  const percent = status?.installing && status.installing.total > 0 ? Math.min(100, Math.round((status.installing.done / status.installing.total) * 100)) : 0;
+
+  return (
+    <section className="card voice-card">
+      <div className="card-head">
+        <h2 className="card-title">Voice input</h2>
+        <label className="switch">
+          <input type="checkbox" role="switch" aria-label="Voice input" checked={voice.enabled} disabled={!status?.supported} onChange={(e) => update({ enabled: e.target.checked })} />
+          <span aria-hidden="true" />
+        </label>
+      </div>
+      <p className="muted">
+        Hold a key anywhere in Windows, say what you want, and let go. Speech is turned into text on this computer. The microphone is open only while you hold the key, and no audio is kept or sent anywhere.
+      </p>
+      {status && !status.supported && <p className="callout">Voice input is available on Windows for now.</p>}
+
+      {status?.supported && (
+        <>
+          <div className="voice-row" role="radiogroup" aria-label="Speech model">
+            {status.models.map((m) => (
+              <label key={m.id} className={`agent-card ${voice.model === m.id ? "agent-card-on" : ""}`}>
+                <input type="radio" name="voice-model" className="sr-only" checked={voice.model === m.id} disabled={busy} onChange={() => update({ model: m.id })} />
+                <span className="agent-card-name">{m.label}</span>
+                <span className="muted">{m.installed ? "Downloaded" : "Not downloaded"}</span>
+              </label>
+            ))}
+          </div>
+
+          {!installed && !busy && (
+            <div className="voice-row">
+              <button type="button" className="primary" onClick={() => { setError(""); voiceInstall(voice.model).catch((e) => setError(String(e))); }}>Download the speech engine and model</button>
+              <span className="field-hint">One time. Downloaded from GitHub and Hugging Face, and checked against a fixed checksum before use.</span>
+            </div>
+          )}
+          {busy && status.installing && (
+            <div className="voice-progress" role="status">
+              <span>Downloading {status.installing.what}… {status.installing.total > 0 && `${megabytes(status.installing.done)} of ${megabytes(status.installing.total)}`}</span>
+              <progress max={100} value={percent} />
+            </div>
+          )}
+
+          <div className="voice-row">
+            <span className="field-label">Talk key</span>
+            <kbd>{capturing ? "Press the keys…" : voice.hotkey.split("+").join(" + ")}</kbd>
+            <button type="button" className="ghost" onClick={() => setCapturing(!capturing)}>{capturing ? "Cancel" : "Change"}</button>
+            {voice.enabled && !status.hotkey_active && <span className="key-warn">Not active. Another program may be using this combination.</span>}
+          </div>
+
+          <div className="voice-row" role="radiogroup" aria-label="How the talk key works">
+            {([["hold", "Hold to talk", "Records while the key is down."], ["toggle", "Press to start, press to stop", "Stops by itself after 60 seconds."]] as const).map(([id, name, hint]) => (
+              <label key={id} className={`agent-card ${voice.mode === id ? "agent-card-on" : ""}`}>
+                <input type="radio" name="voice-mode" className="sr-only" checked={voice.mode === id} onChange={() => update({ mode: id })} />
+                <span className="agent-card-name">{name}</span>
+                <span className="muted">{hint}</span>
+              </label>
+            ))}
+          </div>
+
+          {voice.enabled && installed && (
+            <div className="voice-test">
+              {voice.mode === "toggle" ? (
+                <button type="button" className="ghost voice-hold" onClick={() => voiceHold(true).catch((err) => setError(String(err)))}>
+                  {view?.phase === "listening" ? "Press here to stop" : "Press here to start talking, or use the talk key"}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="ghost voice-hold"
+                  onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); voiceHold(true).catch((err) => setError(String(err))); }}
+                  onPointerUp={() => voiceHold(false).catch(() => {})}
+                  onPointerCancel={() => voiceHold(false).catch(() => {})}
+                >
+                  Hold here to talk, or use the talk key
+                </button>
+              )}
+              {view && view.phase !== "idle" && (
+                <div className="voice-result" role="status" aria-live="polite">
+                  {view.phase === "listening" && <p><strong>Listening…</strong> let go when you are done.</p>}
+                  {view.phase === "working" && <p><strong>Working out what you said…</strong></p>}
+                  {view.phase === "failed" && (
+                    <>
+                      <p className="reply-error">{view.error}</p>
+                      <p className="muted">{view.fix}</p>
+                      {view.fix.includes("Privacy") && <button type="button" className="ghost voice-fix" onClick={() => openMicrophoneSettings().catch((e) => setError(String(e)))}>Open microphone settings</button>}
+                    </>
+                  )}
+                  {view.phase === "ready" && (
+                    <>
+                      <p><span className="muted">Heard:</span> “{view.transcript}”</p>
+                      <p><span className="muted">Would do:</span> {describeIntent(view.intent)}</p>
+                      {view.took_ms !== null && <p className="muted">Took {(view.took_ms / 1000).toFixed(1)} s to understand.{view.took_ms > 4000 && voice.model === "accurate" && " The Fast model is quicker."}</p>}
+                    </>
+                  )}
+                  {(view.phase === "ready" || view.phase === "failed") && <button type="button" className="link-btn" onClick={() => voiceClear()}>Clear</button>}
+                </div>
+              )}
+            </div>
+          )}
+
+          {installed && !busy && <button type="button" className="link-btn" onClick={() => voiceRemove().catch((e) => setError(String(e)))}>Delete downloaded speech files</button>}
+        </>
+      )}
+      {(error || status?.error) && <p className="reply-error" role="alert">{error || status?.error}</p>}
+    </section>
+  );
+}

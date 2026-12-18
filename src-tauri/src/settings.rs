@@ -39,6 +39,38 @@ impl Default for PushSettings {
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
+pub struct VoiceSettings {
+    /// Off by default. When on, holding the hotkey records from the microphone until it is released.
+    pub enabled: bool,
+    pub hotkey: String,
+    pub model: String,
+    /// "hold": record while the key is down. "toggle": one press starts, the next press stops.
+    pub mode: String,
+}
+
+impl Default for VoiceSettings {
+    fn default() -> Self {
+        Self { enabled: false, hotkey: "Ctrl+Shift+Alt+Space".into(), model: "fast".into(), mode: "hold".into() }
+    }
+}
+
+pub fn validate_voice(v: &VoiceSettings) -> Result<(), String> {
+    if crate::speech::model(&v.model).is_none() {
+        return Err("Unknown speech model.".into());
+    }
+    if !["hold", "toggle"].contains(&v.mode.as_str()) {
+        return Err("The talk key works by holding it or by pressing it to start and stop.".into());
+    }
+    let parts: Vec<&str> = v.hotkey.split('+').collect();
+    let modifiers = parts.iter().take(parts.len().saturating_sub(1)).filter(|p| matches!(p.to_ascii_lowercase().as_str(), "ctrl" | "control" | "alt" | "shift" | "super" | "win" | "cmd")).count();
+    if v.hotkey.len() > 40 || modifiers == 0 || modifiers + 1 != parts.len() || v.hotkey.parse::<tauri_plugin_global_shortcut::Shortcut>().is_err() {
+        return Err("The talk key needs at least one modifier (Ctrl, Alt or Shift) and one key, for example Ctrl+Shift+Alt+Space.".into());
+    }
+    Ok(())
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
 pub struct ApprovalSettings {
     /// Off by default. When on, Claude Code's permission prompts appear here first.
     pub enabled: bool,
@@ -189,6 +221,7 @@ pub struct Settings {
     pub sound: SoundSettings,
     pub limits: LimitSettings,
     pub github: GithubSettings,
+    pub voice: VoiceSettings,
 }
 
 pub fn validate_push(p: &PushSettings) -> Result<(), String> {
@@ -220,6 +253,7 @@ pub fn validate(s: &Settings) -> Result<(), String> {
     if s.push.enabled {
         validate_push(&s.push)?;
     }
+    validate_voice(&s.voice)?;
     if !(15..=MAX_APPROVAL_WAIT).contains(&s.approvals.wait_seconds) {
         return Err(format!("Approval wait must be between 15 and {MAX_APPROVAL_WAIT} seconds."));
     }
@@ -263,6 +297,21 @@ mod tests {
 
     fn push(server: &str, topic: &str) -> PushSettings {
         PushSettings { enabled: true, server: server.into(), topic: topic.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn the_talk_key_needs_a_modifier_and_a_key() {
+        let voice = |hotkey: &str, model: &str| VoiceSettings { enabled: true, hotkey: hotkey.into(), model: model.into(), mode: "hold".into() };
+        for ok in ["Ctrl+Shift+Alt+Space", "Ctrl+Alt+V", "Alt+F9", "Shift+Ctrl+K"] {
+            assert!(validate_voice(&voice(ok, "fast")).is_ok(), "{ok}");
+        }
+        for bad in ["", "Space", "V", "Ctrl", "Ctrl+", "Ctrl+Shift", "Ctrl++V", "Ctrl+Nonsense", "Ctrl+Alt+V+B", &"Ctrl+".repeat(20)] {
+            assert!(validate_voice(&voice(bad, "fast")).is_err(), "{bad}");
+        }
+        assert!(validate_voice(&voice("Ctrl+Alt+V", "huge")).is_err());
+        assert!(validate_voice(&VoiceSettings::default()).is_ok());
+        assert!(validate_voice(&VoiceSettings { mode: "toggle".into(), ..Default::default() }).is_ok());
+        assert!(validate_voice(&VoiceSettings { mode: "always".into(), ..Default::default() }).is_err());
     }
 
     #[test]

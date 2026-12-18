@@ -28,6 +28,12 @@ tauri-plugin-window-state = "2"
 tauri-plugin-updater = "2"
 # Already in the build via the updater; used directly for opt-in ntfy phone push.
 reqwest = { version = "0.13", default-features = false, features = ["json"] }
+# Microphone capture while the push-to-talk key is held (WASAPI on Windows).
+cpal = "0.18"
+# Checks the speech engine and model downloads against pinned SHA-256 values before use.
+sha2 = "0.10"
+# Unpacks the speech engine archive (deflate only).
+zip = { version = "9", default-features = false, features = ["deflate"] }
 # Same rustls the updater uses; we install its `ring` provider before our own HTTPS calls.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }

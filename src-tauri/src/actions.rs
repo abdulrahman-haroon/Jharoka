@@ -589,6 +589,22 @@ fn capture(exe: &Path, args: &[&str], token: Option<&str>, timeout: std::time::D
     Ok((status.success(), stdout, errors.join().unwrap_or_default()))
 }
 
+#[cfg(windows)]
+pub fn open_microphone_settings() -> Result<(), String> {
+    let mut cmd = command(Path::new("explorer.exe"));
+    cmd.arg("ms-settings:privacy-microphone");
+    flags(&mut cmd, CREATE_NO_WINDOW).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+#[cfg(not(windows))]
+pub fn open_microphone_settings() -> Result<(), String> {
+    Err("Open your system's microphone privacy settings.".into())
+}
+
+pub fn run_tool(exe: &Path, args: &[&str], timeout: std::time::Duration) -> Result<(bool, String, String), String> {
+    capture(exe, args, None, timeout)
+}
+
 pub fn run_gh_as(args: &[&str], token: Option<&str>) -> Result<String, String> {
     let exe = find_on_path(if cfg!(windows) { &["gh.exe"] } else { &["gh"] }).ok_or("The GitHub CLI (`gh`) is not installed.")?;
     let (ok, stdout, stderr) = capture(&exe, args, token, GH_TIMEOUT)?;

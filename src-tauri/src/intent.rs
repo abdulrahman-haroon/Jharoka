@@ -1,0 +1,267 @@
+use serde::Serialize;
+
+const MAX_PHRASE_WORDS: usize = 4;
+const TRIGGERS: [&str; 7] = ["in", "on", "for", "inside", "into", "open", "project"];
+const OPENERS: [&str; 5] = ["open", "launch", "switch", "go", "select"];
+const LEADING_FILLER: [&str; 14] = ["please", "can", "could", "you", "ask", "tell", "have", "get", "claude", "to", "and", "then", "that", "just"];
+const JOINERS: [&str; 6] = ["and", "then", "to", "that", "please", "so"];
+const STATUS_PHRASES: [&str; 8] = ["status", "whats running", "what is running", "whats running right now", "what is running right now", "what is happening", "whats happening", "anything running"];
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Intent {
+    Run { project: String, prompt: String },
+    Open { project: String },
+    Clone { repo: String },
+    Status,
+    Unknown { text: String },
+}
+
+struct Word {
+    shown: String,
+    key: String,
+}
+
+fn words(text: &str) -> Vec<Word> {
+    text.split_whitespace()
+        .filter_map(|raw| {
+            let shown = raw.trim_matches(|c: char| !(c.is_alphanumeric() || matches!(c, '/' | '-' | '_' | '.' | '\''))).to_string();
+            let key: String = shown.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
+            (!key.is_empty()).then_some(Word { shown, key })
+        })
+        .collect()
+}
+
+pub fn clean_transcript(raw: &str) -> String {
+    let mut out = String::new();
+    let mut depth = 0u32;
+    for c in raw.chars() {
+        match c {
+            '[' | '(' => depth += 1,
+            ']' | ')' => depth = depth.saturating_sub(1),
+            _ if depth == 0 => out.push(c),
+            _ => {}
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn distance(a: &str, b: &str) -> usize {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.iter().enumerate() {
+        let mut diagonal = row[0];
+        row[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            let above = row[j + 1];
+            row[j + 1] = (diagonal + usize::from(ca != cb)).min(row[j] + 1).min(above + 1);
+            diagonal = above;
+        }
+    }
+    row[b.len()]
+}
+
+fn tolerance(len: usize) -> usize {
+    match len {
+        0..=3 => 0,
+        4..=6 => 1,
+        _ => 2,
+    }
+}
+
+fn match_project(heard: &str, projects: &[(String, String)]) -> Option<usize> {
+    let mut scored: Vec<(usize, usize)> = projects
+        .iter()
+        .enumerate()
+        .map(|(i, (_, key))| (distance(heard, key), i))
+        .filter(|(d, i)| *d <= tolerance(projects[*i].1.chars().count()))
+        .collect();
+    scored.sort();
+    match scored.as_slice() {
+        [] => None,
+        [(_, i)] => Some(*i),
+        [(best, i), (next, _), ..] => (best < next).then_some(*i),
+    }
+}
+
+fn find_project(ws: &[Word], projects: &[(String, String)]) -> Option<(usize, usize, usize)> {
+    for start in 0..ws.len() {
+        if !TRIGGERS.contains(&ws[start].key.as_str()) {
+            continue;
+        }
+        let mut from = start + 1;
+        while ws.get(from).is_some_and(|w| matches!(w.key.as_str(), "the" | "project" | "my")) {
+            from += 1;
+        }
+        let mut best: Option<(usize, usize, usize)> = None;
+        for len in 1..=MAX_PHRASE_WORDS.min(ws.len().saturating_sub(from)) {
+            let heard: String = ws[from..from + len].iter().map(|w| w.key.as_str()).collect();
+            if let Some(i) = match_project(&heard, projects) {
+                let score = distance(&heard, &projects[i].1);
+                if best.is_none_or(|(_, _, s)| score < s) {
+                    best = Some((i, from + len, score));
+                }
+            }
+        }
+        if let Some((i, end, _)) = best {
+            return Some((i, start, end));
+        }
+    }
+    None
+}
+
+fn join(ws: &[Word]) -> String {
+    ws.iter().map(|w| w.shown.as_str()).collect::<Vec<_>>().join(" ")
+}
+
+fn strip_leading(mut ws: &[Word], list: &[&str]) -> usize {
+    let mut skipped = 0;
+    while let Some(first) = ws.first() {
+        if !list.contains(&first.key.as_str()) {
+            break;
+        }
+        ws = &ws[1..];
+        skipped += 1;
+    }
+    skipped
+}
+
+fn strip_trailing_filler(ws: &[Word]) -> &[Word] {
+    let mut end = ws.len();
+    while end > 0 && matches!(ws[end - 1].key.as_str(), "in" | "on" | "for" | "inside" | "the" | "a" | "project" | "my" | "and" | "then" | "please") {
+        end -= 1;
+    }
+    &ws[..end]
+}
+
+fn spoken_repo(ws: &[Word]) -> String {
+    let mut out = String::new();
+    for w in ws {
+        match w.key.as_str() {
+            "slash" => out.push('/'),
+            "dash" | "hyphen" => out.push('-'),
+            "dot" => out.push('.'),
+            "underscore" => out.push('_'),
+            _ => out.push_str(&w.shown),
+        }
+    }
+    out
+}
+
+pub fn parse(transcript: &str, project_names: &[String]) -> Intent {
+    let text = clean_transcript(transcript);
+    let ws = words(&text);
+    let whole = ws.iter().map(|w| w.key.as_str()).collect::<Vec<_>>().join(" ");
+    if STATUS_PHRASES.iter().any(|p| p.replace(' ', "") == whole.replace(' ', "")) {
+        return Intent::Status;
+    }
+    let lead = strip_leading(&ws, &["please", "can", "could", "you"]);
+    if ws.get(lead).is_some_and(|w| w.key == "clone") {
+        let repo = spoken_repo(&ws[lead + 1..]);
+        return if repo.is_empty() { Intent::Unknown { text } } else { Intent::Clone { repo } };
+    }
+    let projects: Vec<(String, String)> = project_names.iter().map(|n| (n.clone(), n.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase())).collect();
+    let Some((index, start, end)) = find_project(&ws, &projects) else { return Intent::Unknown { text } };
+    let project = projects[index].0.clone();
+
+    let after = &ws[end..];
+    let skipped = strip_leading(after, &JOINERS);
+    let after = &after[skipped..];
+    if !after.is_empty() {
+        return Intent::Run { project, prompt: join(after) };
+    }
+    let before = &ws[..start];
+    let before = &before[strip_leading(before, &LEADING_FILLER)..];
+    let before = strip_trailing_filler(before);
+    if before.iter().all(|w| OPENERS.contains(&w.key.as_str()) || matches!(w.key.as_str(), "to" | "the" | "a" | "my" | "project")) {
+        return Intent::Open { project };
+    }
+    Intent::Run { project, prompt: join(before) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names() -> Vec<String> {
+        ["Jharoka", "AgentPulse", "api-server", "Hello-World", "web"].iter().map(|s| s.to_string()).collect()
+    }
+
+    fn run(project: &str, prompt: &str) -> Intent {
+        Intent::Run { project: project.into(), prompt: prompt.into() }
+    }
+
+    #[test]
+    fn a_task_in_a_named_project_is_run() {
+        assert_eq!(parse("Ask Claude in Jharoka to fix the tray icon bug.", &names()), run("Jharoka", "fix the tray icon bug."));
+        assert_eq!(parse("In AgentPulse, add a dark mode toggle", &names()), run("AgentPulse", "add a dark mode toggle"));
+        assert_eq!(parse("Open the project api server and run the tests", &names()), run("api-server", "run the tests"));
+    }
+
+    #[test]
+    fn the_project_may_come_last() {
+        assert_eq!(parse("Ask Claude to fix the tray icon bug in Jharoka", &names()), run("Jharoka", "fix the tray icon bug"));
+        assert_eq!(parse("Please add logging to the api server in the project api server", &names()), run("api-server", "add logging to the api server"));
+    }
+
+    #[test]
+    fn opening_without_a_task_only_opens() {
+        assert_eq!(parse("Open Jharoka", &names()), Intent::Open { project: "Jharoka".into() });
+        assert_eq!(parse("open the project agent pulse", &names()), Intent::Open { project: "AgentPulse".into() });
+        assert_eq!(parse("Switch to the project web", &names()), Intent::Open { project: "web".into() });
+    }
+
+    #[test]
+    fn small_mishearings_still_match() {
+        assert_eq!(parse("in Jaroka fix the build", &names()), run("Jharoka", "fix the build"));
+        assert_eq!(parse("in agent pulse fix the build", &names()), run("AgentPulse", "fix the build"));
+        assert_eq!(parse("in hello world write a readme", &names()), run("Hello-World", "write a readme"));
+    }
+
+    #[test]
+    fn unrelated_names_do_not_match() {
+        assert_eq!(parse("in banana fix the build", &names()), Intent::Unknown { text: "in banana fix the build".into() });
+        assert!(matches!(parse("in we fix the build", &names()), Intent::Unknown { .. }));
+    }
+
+    #[test]
+    fn two_equally_close_projects_are_ambiguous() {
+        let two = vec!["api-one".to_string(), "api-ore".to_string()];
+        assert!(matches!(parse("in apioxe fix the build", &two), Intent::Unknown { .. }));
+        assert_eq!(parse("in api one fix the build", &two), run("api-one", "fix the build"));
+    }
+
+    #[test]
+    fn cloning_understands_spoken_symbols() {
+        assert_eq!(parse("Clone octocat slash Hello-World", &names()), Intent::Clone { repo: "octocat/Hello-World".into() });
+        assert_eq!(parse("clone octocat/hello dash world", &names()), Intent::Clone { repo: "octocat/hello-world".into() });
+        assert_eq!(parse("clone", &names()), Intent::Unknown { text: "clone".into() });
+    }
+
+    #[test]
+    fn status_questions_are_recognised() {
+        for text in ["Status.", "What's running?", "What is running right now?", "what is happening"] {
+            assert_eq!(parse(text, &names()), Intent::Status, "{text}");
+        }
+        assert!(matches!(parse("what is the status of the web", &names()), Intent::Unknown { .. }));
+    }
+
+    #[test]
+    fn sound_annotations_are_removed() {
+        assert_eq!(clean_transcript("[BLANK_AUDIO]"), "");
+        assert_eq!(clean_transcript("(keyboard clicking) open Jharoka [music]"), "open Jharoka");
+        assert_eq!(parse("[BLANK_AUDIO]", &names()), Intent::Unknown { text: String::new() });
+    }
+
+    #[test]
+    fn without_projects_nothing_matches() {
+        assert!(matches!(parse("in Jharoka fix it", &[]), Intent::Unknown { .. }));
+    }
+
+    #[test]
+    fn edit_distance_is_standard() {
+        assert_eq!(distance("kitten", "sitting"), 3);
+        assert_eq!(distance("", "abc"), 3);
+        assert_eq!(distance("same", "same"), 0);
+    }
+}
