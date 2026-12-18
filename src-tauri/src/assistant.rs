@@ -43,12 +43,23 @@ pub fn merge_projects(added: Vec<folders::Folder>, recent: Vec<(String, String)>
     out
 }
 
+pub fn plausible_project(name: &str, path: &Path, home: Option<&Path>) -> bool {
+    let looks_like_an_id = name.len() >= 12 && name.chars().all(|c| c.is_ascii_hexdigit() || c == '-');
+    name.chars().count() >= 2 && !looks_like_an_id && home.is_none_or(|h| !same_folder(h, path)) && path.is_dir()
+}
+
+fn same_folder(a: &Path, b: &Path) -> bool {
+    let trim = |p: &Path| p.to_string_lossy().trim_end_matches(['/', '\\']).to_ascii_lowercase();
+    trim(a) == trim(b)
+}
+
 fn recent_folders(state: &AppState) -> Vec<(String, String)> {
+    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from);
     let Ok(cache) = state.cache.lock() else { return Vec::new() };
     let mut latest: HashMap<String, (Option<jiff::Timestamp>, String)> = HashMap::new();
     for meta in cache.meta().values().filter(|m| !m.cwd.is_empty()) {
         let name = logs::project_name(&meta.cwd);
-        if name != "unknown" && latest.get(&name).is_none_or(|(ts, _)| meta.last_ts > *ts) {
+        if name != "unknown" && plausible_project(&name, Path::new(&meta.cwd), home.as_deref()) && latest.get(&name).is_none_or(|(ts, _)| meta.last_ts > *ts) {
             latest.insert(name, (meta.last_ts, meta.cwd.clone()));
         }
     }
@@ -313,6 +324,21 @@ mod tests {
         );
         let view: Vec<(&str, &str, &str)> = merged.iter().map(|p| (p.name.as_str(), p.path.as_str(), p.source)).collect();
         assert_eq!(view, [("api", "/added/api", "added"), ("Docs", "/found/docs", "found"), ("web", "/recent/web", "recent")]);
+    }
+
+    #[test]
+    fn ids_home_folders_and_missing_folders_are_not_projects() {
+        let base = std::env::temp_dir().join(format!("jharoka-plausible-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let real = base.join("AgentPulse");
+        std::fs::create_dir_all(&real).unwrap();
+        assert!(plausible_project("AgentPulse", &real, Some(&base)));
+        assert!(!plausible_project("AgentPulse", &real, Some(&real)));
+        assert!(!plausible_project("AgentPulse", &base.join("gone"), None));
+        assert!(!plausible_project("b246b4fb-b3d9-43fc-89e0-b32f51b963c5", &real, None));
+        assert!(!plausible_project("x", &real, None));
+        assert!(plausible_project("B2C_FE", &real, None));
+        std::fs::remove_dir_all(base).unwrap();
     }
 
     #[test]

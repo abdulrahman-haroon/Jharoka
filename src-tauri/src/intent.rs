@@ -117,6 +117,17 @@ fn find_project(ws: &[Word], projects: &[(String, String)]) -> Option<(usize, us
     })
 }
 
+const MIN_NAMED_LEN: usize = 5;
+
+fn named_anywhere(ws: &[Word], projects: &[(String, String)]) -> Option<usize> {
+    (0..ws.len()).find_map(|start| {
+        (1..=MAX_PHRASE_WORDS.min(ws.len() - start)).find_map(|len| {
+            let heard: String = ws[start..start + len].iter().map(|w| w.key.as_str()).collect();
+            projects.iter().position(|(_, key)| key.chars().count() >= MIN_NAMED_LEN && *key == heard)
+        })
+    })
+}
+
 fn join(ws: &[Word]) -> String {
     ws.iter().map(|w| w.shown.as_str()).collect::<Vec<_>>().join(" ")
 }
@@ -182,7 +193,12 @@ pub fn parse(transcript: &str, project_names: &[String]) -> Intent {
         };
     }
     let comparing = ws.get(lead).is_some_and(|w| w.key == "compare");
-    let Some((index, start, end)) = find_project(&ws, &projects) else { return Intent::Unknown { text } };
+    let Some((index, start, end)) = find_project(&ws, &projects) else {
+        return match named_anywhere(&ws, &projects) {
+            Some(index) => Intent::Run { project: projects[index].0.clone(), prompt: text },
+            None => Intent::Unknown { text },
+        };
+    };
     let project = projects[index].0.clone();
     if comparing {
         let after = &ws[end..];
@@ -269,6 +285,20 @@ mod tests {
             assert_eq!(parse(text, &names()), Intent::Status, "{text}");
         }
         assert!(matches!(parse("what is the status of the web", &names()), Intent::Unknown { .. }));
+    }
+
+    #[test]
+    fn a_sentence_that_names_a_project_becomes_a_task_in_it() {
+        let said = "I want you to see if you are able to access AgentPulse project.";
+        assert_eq!(parse(said, &names()), run("AgentPulse", said));
+        let said = "can you tell me what Jharoka does";
+        assert_eq!(parse(said, &names()), run("Jharoka", said));
+    }
+
+    #[test]
+    fn short_names_are_not_picked_out_of_ordinary_sentences() {
+        assert!(matches!(parse("the web is full of things", &names()), Intent::Unknown { .. }));
+        assert!(matches!(parse("good morning everyone", &names()), Intent::Unknown { .. }));
     }
 
     #[test]
