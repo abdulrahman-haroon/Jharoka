@@ -50,11 +50,13 @@ pub struct VoiceSettings {
     pub smart: bool,
     /// Off by default. A spoken task for a project starts at once, or goes to that project's open chat, with no card to confirm.
     pub auto_start: bool,
+    /// In toggle mode the recording ends by itself after a pause in speech.
+    pub end_on_silence: bool,
 }
 
 impl Default for VoiceSettings {
     fn default() -> Self {
-        Self { enabled: false, hotkey: "Ctrl+Shift+Alt+Space".into(), model: "fast".into(), mode: "hold".into(), smart: false, auto_start: false }
+        Self { enabled: false, hotkey: "Ctrl+Shift+Alt+Space".into(), model: "fast".into(), mode: "hold".into(), smart: false, auto_start: false, end_on_silence: true }
     }
 }
 
@@ -351,7 +353,7 @@ mod tests {
 
     #[test]
     fn the_talk_key_needs_a_modifier_and_a_key() {
-        let voice = |hotkey: &str, model: &str| VoiceSettings { enabled: true, hotkey: hotkey.into(), model: model.into(), mode: "hold".into(), smart: false, auto_start: false };
+        let voice = |hotkey: &str, model: &str| VoiceSettings { enabled: true, hotkey: hotkey.into(), model: model.into(), mode: "hold".into(), smart: false, auto_start: false, end_on_silence: true };
         for ok in ["Ctrl+Shift+Alt+Space", "Ctrl+Alt+V", "Alt+F9", "Shift+Ctrl+K"] {
             assert!(validate_voice(&voice(ok, "fast")).is_ok(), "{ok}");
         }

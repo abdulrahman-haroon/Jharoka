@@ -968,7 +968,14 @@ fn spawn_voice_worker(app: AppHandle, keys: std::sync::mpsc::Receiver<bool>) {
                                 let (speech, projects) = (state.speech.clone(), assistant::project_names(&state));
                                 Arc::new(move |samples: &[i16]| speech.transcribe("fast", samples, &projects).ok().map(|t| intent::clean_transcript(&t))) as voice::Live
                             });
-                            let _ = state.voice.begin(toggle, focused, live);
+                            let stop: Option<voice::Stop> = (toggle && state.settings.lock().is_ok_and(|s| s.voice.end_on_silence)).then(|| {
+                                let keys = state.voice_keys.clone();
+                                Arc::new(move || {
+                                    let _ = keys.send(true);
+                                    let _ = keys.send(false);
+                                }) as voice::Stop
+                            });
+                            let _ = state.voice.begin(toggle, focused, live, stop);
                             show_voice_overlay(&app);
                         }
                         (false, false, _) | (true, true, true) => end(&state),

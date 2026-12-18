@@ -51,6 +51,7 @@ pub enum Step {
 }
 
 const MAX_TEXT_CHARS: usize = 4_000;
+const SILENCE_STEP: Duration = Duration::from_millis(60);
 const HOLD: Duration = Duration::from_secs(4);
 const PREVIEW_EVERY: Duration = Duration::from_millis(900);
 const PREVIEW_MIN_SAMPLES: usize = 12_000;
@@ -61,6 +62,8 @@ pub type Announce = Arc<dyn Fn(&View) + Send + Sync>;
 /// Tries to use the words as the answer to a question an agent is waiting on.
 /// Turns what has been heard so far into text, for the live preview.
 pub type Live = Arc<dyn Fn(&[i16]) -> Option<String> + Send + Sync>;
+/// Ends the recording, as pressing the talk key again would.
+pub type Stop = Arc<dyn Fn() + Send + Sync>;
 pub type Answer = Arc<dyn Fn(&str) -> Option<Result<String, String>> + Send + Sync>;
 
 #[derive(Clone)]
@@ -227,6 +230,27 @@ impl Voice {
         View { level: inner.recorder.as_ref().map_or(0.0, Recorder::level), ..inner.view.clone() }
     }
 
+    fn stop_on_silence(&self, seq: u64, stop: Stop) {
+        let shared = self.clone();
+        std::thread::spawn(move || {
+            let mut endpoint = audio::Endpointer::default();
+            loop {
+                std::thread::sleep(SILENCE_STEP);
+                let level = {
+                    let inner = shared.lock();
+                    match (&inner.recorder, inner.view.phase) {
+                        (Some(recorder), Phase::Listening) if inner.view.seq == seq => recorder.level(),
+                        _ => return,
+                    }
+                };
+                if endpoint.feed(level, SILENCE_STEP) {
+                    stop();
+                    return;
+                }
+            }
+        });
+    }
+
     fn preview(&self, seq: u64, live: Live) {
         let shared = self.clone();
         std::thread::spawn(move || {
@@ -263,7 +287,7 @@ impl Voice {
         self.lock().pending.clone()
     }
 
-    pub fn begin(&self, toggle: bool, focused: bool, live: Option<Live>) -> Result<(), String> {
+    pub fn begin(&self, toggle: bool, focused: bool, live: Option<Live>, stop: Option<Stop>) -> Result<(), String> {
         let mut inner = self.lock();
         match inner.view.phase {
             Phase::Listening => return Ok(()),
@@ -281,6 +305,9 @@ impl Voice {
                 drop(inner);
                 if let Some(live) = live {
                     self.preview(seq, live);
+                }
+                if let Some(stop) = stop {
+                    self.stop_on_silence(seq, stop);
                 }
                 Ok(())
             }

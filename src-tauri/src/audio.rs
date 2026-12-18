@@ -143,6 +143,40 @@ pub fn to_speech_samples(input: &[f32], rate: u32, channels: u16) -> Vec<i16> {
     samples.iter().map(|s| (s * scale * 32767.0).round().clamp(-32768.0, 32767.0) as i16).collect()
 }
 
+const CALIBRATE: Duration = Duration::from_millis(400);
+const ENDS_AFTER_SPEECH: Duration = Duration::from_millis(1200);
+const ENDS_WITHOUT_SPEECH: Duration = Duration::from_secs(6);
+const MIN_SPEECH_LEVEL: f32 = 0.03;
+
+/// Decides when someone has finished talking, from the microphone level alone: the first moments
+/// set the background level, speech is clearly above it, and a pause after speech ends the turn.
+#[derive(Default)]
+pub struct Endpointer {
+    elapsed: Duration,
+    background: f32,
+    samples: u32,
+    heard: bool,
+    quiet: Duration,
+}
+
+impl Endpointer {
+    pub fn feed(&mut self, level: f32, step: Duration) -> bool {
+        self.elapsed += step;
+        if self.elapsed <= CALIBRATE {
+            self.background = (self.background * self.samples as f32 + level) / (self.samples + 1) as f32;
+            self.samples += 1;
+            return false;
+        }
+        if level > MIN_SPEECH_LEVEL.max(self.background * 2.5) {
+            self.heard = true;
+            self.quiet = Duration::ZERO;
+        } else {
+            self.quiet += step;
+        }
+        if self.heard { self.quiet >= ENDS_AFTER_SPEECH } else { self.elapsed >= ENDS_WITHOUT_SPEECH }
+    }
+}
+
 pub fn has_speech(samples: &[i16]) -> bool {
     samples.len() >= MIN_SAMPLES && samples.iter().any(|s| s.unsigned_abs() >= SPEECH_PEAK.unsigned_abs())
 }
@@ -233,5 +267,29 @@ mod tests {
         assert_eq!(u32::from_le_bytes(wav[40..44].try_into().unwrap()), 6);
         assert_eq!(wav.len(), 50);
         assert_eq!(i16::from_le_bytes(wav[46..48].try_into().unwrap()), -2);
+    }
+}
+
+#[cfg(test)]
+mod endpoint_tests {
+    use super::*;
+
+    fn run(levels: &[f32]) -> Option<usize> {
+        let mut e = Endpointer::default();
+        levels.iter().position(|l| e.feed(*l, Duration::from_millis(100)))
+    }
+
+    #[test]
+    fn a_pause_after_speech_ends_the_turn() {
+        let mut levels = vec![0.01; 5];
+        levels.extend(vec![0.3; 10]);
+        levels.extend(vec![0.01; 20]);
+        assert_eq!(run(&levels), Some(5 + 10 + 11));
+    }
+
+    #[test]
+    fn nothing_said_ends_after_six_seconds_and_background_noise_is_not_speech() {
+        assert_eq!(run(&vec![0.02; 80]), Some(59));
+        assert_eq!(run(&vec![0.01; 30]), None);
     }
 }

@@ -150,6 +150,15 @@ export function VoiceCard({ voice, save }: Props) {
             ))}
           </div>
 
+          {voice.mode === "toggle" && (
+            <>
+              <label className="check-row">
+                <input type="checkbox" checked={voice.end_on_silence} onChange={(e) => update({ end_on_silence: e.target.checked })} />
+                Stop listening when I stop talking
+              </label>
+              <p className="field-hint">The recording ends about a second after you finish a sentence, or after six seconds of silence. The microphone is still only on between your two key presses, and the indicator is always visible.</p>
+            </>
+          )}
           <label className="check-row">
             <input type="checkbox" checked={voice.smart} onChange={(e) => update({ smart: e.target.checked })} />
             Understand loose sentences with Claude
