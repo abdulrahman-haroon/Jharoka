@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { projectBranch, sessionHistory, taskDismiss, taskReadAloud, taskSend, taskStart, taskStop, workspaceForgetFolder, type AgentTask, type Dashboard, type Project, type SessionRow } from "../api";
 import { providerName } from "../components/Agents";
-import { PlusIcon } from "../components/Icons";
+import { PlusIcon, SearchIcon } from "../components/Icons";
+import { MODEL_CHOICES, modelName } from "../features/models";
 import { Composer } from "../components/cockpit/Composer";
 import { Inspector } from "../components/cockpit/Inspector";
+import { SessionStrip } from "../components/cockpit/SessionStrip";
 import { SessionThread, TaskThread } from "../components/cockpit/Thread";
 import { claudeFiveHour, clock, initials, limitLabel, sameProject, taskActivity, taskTitle, taskTone, type ProjectInfo, type Tone } from "../features/projects";
 import type { VoiceInfo } from "../features/voice";
@@ -27,6 +29,14 @@ type Props = {
 };
 
 const INSPECTOR_KEY = "agentpulse.cockpitInspector";
+const WIDTH_KEY = "agentpulse.cockpitInspectorWidth";
+const RAIL_KEY = "agentpulse.cockpitRail";
+const MIN_INSPECTOR = 320;
+const DEFAULT_INSPECTOR = 392;
+const RAIL_OPEN = 240;
+const RAIL_CLOSED = 56;
+const LIST_WIDTH = 264;
+const MIN_THREAD = 420;
 const STATUS_TEXT: Record<AgentTask["status"], string> = { working: "Working", waiting: "Waiting for you", idle: "Ready", error: "Failed", stopped: "Stopped" };
 
 function readInspector() {
@@ -35,6 +45,22 @@ function readInspector() {
     return saved ? saved === "open" : window.innerWidth >= 1024;
   } catch {
     return true;
+  }
+}
+
+function readStored(key: string, fallback: string) {
+  try {
+    return localStorage.getItem(key) ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeStored(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    return;
   }
 }
 
@@ -55,6 +81,22 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, voice,
   const [inspector, setInspector] = useState(readInspector);
   const [error, setError] = useState("");
   const [newProject, setNewProject] = useState(project);
+  const [newModel, setNewModel] = useState("");
+  const [railOpen, setRailOpen] = useState(() => readStored(RAIL_KEY, "closed") === "open");
+  const [railFilter, setRailFilter] = useState("");
+  const [inspWidth, setInspWidth] = useState(() => Number(readStored(WIDTH_KEY, String(DEFAULT_INSPECTOR))) || DEFAULT_INSPECTOR);
+  const [wide, setWide] = useState(false);
+  const [boxWidth, setBoxWidth] = useState(0);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const measure = () => setBoxWidth(el.clientWidth);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   const [branch, setBranch] = useState<string | null>(null);
   useEffect(() => {
     setBranch(null);
@@ -91,6 +133,36 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, voice,
   useEffect(() => { onTitle(title); }, [title, onTitle]);
   useEffect(() => () => onTitle(""), [onTitle]);
 
+  const rail = railOpen ? RAIL_OPEN : RAIL_CLOSED;
+  const maxInspector = Math.max(MIN_INSPECTOR, boxWidth - rail - LIST_WIDTH - MIN_THREAD);
+  const insp = wide ? Math.max(MIN_INSPECTOR, Math.min(maxInspector, Math.round(boxWidth * 0.6))) : Math.max(MIN_INSPECTOR, Math.min(maxInspector, inspWidth));
+  const resizeInspector = (width: number) => {
+    const next = Math.max(MIN_INSPECTOR, Math.min(maxInspector, Math.round(width)));
+    setWide(false);
+    setInspWidth(next);
+    writeStored(WIDTH_KEY, String(next));
+  };
+  const dragInspector = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const right = box.current?.getBoundingClientRect().right ?? 0;
+    const move = (ev: PointerEvent) => resizeInspector(right - ev.clientX);
+    const stop = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", stop);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", stop);
+  };
+  const nudgeInspector = (e: React.KeyboardEvent) => {
+    if (e.key === "ArrowLeft") { e.preventDefault(); resizeInspector(insp + 32); }
+    if (e.key === "ArrowRight") { e.preventDefault(); resizeInspector(insp - 32); }
+  };
+  const toggleRail = () => {
+    const next = !railOpen;
+    setRailOpen(next);
+    writeStored(RAIL_KEY, next ? "open" : "closed");
+  };
+  const shownProjects = railFilter.trim() ? projects.filter((p) => p.name.toLowerCase().includes(railFilter.trim().toLowerCase())) : projects;
   const toggleInspector = () => {
     const next = !inspector;
     setInspector(next);
@@ -98,7 +170,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, voice,
   };
   const commands = task?.commands.length ? task.commands : own.find((t) => t.commands.length)?.commands ?? tasks.find((t) => t.commands.length)?.commands ?? [];
   const startTask = (name: string, text: string, resume: string | null, images: Parameters<typeof taskStart>[3]) =>
-    taskStart(name, text, resume, images).then((id) => {
+    taskStart(name, text, resume, images, newModel || null).then((id) => {
       onChange();
       if (!sameProject(name, project)) onProject(name);
       setSel({ kind: "task", id });
@@ -110,16 +182,37 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, voice,
   const resumable = row && row.provider === "claude" && !row.saved;
 
   return (
-    <div className={`cockpit ${inspector ? "" : "cockpit-no-insp"}`}>
-      <nav className="ck-rail" aria-label="Projects">
-        {projects.map((p) => (
+    <div ref={box} className={`cockpit ${inspector ? "" : "cockpit-no-insp"} ${railOpen ? "cockpit-rail-open" : ""}`} style={{ "--ck-rail": `${rail}px`, "--ck-insp": `${insp}px` } as React.CSSProperties}>
+      <nav className={`ck-rail ${railOpen ? "ck-rail-open" : ""}`} aria-label="Projects">
+        <button type="button" className="sh-icon-btn ck-rail-toggle" onClick={toggleRail} aria-expanded={railOpen} aria-label={railOpen ? "Collapse the project list" : "Show project names"} title={railOpen ? "Collapse" : "Show project names"}>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path d={railOpen ? "M15 6l-6 6 6 6" : "M9 6l6 6-6 6"} /></svg>
+        </button>
+        {railOpen && (
+          <label className="ck-rail-filter">
+            <SearchIcon size={13} />
+            <input value={railFilter} onChange={(e) => setRailFilter(e.target.value)} placeholder="Find a project" aria-label="Find a project" />
+          </label>
+        )}
+        {shownProjects.map((p) => (
           <button key={p.name} type="button" className={`ck-pj ${sameProject(p.name, project) ? "ck-pj-on" : ""}`} onClick={() => onProject(p.name)} aria-label={`${p.name}: ${p.sub}`} aria-current={sameProject(p.name, project) ? "true" : undefined} title={`${p.name} · ${p.sub}`}>
-            {initials(p.name)}
-            {p.tone !== "idle" && <RailRing tone={p.tone} />}
-            {p.pending > 0 && <span className="orbit-badge">{p.pending}</span>}
+            <span className="ck-pj-disc">
+              {initials(p.name)}
+              {p.tone !== "idle" && <RailRing tone={p.tone} />}
+              {p.pending > 0 && <span className="orbit-badge">{p.pending}</span>}
+            </span>
+            {railOpen && (
+              <span className="ck-pj-text">
+                <span className="ck-pj-name">{p.name}</span>
+                <span className={`ck-pj-sub ${p.tone === "need" ? "orbit-sub-need" : ""}`}>{p.sub}</span>
+              </span>
+            )}
           </button>
         ))}
-        <button type="button" className="ck-pj ck-pj-add" onClick={() => onAdd("add")} aria-label="Add or clone a project" title="Add or clone a project"><PlusIcon size={14} /></button>
+        {railOpen && shownProjects.length === 0 && <p className="sh-s sh-t3 ck-rail-none">No project matches.</p>}
+        <button type="button" className="ck-pj ck-pj-add" onClick={() => onAdd("add")} aria-label="Add or clone a project" title="Add or clone a project">
+          <span className="ck-pj-disc"><PlusIcon size={14} /></span>
+          {railOpen && <span className="ck-pj-text"><span className="ck-pj-name">Add or clone</span></span>}
+        </button>
       </nav>
 
       <aside className="ck-list" aria-label="Conversations">
@@ -172,7 +265,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, voice,
           {task && <span className={`ck-state ck-state-${taskTone(task.status)} sh-s`}><span className={`sh-dot sh-${taskTone(task.status)}`} aria-hidden="true" />{STATUS_TEXT[task.status]}</span>}
           {row && <span className="ck-state sh-s sh-t3">Read only{resumable ? " · reply to continue it" : ""}</span>}
           <span className="sh-grow" />
-          {task && <span className="sh-s sh-t3 ck-meta">Claude{task.model ? ` · ${task.model}` : ""} · {duration(Date.now() - Date.parse(task.started))}</span>}
+          {task && <span className="sh-s sh-t3 ck-meta">{modelName(task.model)}{task.context_pct != null ? ` · ${task.context_pct}% context` : ""} · {duration(Date.now() - Date.parse(task.started))}</span>}
           {row && <span className="sh-s sh-t3 ck-meta">{providerName(row.provider)}{row.model ? ` · ${row.model}` : ""}</span>}
           {task && !live && <button type="button" className="sh-btn sh-ghost" onClick={() => run(taskDismiss(task.id).then(() => setSel({ kind: "new" })))}>Dismiss</button>}
           <button type="button" className={`sh-icon-btn ck-insp-toggle ${inspector ? "ck-insp-toggle-on" : ""}`} onClick={toggleInspector} aria-pressed={inspector} aria-label={inspector ? "Hide inspector" : "Show inspector"} title={inspector ? "Hide inspector" : "Show inspector"}>
@@ -186,13 +279,21 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, voice,
               <div className="ck-new-orb" aria-hidden="true" />
               <h2 className="ck-new-title">What should Claude do?</h2>
               <p className="sh-t2">Claude works in the project's own folder. Edits inside it happen on their own; commands and anything outside wait for your OK here.</p>
-              <label className="ck-new-field">
-                <span className="sh-cap">Project</span>
-                <select className="sh-input" value={newProject} onChange={(e) => setNewProject(e.target.value)}>
-                  {projects.length === 0 && <option value="">No projects yet</option>}
-                  {projects.map((p) => <option key={p.name} value={p.name}>{p.name}</option>)}
-                </select>
-              </label>
+              <div className="ck-new-row">
+                <label className="ck-new-field">
+                  <span className="sh-cap">Project</span>
+                  <select className="sh-input" value={newProject} onChange={(e) => setNewProject(e.target.value)}>
+                    {projects.length === 0 && <option value="">No projects yet</option>}
+                    {projects.map((p) => <option key={p.name} value={p.name}>{p.name}</option>)}
+                  </select>
+                </label>
+                <label className="ck-new-field">
+                  <span className="sh-cap">Model</span>
+                  <select className="sh-input" value={newModel} onChange={(e) => setNewModel(e.target.value)}>
+                    {MODEL_CHOICES.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+                  </select>
+                </label>
+              </div>
             </div>
           </div>
         )}
@@ -208,6 +309,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, voice,
             <Composer key={`new-${project}`} label="The task" placeholder={newProject ? `Ask Claude in ${newProject} to …` : "Add a project first"} canSend={!!newProject} working={false} commands={commands} voice={voice} sendLabel="Start" autoFocus onError={setError}
               onSend={(text, images) => startTask(newProject, text, null, images)} />
           )}
+          {task && <SessionStrip task={task} />}
           {task && (
             <Composer key={task.id} label="Your next message" voice={voice} commands={commands} onError={setError}
               placeholder={task.status === "idle" ? "Reply, or give the next step" : task.status === "waiting" ? "Claude is waiting for your answer above" : live ? "Claude is working. Stop it to change course." : task.session_id ? "Continue this conversation" : "This task can't be continued"}
@@ -224,7 +326,12 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, voice,
         </div>
       </main>
 
-      {inspector && <Inspector project={project} task={task} row={row} live={liveSession} onClose={toggleInspector} />}
+      {inspector && (
+        <>
+          <div className="ck-resizer" role="separator" aria-orientation="vertical" aria-label="Resize the inspector" aria-valuenow={insp} aria-valuemin={MIN_INSPECTOR} aria-valuemax={maxInspector} tabIndex={0} onPointerDown={dragInspector} onKeyDown={nudgeInspector} onDoubleClick={() => setWide((w) => !w)} style={{ right: insp - 3 }} />
+          <Inspector project={project} task={task} row={row} live={liveSession} wide={wide} onWide={() => setWide((w) => !w)} onClose={toggleInspector} />
+        </>
+      )}
     </div>
   );
 }

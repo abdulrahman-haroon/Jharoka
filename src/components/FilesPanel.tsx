@@ -5,11 +5,12 @@ import { FolderIcon } from "./Icons";
 const size = (n: number) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`);
 const join = (dir: string, name: string) => (dir ? `${dir}/${name}` : name);
 
-export function FilesPanel({ project }: { project: string }) {
+export function FilesPanel({ project, focusView = false }: { project: string; focusView?: boolean }) {
   const [dir, setDir] = useState("");
   const [entries, setEntries] = useState<FileEntry[] | null>(null);
   const [file, setFile] = useState<FileView | null>(null);
   const [error, setError] = useState("");
+  const [wrap, setWrap] = useState(false);
 
   useEffect(() => { setDir(""); setFile(null); }, [project]);
   useEffect(() => {
@@ -27,15 +28,27 @@ export function FilesPanel({ project }: { project: string }) {
   };
   const up = () => { setFile(null); setDir(dir.includes("/") ? dir.slice(0, dir.lastIndexOf("/")) : ""); };
 
+  const reading = focusView && file !== null;
+
   return (
-    <div className="files">
+    <div className={`files ${reading ? "files-reading" : ""}`}>
       <div className="files-bar">
-        <button type="button" className="ghost" disabled={!dir} onClick={up}>Up</button>
-        <code>{project}/{dir}</code>
+        {reading ? (
+          <>
+            <button type="button" className="ghost" onClick={() => setFile(null)}>Back to files</button>
+            <code title={file.path}>{file.path}</code>
+            {!file.image && !file.binary && <label className="files-wrap field-hint"><input type="checkbox" checked={wrap} onChange={(e) => setWrap(e.target.checked)} /> Wrap lines</label>}
+          </>
+        ) : (
+          <>
+            <button type="button" className="ghost" disabled={!dir} onClick={up}>Up</button>
+            <code>{project}/{dir}</code>
+          </>
+        )}
       </div>
       {error && <p className="reply-error" role="alert">{error}</p>}
       <div className="files-body">
-        <ul className="files-list" aria-label="Files">
+        {!reading && <ul className="files-list" aria-label="Files">
           {entries === null && !error && <li className="muted">Loading…</li>}
           {entries?.length === 0 && <li className="muted">Empty folder.</li>}
           {entries?.map((e) => (
@@ -47,7 +60,7 @@ export function FilesPanel({ project }: { project: string }) {
               </button>
             </li>
           ))}
-        </ul>
+        </ul>}
         <div className="files-view">
           {!file && <p className="muted">Pick a file to read it. This is read-only. Secrets such as .env files and keys are never shown.</p>}
           {file?.image && (
@@ -59,8 +72,8 @@ export function FilesPanel({ project }: { project: string }) {
           {file && !file.image && file.binary && <p className="muted">{file.path} is not a text file.</p>}
           {file && !file.image && !file.binary && (
             <>
-              <p className="field-hint">{file.path}{file.truncated && " · showing the first 512 KB"}</p>
-              <pre className="files-text">{file.text}</pre>
+              {file.truncated && <p className="field-hint">Showing the first 512 KB</p>}
+              <pre className={`files-text ${wrap ? "files-wrapped" : ""}`}>{file.text}</pre>
             </>
           )}
         </div>

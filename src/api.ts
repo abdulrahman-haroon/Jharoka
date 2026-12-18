@@ -357,9 +357,23 @@ export type AgentTask = {
   model: string;
   commands: string[];
   todos: Todo[];
+  details: TaskDetails;
+  context_tokens: number;
+  context_pct: number | null;
+};
+export type TaskDetails = {
+  version: string;
+  permission_mode: string;
+  output_style: string;
+  plugins: string[];
+  mcp: { name: string; status: string }[];
+  agents: string[];
+  tools: number;
+  skills: number;
 };
 export type Attachment = { name: string; data: string };
-export const taskStart = (project: string, prompt: string, resume: string | null, images: Attachment[] = []) => invoke<string>("task_start", { project, prompt, resume, images });
+export const taskStart = (project: string, prompt: string, resume: string | null, images: Attachment[] = [], model: string | null = null) => invoke<string>("task_start", { project, prompt, resume, images, model });
+export const taskSetModel = (id: string, model: string) => invoke("task_set_model", { id, model });
 export type ProjectFolder = { name: string; path: string };
 export type Project = { name: string; path: string; source: "added" | "recent" | "found" };
 export type Nav = { page: string; project: string; prompt: string };

@@ -16,9 +16,12 @@ type Props = {
   onTask: (t: AgentTask) => void;
   onOpenSession: (id: string) => void;
   onAdd: () => void;
+  onMore: () => void;
   onChange: () => void;
 };
 
+const MAX_NODES = 12;
+const LABEL_ROOM = 84;
 const lower = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 
 function useSize<T extends HTMLElement>() {
@@ -142,7 +145,7 @@ function Sparkline({ values }: { values: number[] }) {
   );
 }
 
-export function OrbitHome({ data, tasks, projects, voice, onProject, onTask, onOpenSession, onAdd, onChange }: Props) {
+export function OrbitHome({ data, tasks, projects, voice, onProject, onTask, onOpenSession, onAdd, onMore, onChange }: Props) {
   const [fieldRef, size] = useSize<HTMLDivElement>();
   const [text, setText] = useState("");
   const [error, setError] = useState("");
@@ -172,21 +175,23 @@ export function OrbitHome({ data, tasks, projects, voice, onProject, onTask, onO
   const { w, h } = size;
   const cx = w / 2;
   const cy = h / 2;
-  const orb = Math.round(Math.max(56, Math.min(128, Math.min(w / 2 - 72, h / 2 - 48) * 0.34)));
-  const rIn = Math.max(Math.min(w / 2 - 72, h / 2 - 48) * 0.62, orb / 2 + 64);
-  const R = Math.max(rIn + 72, Math.min(w / 2 - 72, h / 2 - 48));
+  const reach = Math.max(Math.min(w / 2 - 90, h / 2 - LABEL_ROOM), 120);
+  const orb = Math.round(Math.max(56, Math.min(128, reach * 0.34)));
+  const rIn = Math.max(reach * 0.62, orb / 2 + 64);
+  const R = Math.max(rIn + 72, reach);
   const capIn = Math.max(3, Math.floor((2 * Math.PI * rIn) / 128));
-  const capOut = Math.max(4, Math.floor((2 * Math.PI * R) / 128) - 1);
+  const capOut = Math.max(4, Math.floor((2 * Math.PI * R) / 128) - 2);
   const active = projects.filter((p) => p.tone !== "idle");
-  const inner = active.slice(0, capIn);
-  const outer = [...active.slice(capIn), ...projects.filter((p) => p.tone === "idle")].slice(0, capOut);
+  const inner = active.slice(0, Math.min(capIn, MAX_NODES));
+  const outer = [...active.slice(inner.length), ...projects.filter((p) => p.tone === "idle")].slice(0, Math.max(0, Math.min(capOut, MAX_NODES - inner.length)));
   const hidden = projects.length - inner.length - outer.length;
   const place = (r: number, deg: number) => ({ x: cx + r * Math.cos((deg * Math.PI) / 180), y: cy + r * Math.sin((deg * Math.PI) / 180) });
   const nodes = [
     ...inner.map((p, i) => ({ p, ...place(rIn, -50 + (i * 360) / inner.length) })),
-    ...outer.map((p, i) => ({ p, ...place(R, -115 + ((i + 1) * 360) / (outer.length + 1)) })),
+    ...outer.map((p, i) => ({ p, ...place(R, -115 + ((i + 1) * 360) / (outer.length + 2)) })),
   ];
   const addAt = place(R, -115);
+  const moreAt = place(R, -115 + ((outer.length + 1) * 360) / (outer.length + 2));
 
   const submit = () => {
     const words = text.trim();
@@ -295,6 +300,12 @@ export function OrbitHome({ data, tasks, projects, voice, onProject, onTask, onO
                 <span className="orbit-disc"><PlusIcon size={14} /></span>
                 <span className="orbit-sub">Add or clone</span>
               </button>
+              {hidden > 0 && (
+                <button type="button" className="orbit-node orbit-add" style={{ left: moreAt.x, top: moreAt.y }} onClick={onMore} aria-label={`${hidden} more projects. Open the menu to search them`}>
+                  <span className="orbit-disc">+{hidden}</span>
+                  <span className="orbit-sub">more</span>
+                </button>
+              )}
               {projects.length === 0 && <p className="orbit-hint-empty sh-s sh-t3" style={{ top: cy + orb / 2 + 28 }}>Add a folder or clone a repository to see it here.</p>}
             </>
           )}

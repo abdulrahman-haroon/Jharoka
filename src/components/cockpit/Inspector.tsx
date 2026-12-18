@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
-import { sessionDiff, taskChanges, type AgentTask, type Changes, type Session, type SessionRow } from "../../api";
+import { sessionDiff, taskChanges, taskSetModel, type AgentTask, type Changes, type Session, type SessionRow } from "../../api";
+import { MODEL_CHOICES, choiceFor, modelName } from "../../features/models";
 import { Diff } from "../Diff";
 import { FilesPanel } from "../FilesPanel";
 import { CheckIcon, CloseIcon } from "../Icons";
 import { duration, money, tokens } from "../../format";
 import { clock } from "../../features/projects";
 
-type Tab = "changes" | "files" | "plan" | "cost";
+type Tab = "changes" | "files" | "session" | "plan" | "cost";
 type FilePatch = { file: string; add: number; del: number; body: string };
 
 export function splitPatch(patch: string): FilePatch[] {
@@ -45,6 +46,8 @@ function useChanges(task: AgentTask | null, row: SessionRow | null) {
 function ChangesTab({ data }: { data: ReturnType<typeof useChanges> }) {
   const { id, changes, error, files, load } = data;
   const [pick, setPick] = useState(0);
+  const [all, setAll] = useState(false);
+  const [wrap, setWrap] = useState(false);
   useEffect(() => setPick(0), [id]);
   const shown = files[Math.min(pick, files.length - 1)];
   if (!id) return <p className="ck-insp-empty sh-s sh-t3">Pick a task or conversation to see what it changed.</p>;
@@ -53,6 +56,14 @@ function ChangesTab({ data }: { data: ReturnType<typeof useChanges> }) {
       {error && <p className="sh-error" role="alert">{error}</p>}
       {!changes && !error && <p className="ck-insp-empty sh-s sh-t3">Reading changes…</p>}
       {changes && files.length === 0 && changes.untracked.length === 0 && <p className="ck-insp-empty sh-s sh-t3">No changes yet.</p>}
+      {files.length > 0 && (
+        <div className="ck-changes-tools">
+          <button type="button" className={`sh-chip-btn ${all ? "" : "sh-chip-on"}`} aria-pressed={!all} onClick={() => setAll(false)}>One file</button>
+          <button type="button" className={`sh-chip-btn ${all ? "sh-chip-on" : ""}`} aria-pressed={all} onClick={() => setAll(true)}>All files</button>
+          <span className="sh-grow" />
+          <label className="ck-wrap-toggle sh-s"><input type="checkbox" checked={wrap} onChange={(e) => setWrap(e.target.checked)} /> Wrap lines</label>
+        </div>
+      )}
       {files.length > 0 && (
         <ul className="ck-files" aria-label="Changed files">
           {files.map((f, i) => (
@@ -70,7 +81,13 @@ function ChangesTab({ data }: { data: ReturnType<typeof useChanges> }) {
       {changes && changes.untracked.length > 0 && (
         <div className="ck-untracked sh-s"><span className="sh-cap">New files</span>{changes.untracked.map((f) => <span key={f} className="sh-mono" title={f}>{f}</span>)}</div>
       )}
-      {shown && <div className="ck-diff"><Diff patch={shown.body} /></div>}
+      {!all && shown && <div className={`ck-diff ${wrap ? "ck-wrap" : ""}`}><Diff patch={shown.body} /></div>}
+      {all && files.map((f, i) => (
+        <section key={f.file + i} className={`ck-diff ${wrap ? "ck-wrap" : ""}`}>
+          <h3 className="ck-diff-head sh-mono">{f.file}<span className="ck-plus">+{f.add}</span><span className="ck-minus">−{f.del}</span></h3>
+          <Diff patch={f.body} />
+        </section>
+      ))}
       <div className="ck-insp-foot sh-s sh-t3">
         <span>{changes?.truncated ? "Shown in part. " : ""}Everything that differs from the last commit.</span>
         <button type="button" className="sh-link" onClick={load}>Refresh</button>
@@ -94,6 +111,64 @@ function PlanTab({ task }: { task: AgentTask | null }) {
           </li>
         ))}
       </ol>
+    </div>
+  );
+}
+
+function Row({ label, children }: { label: string; children: React.ReactNode }) {
+  return <div className="ck-sess-row"><dt>{label}</dt><dd>{children}</dd></div>;
+}
+
+function List({ items, empty }: { items: string[]; empty: string }) {
+  if (items.length === 0) return <span className="sh-t3">{empty}</span>;
+  return <ul className="ck-sess-list">{items.map((i) => <li key={i} title={i}>{i}</li>)}</ul>;
+}
+
+function SessionTab({ task, row, live }: { task: AgentTask | null; row: SessionRow | null; live: Session | null }) {
+  const [error, setError] = useState("");
+  if (!task && !row) return <p className="ck-insp-empty sh-s sh-t3">Pick a task or conversation to see its session details.</p>;
+  const model = task?.model ?? row?.model ?? "";
+  const pct = task?.context_pct ?? live?.context_pct ?? null;
+  const d = task?.details;
+  const change = (id: string) => {
+    if (!task || !id) return;
+    setError("");
+    taskSetModel(task.id, id).catch((e) => setError(String(e)));
+  };
+  return (
+    <div className="ck-session">
+      {error && <p className="sh-error" role="alert">{error}</p>}
+      <dl className="ck-sess">
+        <Row label="Model">
+          {task ? (
+            <span className="ck-sess-pick">
+              <select className="sh-input" value={choiceFor(task.model)} onChange={(e) => change(e.target.value)} aria-label="Model for this conversation" disabled={task.status === "stopped" || task.status === "error"}>
+                {!choiceFor(task.model) && <option value="">{modelName(task.model)}</option>}
+                {MODEL_CHOICES.filter((m) => m.id).map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+              </select>
+              <span className="sh-s sh-t3">{modelName(task.model)}. Applies from your next message.</span>
+            </span>
+          ) : <span>{modelName(model)}</span>}
+        </Row>
+        <Row label="Context window">
+          {pct != null ? (
+            <span className="ck-sess-ctx">
+              <span className={`orbit-track ${pct >= 85 ? "orbit-track-high" : ""}`}><i style={{ width: `${Math.min(100, pct)}%` }} /></span>
+              <span>{pct}%{task ? ` · ${task.context_tokens.toLocaleString()} tokens` : ""}</span>
+              <span className="sh-s sh-t3">An estimate. The window is 200k or 1M tokens depending on the model.</span>
+            </span>
+          ) : <span className="sh-t3">Not known yet</span>}
+        </Row>
+        {d && <Row label="Permissions">{d.permission_mode === "default" ? "Asks before commands. Edits inside the project run on their own." : d.permission_mode || "Not reported"}</Row>}
+        {d && <Row label="Plugins"><List items={d.plugins} empty="None" /></Row>}
+        {d && <Row label="MCP servers">{d.mcp.length === 0 ? <span className="sh-t3">None</span> : <ul className="ck-sess-list">{d.mcp.map((m) => <li key={m.name}><span>{m.name}</span><span className={`ck-sess-status ${m.status === "connected" ? "ck-sess-ok" : ""}`}>{m.status || "unknown"}</span></li>)}</ul>}</Row>}
+        {d && <Row label="Agents"><List items={d.agents} empty="None" /></Row>}
+        {d && <Row label="Skills and tools">{d.skills} skills · {d.tools} tools</Row>}
+        {d && d.output_style && <Row label="Output style">{d.output_style}</Row>}
+        {d && d.version && <Row label="Claude Code">{d.version}</Row>}
+        <Row label="Remote control"><span className="sh-t3">Not available in Jharoka yet</span></Row>
+      </dl>
+      {!task && <p className="sh-s sh-t3 ck-sess-note">Plugins, MCP servers and agents are listed for conversations started here. Continue this one to see them.</p>}
     </div>
   );
 }
@@ -133,13 +208,14 @@ function CostTab({ task, row, live }: { task: AgentTask | null; row: SessionRow 
   );
 }
 
-export function Inspector({ project, task, row, live, onClose }: { project: string; task: AgentTask | null; row: SessionRow | null; live: Session | null; onClose: () => void }) {
+export function Inspector({ project, task, row, live, wide, onWide, onClose }: { project: string; task: AgentTask | null; row: SessionRow | null; live: Session | null; wide: boolean; onWide: () => void; onClose: () => void }) {
   const [tab, setTab] = useState<Tab>("changes");
   const changes = useChanges(task, row);
   const changed = changes.files.length + (changes.changes?.untracked.length ?? 0);
   const tabs: { id: Tab; label: string; count?: number }[] = [
     { id: "changes", label: "Changes", count: changed || undefined },
     { id: "files", label: "Files" },
+    { id: "session", label: "Session" },
     { id: "plan", label: "Plan", count: task?.todos.length || undefined },
     { id: "cost", label: "Cost" },
   ];
@@ -161,11 +237,15 @@ export function Inspector({ project, task, row, live, onClose }: { project: stri
           </button>
         ))}
         <span className="sh-grow" />
+        <button type="button" className="sh-icon-btn" onClick={onWide} aria-pressed={wide} aria-label={wide ? "Make the inspector narrower" : "Make the inspector wider"} title={wide ? "Narrower" : "Wider"}>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path d={wide ? "M10 6l-6 6 6 6M14 6l6 6-6 6" : "M4 6l6 6-6 6M20 6l-6 6 6 6"} /></svg>
+        </button>
         <button type="button" className="sh-icon-btn ck-insp-close" onClick={onClose} aria-label="Close inspector" title="Close inspector"><CloseIcon size={14} /></button>
       </div>
       <div id="ck-tabpanel" className="ck-tabpanel" role="tabpanel" aria-labelledby={`ck-tab-${tab}`}>
         {tab === "changes" && <ChangesTab data={changes} />}
-        {tab === "files" && (project ? <div className="ck-files-panel"><FilesPanel project={project} /></div> : <p className="ck-insp-empty sh-s sh-t3">Pick a project.</p>)}
+        {tab === "session" && <SessionTab task={task} row={row} live={live} />}
+        {tab === "files" && (project ? <div className="ck-files-panel"><FilesPanel project={project} focusView /></div> : <p className="ck-insp-empty sh-s sh-t3">Pick a project.</p>)}
         {tab === "plan" && <PlanTab task={task} />}
         {tab === "cost" && <CostTab task={task} row={row} live={live} />}
       </div>

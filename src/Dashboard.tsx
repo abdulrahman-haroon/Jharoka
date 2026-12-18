@@ -208,6 +208,7 @@ export default function Dashboard() {
           onTask={(t) => openCockpit(t.project, { task: t.id })}
           onOpenSession={setOpenSessionId}
           onAdd={() => setAdding("add")}
+          onMore={() => setMenu(true)}
           onChange={loadAgentTasks}
         />
       )}
