@@ -50,8 +50,14 @@ export function FilesPanel({ project }: { project: string }) {
         </ul>
         <div className="files-view">
           {!file && <p className="muted">Pick a file to read it. This is read-only. Secrets such as .env files and keys are never shown.</p>}
-          {file?.binary && <p className="muted">{file.path} is not a text file.</p>}
-          {file && !file.binary && (
+          {file?.image && (
+            <figure className="files-image">
+              <img src={`data:${file.image.media_type};base64,${file.image.data}`} alt={file.path} />
+              <figcaption className="field-hint">{file.path}</figcaption>
+            </figure>
+          )}
+          {file && !file.image && file.binary && <p className="muted">{file.path} is not a text file.</p>}
+          {file && !file.image && !file.binary && (
             <>
               <p className="field-hint">{file.path}{file.truncated && " · showing the first 512 KB"}</p>
               <pre className="files-text">{file.text}</pre>

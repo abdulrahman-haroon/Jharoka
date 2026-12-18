@@ -1,0 +1,230 @@
+import { useEffect, useMemo, useState } from "react";
+import { projectBranch, sessionHistory, taskDismiss, taskReadAloud, taskSend, taskStart, taskStop, workspaceForgetFolder, type AgentTask, type Dashboard, type Project, type SessionRow } from "../api";
+import { providerName } from "../components/Agents";
+import { PlusIcon } from "../components/Icons";
+import { Composer } from "../components/cockpit/Composer";
+import { Inspector } from "../components/cockpit/Inspector";
+import { SessionThread, TaskThread } from "../components/cockpit/Thread";
+import { claudeFiveHour, clock, initials, limitLabel, sameProject, taskActivity, taskTitle, taskTone, type ProjectInfo, type Tone } from "../features/projects";
+import type { VoiceInfo } from "../features/voice";
+import { duration, since } from "../format";
+
+export type CockpitTarget = { project: string; task: string | null; session: string | null; seq: number };
+type Selection = { kind: "task"; id: string } | { kind: "session"; id: string } | { kind: "new" };
+
+type Props = {
+  target: CockpitTarget;
+  data: Dashboard | null;
+  tasks: AgentTask[];
+  projects: ProjectInfo[];
+  rawProjects: Project[];
+  voice: VoiceInfo;
+  onProject: (name: string) => void;
+  onAdd: (mode: "add" | "clone" | "roots") => void;
+  onChange: () => void;
+  onProjectsChange: () => void;
+  onTitle: (title: string) => void;
+};
+
+const INSPECTOR_KEY = "agentpulse.cockpitInspector";
+const STATUS_TEXT: Record<AgentTask["status"], string> = { working: "Working", waiting: "Waiting for you", idle: "Ready", error: "Failed", stopped: "Stopped" };
+
+function readInspector() {
+  try {
+    const saved = localStorage.getItem(INSPECTOR_KEY);
+    return saved ? saved === "open" : window.innerWidth >= 1024;
+  } catch {
+    return true;
+  }
+}
+
+function RailRing({ tone }: { tone: Tone }) {
+  return (
+    <svg className={`ck-ring orbit-ring-${tone}`} width={42} height={42} aria-hidden="true">
+      <circle className="orbit-ring-track" cx={21} cy={21} r={19.5} />
+      <circle className="orbit-ring-arc" cx={21} cy={21} r={19.5} strokeDasharray={tone === "work" ? "76 47" : undefined} />
+    </svg>
+  );
+}
+
+export function CockpitView({ target, data, tasks, projects, rawProjects, voice, onProject, onAdd, onChange, onProjectsChange, onTitle }: Props) {
+  const project = target.project || projects[0]?.name || "";
+  const raw = rawProjects.find((p) => sameProject(p.name, project));
+  const [sel, setSel] = useState<Selection>({ kind: "new" });
+  const [history, setHistory] = useState<SessionRow[]>([]);
+  const [inspector, setInspector] = useState(readInspector);
+  const [error, setError] = useState("");
+  const [newProject, setNewProject] = useState(project);
+  const [branch, setBranch] = useState<string | null>(null);
+  useEffect(() => {
+    setBranch(null);
+    projectBranch(project).then(setBranch).catch(() => {});
+  }, [project]);
+
+  const own = useMemo(() => tasks.filter((t) => sameProject(t.project, project)).slice().reverse(), [tasks, project]);
+  const taskSessions = new Set(own.map((t) => t.session_id).filter(Boolean));
+  const earlier = history.filter((s) => sameProject(s.project, project) && !taskSessions.has(s.id)).slice(0, 40);
+
+  useEffect(() => {
+    setError("");
+    setNewProject(project);
+    if (target.task) setSel({ kind: "task", id: target.task });
+    else if (target.session) setSel({ kind: "session", id: target.session });
+    else {
+      const first = tasks.filter((t) => sameProject(t.project, project)).reverse().find((t) => t.status !== "stopped" && t.status !== "error");
+      setSel(first ? { kind: "task", id: first.id } : { kind: "new" });
+    }
+  }, [target.seq, project]);
+
+  useEffect(() => {
+    let live = true;
+    const load = () => sessionHistory().then((rows) => live && setHistory(rows)).catch(() => {});
+    load();
+    const t = setInterval(load, 30000);
+    return () => { live = false; clearInterval(t); };
+  }, [project]);
+
+  const task = sel.kind === "task" ? tasks.find((t) => t.id === sel.id) ?? null : null;
+  const row = sel.kind === "session" ? history.find((s) => s.id === sel.id) ?? null : null;
+  const liveSession = data?.sessions.find((s) => s.id === (task?.session_id ?? row?.id)) ?? null;
+  const title = task ? taskTitle(task) : row ? row.marks.name || row.title || row.last_prompt || "Conversation" : sel.kind === "new" ? "New task" : "";
+  useEffect(() => { onTitle(title); }, [title, onTitle]);
+  useEffect(() => () => onTitle(""), [onTitle]);
+
+  const toggleInspector = () => {
+    const next = !inspector;
+    setInspector(next);
+    try { localStorage.setItem(INSPECTOR_KEY, next ? "open" : "closed"); } catch { return; }
+  };
+  const commands = task?.commands.length ? task.commands : own.find((t) => t.commands.length)?.commands ?? tasks.find((t) => t.commands.length)?.commands ?? [];
+  const startTask = (name: string, text: string, resume: string | null, images: Parameters<typeof taskStart>[3]) =>
+    taskStart(name, text, resume, images).then((id) => {
+      onChange();
+      if (!sameProject(name, project)) onProject(name);
+      setSel({ kind: "task", id });
+    });
+  const run = (work: Promise<unknown>) => { setError(""); work.then(onChange).catch((e) => setError(String(e))); };
+  const five = data ? claudeFiveHour(data.limits) : null;
+  const week = data?.limits.find((l) => l.provider === "claude" && /week/i.test(l.window));
+  const live = task && (task.status === "working" || task.status === "waiting");
+  const resumable = row && row.provider === "claude" && !row.saved;
+
+  return (
+    <div className={`cockpit ${inspector ? "" : "cockpit-no-insp"}`}>
+      <nav className="ck-rail" aria-label="Projects">
+        {projects.map((p) => (
+          <button key={p.name} type="button" className={`ck-pj ${sameProject(p.name, project) ? "ck-pj-on" : ""}`} onClick={() => onProject(p.name)} aria-label={`${p.name}: ${p.sub}`} aria-current={sameProject(p.name, project) ? "true" : undefined} title={`${p.name} · ${p.sub}`}>
+            {initials(p.name)}
+            {p.tone !== "idle" && <RailRing tone={p.tone} />}
+            {p.pending > 0 && <span className="orbit-badge">{p.pending}</span>}
+          </button>
+        ))}
+        <button type="button" className="ck-pj ck-pj-add" onClick={() => onAdd("add")} aria-label="Add or clone a project" title="Add or clone a project"><PlusIcon size={14} /></button>
+      </nav>
+
+      <aside className="ck-list" aria-label="Conversations">
+        <div className="ck-list-head">
+          <h1 className="ck-project" title={project}>{project || "No project"}</h1>
+          {raw && <div className="ck-path sh-mono" title={raw.path}>{raw.path}{branch ? ` · ${branch}` : ""}</div>}
+          <div className="ck-list-btns">
+            <button type="button" className="sh-btn sh-pri" disabled={!project} onClick={() => setSel({ kind: "new" })}>New task</button>
+            <button type="button" className="sh-btn" onClick={() => onAdd("clone")}>Clone</button>
+          </div>
+          {raw?.source === "added" && <button type="button" className="sh-link ck-forget" title="The folder stays on your computer" onClick={() => { workspaceForgetFolder(raw.name).then(onProjectsChange).catch((e) => setError(String(e))); }}>Remove from list</button>}
+        </div>
+        <div className="ck-list-scroll">
+          <h2 className="sh-cap ck-grp">Active</h2>
+          {own.length === 0 && <p className="ck-none sh-s sh-t3">No tasks yet.</p>}
+          {own.map((t) => (
+            <button key={t.id} type="button" className={`ck-conv ${sel.kind === "task" && sel.id === t.id ? "ck-conv-on" : ""}`} aria-current={sel.kind === "task" && sel.id === t.id ? "true" : undefined} onClick={() => setSel({ kind: "task", id: t.id })}>
+              <span className={`sh-dot sh-${taskTone(t.status)}`} aria-hidden="true" />
+              <span className="ck-conv-title">{taskTitle(t)}</span>
+              <span className="ck-conv-time">{since(t.started)}</span>
+              <span className="ck-conv-meta">Claude · {taskActivity(t)}</span>
+            </button>
+          ))}
+          <h2 className="sh-cap ck-grp">Earlier</h2>
+          {earlier.length === 0 && <p className="ck-none sh-s sh-t3">No earlier conversations.</p>}
+          {earlier.map((s) => (
+            <button key={s.id} type="button" className={`ck-conv ${sel.kind === "session" && sel.id === s.id ? "ck-conv-on" : ""}`} aria-current={sel.kind === "session" && sel.id === s.id ? "true" : undefined} onClick={() => setSel({ kind: "session", id: s.id })}>
+              <span className="sh-dot sh-idle" aria-hidden="true" />
+              <span className="ck-conv-title">{s.marks.name || s.title || s.last_prompt || "Untitled"}</span>
+              <span className="ck-conv-time">{since(s.last_active)}</span>
+              <span className="ck-conv-meta">{providerName(s.provider)} · {s.saved ? "saved copy" : `${duration(s.active_secs * 1000)} active`}</span>
+            </button>
+          ))}
+        </div>
+        <div className="ck-list-foot">
+          {five && (
+            <div className="ck-usage">
+              <div className="ck-usage-row sh-s"><span className="sh-t2">Claude · {five.window}</span><span className="sh-t3">{limitLabel(five)}</span></div>
+              <span className="orbit-track"><i style={{ width: `${Math.max(0, Math.min(100, five.used_percent))}%` }} /></span>
+              <div className="sh-s sh-t3">{five.resets_at ? `Resets ${clock(five.resets_at)}` : five.estimate ? "Estimate" : ""}{week ? ` · week ${limitLabel(week)}` : ""}</div>
+            </div>
+          )}
+          <button type="button" className="sh-link" onClick={() => onAdd("roots")}>Where Jharoka looks for projects</button>
+        </div>
+      </aside>
+
+      <main className="ck-thread" aria-label={title || "Conversation"}>
+        <header className="ck-head">
+          <h2 className="ck-title" title={title}>{title}</h2>
+          {task && <span className={`ck-state ck-state-${taskTone(task.status)} sh-s`}><span className={`sh-dot sh-${taskTone(task.status)}`} aria-hidden="true" />{STATUS_TEXT[task.status]}</span>}
+          {row && <span className="ck-state sh-s sh-t3">Read only{resumable ? " · reply to continue it" : ""}</span>}
+          <span className="sh-grow" />
+          {task && <span className="sh-s sh-t3 ck-meta">Claude{task.model ? ` · ${task.model}` : ""} · {duration(Date.now() - Date.parse(task.started))}</span>}
+          {row && <span className="sh-s sh-t3 ck-meta">{providerName(row.provider)}{row.model ? ` · ${row.model}` : ""}</span>}
+          {task && !live && <button type="button" className="sh-btn sh-ghost" onClick={() => run(taskDismiss(task.id).then(() => setSel({ kind: "new" })))}>Dismiss</button>}
+          <button type="button" className={`sh-icon-btn ck-insp-toggle ${inspector ? "ck-insp-toggle-on" : ""}`} onClick={toggleInspector} aria-pressed={inspector} aria-label={inspector ? "Hide inspector" : "Show inspector"} title={inspector ? "Hide inspector" : "Show inspector"}>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5" /><path d="M15 4v16" /></svg>
+          </button>
+        </header>
+
+        {sel.kind === "new" && (
+          <div className="ck-feed ck-new">
+            <div className="ck-new-inner">
+              <div className="ck-new-orb" aria-hidden="true" />
+              <h2 className="ck-new-title">What should Claude do?</h2>
+              <p className="sh-t2">Claude works in the project's own folder. Edits inside it happen on their own; commands and anything outside wait for your OK here.</p>
+              <label className="ck-new-field">
+                <span className="sh-cap">Project</span>
+                <select className="sh-input" value={newProject} onChange={(e) => setNewProject(e.target.value)}>
+                  {projects.length === 0 && <option value="">No projects yet</option>}
+                  {projects.map((p) => <option key={p.name} value={p.name}>{p.name}</option>)}
+                </select>
+              </label>
+            </div>
+          </div>
+        )}
+        {task && <TaskThread t={task} onChange={onChange} onError={setError} />}
+        {row && <SessionThread id={row.id} provider={row.provider} />}
+        {sel.kind === "session" && !row && <div className="ck-feed"><p className="sh-s sh-t3 ck-center">Loading…</p></div>}
+        {sel.kind === "task" && !task && <div className="ck-feed"><p className="sh-s sh-t3 ck-center">Opening the task…</p></div>}
+
+        {error && <p className="sh-error ck-err" role="alert">{error}<button type="button" className="sh-link" onClick={() => setError("")}>Dismiss</button></p>}
+
+        <div className="ck-compose-wrap">
+          {sel.kind === "new" && (
+            <Composer key={`new-${project}`} label="The task" placeholder={newProject ? `Ask Claude in ${newProject} to …` : "Add a project first"} canSend={!!newProject} working={false} commands={commands} voice={voice} sendLabel="Start" autoFocus onError={setError}
+              onSend={(text, images) => startTask(newProject, text, null, images)} />
+          )}
+          {task && (
+            <Composer key={task.id} label="Your next message" voice={voice} commands={commands} onError={setError}
+              placeholder={task.status === "idle" ? "Reply, or give the next step" : task.status === "waiting" ? "Claude is waiting for your answer above" : live ? "Claude is working. Stop it to change course." : task.session_id ? "Continue this conversation" : "This task can't be continued"}
+              canSend={task.status === "idle" || ((task.status === "error" || task.status === "stopped") && !!task.session_id)}
+              working={!!live}
+              onStop={() => run(taskStop(task.id))}
+              onReadAloud={task.items.some((i) => i.kind === "agent") ? () => run(taskReadAloud(task.id)) : undefined}
+              onSend={(text, images) => (task.status === "idle" ? taskSend(task.id, text, images).then(onChange) : startTask(task.project, text, task.session_id, images))} />
+          )}
+          {row && (resumable
+            ? <Composer key={row.id} label="Continue this conversation" placeholder="Continue this conversation with Claude" canSend working={false} commands={commands} voice={voice} sendLabel="Continue" onError={setError}
+                onSend={(text, images) => startTask(project, text, row.id, images)} />
+            : <p className="ck-readonly sh-s sh-t3">{row.saved ? "Only a saved copy of this conversation is left, so it can't be continued." : `${providerName(row.provider)} conversations can be read here but only Claude Code ones can be continued.`}</p>)}
+        </div>
+      </main>
+
+      {inspector && <Inspector project={project} task={task} row={row} live={liveSession} onClose={toggleInspector} />}
+    </div>
+  );
+}

@@ -1,7 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
-import { autoCheckEnabled, backgroundTasks, checkUpdate, hookStatus, takeNav, taskList, toggleWidget, useDashboard, type AgentTask, type BackgroundTask, type HookStatus, type Nav, type UpdateInfo } from "./api";
-import { ChartIcon, CheckIcon, InboxIcon, ReportIcon, CompareIcon, PrIcon, ListIcon, FolderIcon, GraphIcon, PinIcon, PulseIcon, RefreshIcon, SlidersIcon, SparkIcon, PlusIcon, SpinIcon, TerminalIcon } from "./components/Icons";
-import { Logo } from "./components/Logo";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { autoCheckEnabled, backgroundTasks, checkUpdate, getSettings, hookStatus, takeNav, taskList, toggleWidget, useDashboard, workspaceProjects, type AgentTask, type BackgroundTask, type HookStatus, type Nav, type Project, type UpdateInfo, type VoiceSettings } from "./api";
+import { ChartIcon, CheckIcon, InboxIcon, ReportIcon, CompareIcon, PrIcon, ListIcon, FolderIcon, GraphIcon, PulseIcon, RefreshIcon, SlidersIcon, SparkIcon, PlusIcon, SpinIcon, TerminalIcon } from "./components/Icons";
 import { SessionsView } from "./views/SessionsView";
 import { ProjectsView } from "./views/ProjectsView";
 import { GraphView } from "./views/GraphView";
@@ -17,57 +16,84 @@ import { ReportView } from "./views/ReportView";
 import { ReviewView } from "./views/ReviewView";
 import { CompareView } from "./views/CompareView";
 import { StartView } from "./views/StartView";
-import { WorkspaceView } from "./views/WorkspaceView";
 import { UpdatesCard } from "./components/UpdatesCard";
 import { HomeView } from "./views/HomeView";
+import { OrbitHome } from "./views/OrbitHome";
+import { CockpitView, type CockpitTarget } from "./views/CockpitView";
+import { NavDrawer } from "./components/NavDrawer";
+import { AddProjectDialog } from "./components/AddProjectDialog";
+import { claudeFiveHour, limitLabel, projectInfos } from "./features/projects";
+import { hotkeyLabel, useVoiceView, type VoiceInfo } from "./features/voice";
 
 const PAGES = [
-  { id: "home", group: "Watch", label: "Home", icon: <ChartIcon />, subtitle: "Your agents and activity at a glance" },
-  { id: "live", group: "Watch", label: "Live", icon: <PulseIcon />, subtitle: "Every agent session and sub-agent, right now" },
-  { id: "review", group: "Watch", label: "Review", icon: <InboxIcon />, subtitle: "Look at what finished, one session at a time" },
-  { id: "sessions", group: "Watch", label: "Sessions", icon: <ListIcon />, subtitle: "Find, organize and hand off your conversations" },
-  { id: "recap", group: "Watch", label: "Recap", icon: <CheckIcon size={18} />, subtitle: "What got done on a day, and how long it waited for you" },
-  { id: "work", group: "Build", label: "Workspace", icon: <TerminalIcon size={18} />, subtitle: "Give Claude a task and watch it work, without opening a terminal" },
-  { id: "start", group: "Build", label: "New project", icon: <PlusIcon />, subtitle: "Describe an idea; your agent researches, proposes and sets up the repo" },
-  { id: "compare", group: "Build", label: "Compare", icon: <CompareIcon />, subtitle: "Give one task to several agents and keep the best result" },
-  { id: "projects", group: "Build", label: "Projects", icon: <FolderIcon />, subtitle: "Every agent's work, grouped by project" },
-  { id: "graph", group: "Build", label: "Graph", icon: <GraphIcon />, subtitle: "Projects, sessions and sub-agents, connected" },
-  { id: "insights", group: "Analyze", label: "Insights", icon: <SparkIcon />, subtitle: "What today is costing, and where it goes" },
-  { id: "github", group: "Analyze", label: "GitHub", icon: <PrIcon />, subtitle: "Pull requests and issues, and how many your agents made" },
-  { id: "report", group: "Analyze", label: "Report", icon: <ReportIcon />, subtitle: "Hours and spend per project, for a client or an expense report" },
-  { id: "history", group: "Analyze", label: "History", icon: <ChartIcon />, subtitle: "Trends, projects and your working hours" },
-  { id: "setup", group: "System", label: "Settings", icon: <SlidersIcon />, subtitle: "Agents, hooks, alerts and startup" },
-  { id: "updates", group: "System", label: "Updates", icon: <RefreshIcon />, subtitle: "Your version of Jharoka and new releases" },
+  { id: "home", group: "Watch", label: "Home", icon: <PulseIcon size={16} />, subtitle: "Your projects and agents, live" },
+  { id: "cockpit", group: "Watch", label: "Cockpit", icon: <TerminalIcon size={16} />, subtitle: "Give Claude a task and watch it work" },
+  { id: "overview", group: "Watch", label: "Overview", icon: <ChartIcon size={16} />, subtitle: "Your agents and activity at a glance" },
+  { id: "live", group: "Watch", label: "Live", icon: <PulseIcon size={16} />, subtitle: "Every agent session and sub-agent, right now" },
+  { id: "review", group: "Watch", label: "Review", icon: <InboxIcon size={16} />, subtitle: "Look at what finished, one session at a time" },
+  { id: "sessions", group: "Watch", label: "Sessions", icon: <ListIcon size={16} />, subtitle: "Find, organize and hand off your conversations" },
+  { id: "recap", group: "Watch", label: "Recap", icon: <CheckIcon size={16} />, subtitle: "What got done on a day, and how long it waited for you" },
+  { id: "start", group: "Build", label: "New project", icon: <PlusIcon size={16} />, subtitle: "Describe an idea; your agent researches, proposes and sets up the repo" },
+  { id: "compare", group: "Build", label: "Compare", icon: <CompareIcon size={16} />, subtitle: "Give one task to several agents and keep the best result" },
+  { id: "projects", group: "Build", label: "Projects", icon: <FolderIcon size={16} />, subtitle: "Every agent's work, grouped by project" },
+  { id: "graph", group: "Build", label: "Graph", icon: <GraphIcon size={16} />, subtitle: "Projects, sessions and sub-agents, connected" },
+  { id: "insights", group: "Analyze", label: "Insights", icon: <SparkIcon size={16} />, subtitle: "What today is costing, and where it goes" },
+  { id: "github", group: "Analyze", label: "GitHub", icon: <PrIcon size={16} />, subtitle: "Pull requests and issues, and how many your agents made" },
+  { id: "report", group: "Analyze", label: "Report", icon: <ReportIcon size={16} />, subtitle: "Hours and spend per project, for a client or an expense report" },
+  { id: "history", group: "Analyze", label: "History", icon: <ChartIcon size={16} />, subtitle: "Trends, projects and your working hours" },
+  { id: "setup", group: "System", label: "Settings", icon: <SlidersIcon size={16} />, subtitle: "Agents, hooks, alerts and startup" },
+  { id: "updates", group: "System", label: "Updates", icon: <RefreshIcon size={16} />, subtitle: "Your version of Jharoka and new releases" },
 ] as const;
-const MAIN_GROUPS = ["Watch", "Build", "Analyze"] as const;
+const GROUPS = ["Watch", "Build", "Analyze", "System"] as const;
 type PageId = (typeof PAGES)[number]["id"];
 
 export default function Dashboard() {
   const [page, setPage] = useState<PageId>("home");
   const [fast, setFast] = useState(false);
-  // The project picked on the Projects page, preselected on Sessions.
   const [project, setProject] = useState("");
-  // A session picked on the Graph page, prefilled in the Sessions search.
   const [query, setQuery] = useState("");
   const [setupTab, setSetupTab] = useState<"general" | "agents">("general");
   const [openSessionId, setOpenSessionId] = useState<string | null>(null);
   const [openProject, setOpenProject] = useState<string | null>(null);
+  const [cockpit, setCockpit] = useState<CockpitTarget>({ project: "", task: null, session: null, seq: 0 });
+  const [crumb, setCrumb] = useState("");
+  const [menu, setMenu] = useState(false);
+  const [adding, setAdding] = useState<"add" | "clone" | "roots" | null>(null);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [voiceSettings, setVoiceSettings] = useState<VoiceSettings | null>(null);
+  const voiceView = useVoiceView();
+  const voice: VoiceInfo = useMemo(() => ({ view: voiceView, settings: voiceSettings }), [voiceView, voiceSettings]);
   const { data, error, reload } = useDashboard(fast ? 1500 : 4000);
-  // Poll faster while an approval counts down or a quick reply is streaming in.
   useEffect(() => setFast(!!data && (data.approvals.length > 0 || data.replies.some((r) => r.status === "running"))), [data]);
   const [tasks, setTasks] = useState<BackgroundTask[]>([]);
   const [agentTasks, setAgentTasks] = useState<AgentTask[]>([]);
   const [nav, setNav] = useState<Nav | null>(null);
+
+  const openCockpit = useCallback((name: string, target: { task?: string | null; session?: string | null } = {}) => {
+    setOpenSessionId(null);
+    setMenu(false);
+    setCockpit((c) => ({ project: name, task: target.task ?? null, session: target.session ?? null, seq: c.seq + 1 }));
+    setPage("cockpit");
+  }, []);
+
+  const loadProjects = useCallback(() => { workspaceProjects().then(setProjects).catch(() => {}); }, []);
+  useEffect(() => {
+    loadProjects();
+    const t = setInterval(loadProjects, 20000);
+    return () => clearInterval(t);
+  }, [loadProjects]);
+
   const loadAgentTasks = useCallback(() => {
     taskList().then(setAgentTasks).catch(() => {});
     takeNav().then((n) => {
       if (!n) return;
       setNav(n);
       setOpenSessionId(null);
-      setOpenProject(null);
-      setPage(n.page === "compare" ? "compare" : "work");
+      setMenu(false);
+      if (n.page === "compare") setPage("compare");
+      else openCockpit(n.project);
     }).catch(() => {});
-  }, []);
+  }, [openCockpit]);
   useEffect(() => {
     const tick = () => backgroundTasks().then((t) => setTasks(t ?? [])).catch(() => {});
     tick();
@@ -79,153 +105,193 @@ export default function Dashboard() {
     const t = setInterval(loadAgentTasks, 1000);
     return () => clearInterval(t);
   }, [loadAgentTasks]);
-  const taskWaiting = agentTasks.filter((t) => t.status === "waiting").length;
+  useEffect(() => { getSettings().then((s) => setVoiceSettings(s.voice)).catch(() => {}); }, [page]);
+
   const [hooks, setHooks] = useState<HookStatus | null>(null);
   const recheck = useCallback(() => { hookStatus().then(setHooks).catch(() => {}); }, []);
   useEffect(recheck, [recheck]);
-  // A new approval request jumps to the Live page, where the card is.
-  const approvalCount = data?.approvals.length ?? 0;
-  useEffect(() => { if (approvalCount > 0) { setOpenSessionId(null); setPage("live"); } }, [approvalCount]);
-  // One quiet update check per launch (opt-out in Settings). Failures stay silent here.
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
   useEffect(() => { if (autoCheckEnabled()) checkUpdate().then(setUpdate).catch(() => {}); }, []);
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setMenu((m) => !m);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const sessions = data?.sessions ?? [];
+  const infos = useMemo(() => projectInfos(projects, agentTasks, sessions), [projects, agentTasks, sessions]);
+  const taskPending = agentTasks.reduce((n, t) => n + t.pending.length, 0);
+  const needs = (data ? Math.max(data.needs_you, data.approvals.length) : 0) + taskPending;
+  const working = (data?.working ?? 0) + agentTasks.filter((t) => t.status === "working" && !sessions.some((s) => s.id === t.session_id && s.state === "working")).length;
   const setupNeeded = !!hooks && hooks.missing.length > 0;
-  const current = PAGES.find((p) => p.id === page)!;
-  const needs = data ? Math.max(data.needs_you, data.approvals.length) : 0;
-  const status = !data ? "" : [
-    needs && `${needs} need${needs === 1 ? "s" : ""} you`,
-    data.working && `${data.working} working`,
-    data.agents_running && `${data.agents_running} sub‑agent${data.agents_running === 1 ? "" : "s"}`, // non-breaking hyphen
-  ].filter(Boolean).join(" · ") || "All quiet";
-  const navigate = (target: PageId) => {
+  const five = data ? claudeFiveHour(data.limits) : null;
+
+  const navigate = (target: string) => {
+    setMenu(false);
     setProject("");
     setQuery("");
     setOpenProject(null);
     setOpenSessionId(null);
-    setPage(target);
+    if (target === "setup") setSetupTab("general");
+    if (target === "cockpit") { openCockpit(cockpit.project || infos[0]?.name || ""); return; }
+    setPage(target as PageId);
   };
 
+  const current = PAGES.find((p) => p.id === page)!;
+  const cockpitProject = cockpit.project || infos[0]?.name || "";
+  const crumbs: { label: string; onClick?: () => void }[] = [{ label: "Jharoka", onClick: page === "home" && !openSessionId ? undefined : () => navigate("home") }];
+  if (page === "cockpit") {
+    crumbs.push({ label: cockpitProject || "Cockpit", onClick: crumb ? () => openCockpit(cockpitProject) : undefined });
+    if (crumb) crumbs.push({ label: crumb });
+  } else crumbs.push({ label: openSessionId ? "Session" : current.label });
+
+  const phase = voice.view?.phase ?? "idle";
+  const micChip = !voiceSettings?.enabled
+    ? { cls: "", text: "Voice off", title: "Turn on voice input in Settings" }
+    : phase === "listening"
+      ? { cls: "sh-chip-live", text: "Listening", title: "The microphone is on" }
+      : phase === "working"
+        ? { cls: "sh-chip-busy", text: "Understanding", title: "Turning your words into a command" }
+        : { cls: "", text: `${voiceSettings.mode === "toggle" ? "Press" : "Hold"} ${hotkeyLabel(voiceSettings.hotkey)}`, title: "Talk to Jharoka from anywhere in Windows" };
+
+  const fullBleed = !openSessionId && (page === "home" || page === "cockpit");
+
   return (
-    <div className="app">
-      <nav className="sidebar" aria-label="Sections">
-        <div className="brand">
-          <Logo size={34} />
-          <span className="brand-text">
-            <span className="brand-name">Jharoka</span>
-            <span className="brand-sub">for AI coding agents</span>
+    <div className="shell">
+      <header className="sh-bar">
+        <button type="button" className="sh-menu" onClick={() => setMenu(true)} aria-label={`Menu${needs ? `, ${needs} need you` : ""}`} aria-haspopup="dialog" aria-expanded={menu} title="Menu (Ctrl+K)">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10" /></svg>
+          {(needs > 0 || setupNeeded || !!update?.available) && <span className={`sh-menu-badge ${needs > 0 ? "sh-need-bg" : ""}`}>{needs > 0 ? needs : ""}</span>}
+        </button>
+        <span className="sh-logo" aria-hidden="true" />
+        <nav className="sh-crumbs" aria-label="Breadcrumb">
+          {crumbs.map((c, i) => (
+            <span key={i} className="sh-crumb">
+              {i > 0 && <span className="sh-sep" aria-hidden="true">/</span>}
+              {c.onClick ? <button type="button" onClick={c.onClick}>{c.label}</button> : <span aria-current={i === crumbs.length - 1 ? "page" : undefined} className={i === crumbs.length - 1 ? "sh-crumb-on" : ""}>{c.label}</span>}
+            </span>
+          ))}
+        </nav>
+        <div className="sh-grow" />
+        {tasks.length > 0 && (
+          <span className="sh-bg-task sh-s" role="status" title="Jharoka is working in the background">
+            <SpinIcon size={12} />
+            <span>{tasks[0].label}{tasks[0].total > 0 ? ` ${tasks[0].done}/${tasks[0].total}` : "…"}{tasks.length > 1 ? ` +${tasks.length - 1}` : ""}</span>
           </span>
-        </div>
-        {MAIN_GROUPS.map((group) => (
-          <div className="nav-group" key={group} role="group" aria-label={group}>
-            <span className="nav-heading">{group}</span>
-            {PAGES.filter((p) => p.group === group).map((p) => (
-              <button
-                key={p.id}
-                className={`nav ${page === p.id ? "nav-on" : ""}`}
-                aria-current={page === p.id ? "page" : undefined}
-                onClick={() => navigate(p.id)}
-              >
-                {p.icon}
-                <span className="nav-label">{p.label}</span>
-                {p.id === "live" && needs > 0 && <span className="nav-count">{needs}</span>}
-                {p.id === "work" && taskWaiting > 0 && <span className="nav-count">{taskWaiting}</span>}
-              </button>
-            ))}
-          </div>
-        ))}
-        <div className="sidebar-foot">
-          {tasks.length > 0 && (
-            <div className="side-task" role="status" aria-live="polite" title="Jharoka is working in the background">
-              <SpinIcon size={13} />
-              <span>{tasks[0].label}{tasks[0].total > 0 ? ` ${tasks[0].done}/${tasks[0].total}` : "…"}{tasks.length > 1 ? ` +${tasks.length - 1}` : ""}</span>
-            </div>
-          )}
-          {data && (
-            <div className={`side-status ${needs ? "side-needs" : data.working + data.agents_running ? "side-busy" : ""}`} role="status">
-              <span className={`dot ${needs ? "dot-needs_you" : data.working + data.agents_running ? "dot-working" : ""}`} />
-              <span>{status}</span>
-            </div>
-          )}
-          <div className="foot-row">
-            {PAGES.filter((p) => p.group === "System").map((p) => (
-              <button
-                key={p.id}
-                className={`foot-btn ${page === p.id ? "foot-on" : ""}`}
-                aria-current={page === p.id ? "page" : undefined}
-                title={p.label}
-                aria-label={p.label}
-                onClick={() => {
-                  setSetupTab("general");
-                  navigate(p.id);
-                }}
-              >
-                {p.icon}
-                {p.id === "setup" && setupNeeded && <span className="foot-badge" title="Setup needs attention" />}
-                {p.id === "updates" && update?.available && <span className="foot-badge" title={`Version ${update.available} available`} />}
-              </button>
-            ))}
-            <button className="foot-btn" title="Floating widget" aria-label="Floating widget" onClick={() => toggleWidget()}>
-              <PinIcon />
-            </button>
-          </div>
-        </div>
-      </nav>
-
-      <main className="content">
-        <header className="page-head">
-          <div>
-            <h1>{current.label}</h1>
-            <p className="muted">{current.subtitle}</p>
-          </div>
-        </header>
-
-        {error && <p className="callout callout-error" role="alert">Couldn't read usage: {error}</p>}
-        {openSessionId ? (
-          <SessionPage id={openSessionId} data={data} onBack={() => setOpenSessionId(null)} />
-        ) : page === "setup" ? (
-          <SetupView initialTab={setupTab} status={hooks} setStatus={setHooks} recheck={recheck} sources={data?.sources ?? []} />
-        ) : page === "updates" ? (
-          <UpdatesCard initial={update} />
-        ) : page === "sessions" ? (
-          <SessionsView initialProject={project} initialQuery={query} onOpen={setOpenSessionId} />
-        ) : page === "graph" ? (
-          <GraphView
-            data={data}
-            onProject={(name) => {
-              setOpenProject(name);
-              setPage("projects");
-            }}
-            onSession={setOpenSessionId}
-          />
-        ) : page === "work" ? (
-          <WorkspaceView tasks={agentTasks} onChange={loadAgentTasks} focus={nav} />
-        ) : page === "start" ? (
-          <StartView />
-        ) : page === "github" ? (
-          <GithubView />
-        ) : page === "compare" ? (
-          <CompareView prefill={nav} />
-        ) : page === "recap" ? (
-          <RecapView />
-        ) : page === "report" ? (
-          <ReportView />
-        ) : page === "projects" ? (
-          <ProjectsView data={data} selected={openProject} onSelect={setOpenProject} onOpenSession={setOpenSessionId} />
-        ) : !data ? (
-          <PageSkeleton />
-        ) : page === "review" ? (
-          <ReviewView data={data} onReload={reload} />
-        ) : page === "home" ? (
-          <HomeView data={data} tasks={agentTasks} onNavigate={navigate} onOpenSession={setOpenSessionId} />
-        ) : page === "live" ? (
-          <LiveView data={data} hooksMissing={!!hooks && hooks.missing.some((m) => m !== "StatusLine")} statusLineOn={!!hooks && !hooks.missing.includes("StatusLine")} onSettings={() => { setSetupTab("agents"); setPage("setup"); }} onRefresh={reload} onOpenSession={setOpenSessionId} />
-        ) : page === "insights" ? (
-          <InsightsView data={data} onOpenGithub={() => navigate("github")} />
-        ) : (
-          <HistoryView data={data} onOpenGithub={() => navigate("github")} />
         )}
-      </main>
+        <div className="sh-status" role="status" aria-live="polite">
+          {working > 0 && <span className="sh-stat"><span className="sh-dot sh-work" aria-hidden="true" />{working} working</span>}
+          {needs > 0 && <button type="button" className="sh-stat sh-stat-need" onClick={() => navigate("home")}><span className="sh-dot sh-need" aria-hidden="true" />{needs} need{needs === 1 ? "s" : ""} you</button>}
+          {data && working === 0 && needs === 0 && <span className="sh-stat sh-t3">All quiet</span>}
+          {five && <span className="sh-stat sh-hide-s" title={`${five.window}${five.estimate ? ", estimate" : ""}${five.resets_at ? `, resets ${new Date(five.resets_at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}` : ""}`}>Claude 5 h <b>{limitLabel(five)}</b></span>}
+        </div>
+        <span className="sh-vrule" aria-hidden="true" />
+        <button type="button" className={`sh-chip ${micChip.cls}`} title={micChip.title} onClick={() => { if (!voiceSettings?.enabled) { setSetupTab("general"); navigate("setup"); } }} aria-label={`Voice: ${micChip.text}`}>
+          <span className="sh-dot sh-mic-dot" aria-hidden="true" />
+          <span className="sh-hide-s">{micChip.text}</span>
+        </button>
+      </header>
+
+      {fullBleed && page === "home" && (
+        <OrbitHome
+          data={data}
+          tasks={agentTasks}
+          projects={infos}
+          voice={voice}
+          onProject={(name) => openCockpit(name)}
+          onTask={(t) => openCockpit(t.project, { task: t.id })}
+          onOpenSession={setOpenSessionId}
+          onAdd={() => setAdding("add")}
+          onChange={loadAgentTasks}
+        />
+      )}
+      {fullBleed && page === "cockpit" && (
+        <CockpitView
+          target={cockpit}
+          data={data}
+          tasks={agentTasks}
+          projects={infos}
+          rawProjects={projects}
+          voice={voice}
+          onProject={(name) => openCockpit(name)}
+          onAdd={(mode) => setAdding(mode)}
+          onChange={loadAgentTasks}
+          onProjectsChange={loadProjects}
+          onTitle={setCrumb}
+        />
+      )}
+      {!fullBleed && (
+        <main className="content sh-page">
+          <header className="page-head">
+            <div>
+              <h1>{openSessionId ? "Session" : current.label}</h1>
+              {!openSessionId && <p className="muted">{current.subtitle}</p>}
+            </div>
+          </header>
+          {error && <p className="callout callout-error" role="alert">Couldn't read usage: {error}</p>}
+          {openSessionId ? (
+            <SessionPage id={openSessionId} data={data} onBack={() => setOpenSessionId(null)} />
+          ) : page === "setup" ? (
+            <SetupView initialTab={setupTab} status={hooks} setStatus={setHooks} recheck={recheck} sources={data?.sources ?? []} />
+          ) : page === "updates" ? (
+            <UpdatesCard initial={update} />
+          ) : page === "sessions" ? (
+            <SessionsView initialProject={project} initialQuery={query} onOpen={setOpenSessionId} />
+          ) : page === "graph" ? (
+            <GraphView data={data} onProject={(name) => { setOpenProject(name); setPage("projects"); }} onSession={setOpenSessionId} />
+          ) : page === "start" ? (
+            <StartView />
+          ) : page === "github" ? (
+            <GithubView />
+          ) : page === "compare" ? (
+            <CompareView prefill={nav} />
+          ) : page === "recap" ? (
+            <RecapView />
+          ) : page === "report" ? (
+            <ReportView />
+          ) : page === "projects" ? (
+            <ProjectsView data={data} selected={openProject} onSelect={setOpenProject} onOpenSession={setOpenSessionId} />
+          ) : !data ? (
+            <PageSkeleton />
+          ) : page === "review" ? (
+            <ReviewView data={data} onReload={reload} />
+          ) : page === "overview" ? (
+            <HomeView data={data} onNavigate={navigate} onOpenSession={setOpenSessionId} />
+          ) : page === "live" ? (
+            <LiveView data={data} hooksMissing={!!hooks && hooks.missing.some((m) => m !== "StatusLine")} statusLineOn={!!hooks && !hooks.missing.includes("StatusLine")} onSettings={() => { setSetupTab("agents"); setPage("setup"); }} onRefresh={reload} onOpenSession={setOpenSessionId} />
+          ) : page === "insights" ? (
+            <InsightsView data={data} onOpenGithub={() => navigate("github")} />
+          ) : (
+            <HistoryView data={data} onOpenGithub={() => navigate("github")} />
+          )}
+        </main>
+      )}
+
+      <NavDrawer
+        open={menu}
+        onClose={() => setMenu(false)}
+        pages={PAGES}
+        groups={GROUPS}
+        current={openSessionId ? "" : page}
+        badges={{ home: needs || undefined, live: data ? Math.max(data.needs_you, data.approvals.length) || undefined : undefined, cockpit: taskPending || undefined, setup: setupNeeded ? "dot" : undefined, updates: update?.available ? "dot" : undefined }}
+        projects={infos}
+        onPage={navigate}
+        onProject={(name) => openCockpit(name)}
+        onWidget={() => toggleWidget()}
+      />
+      {adding && (
+        <AddProjectDialog
+          focus={adding}
+          onClose={() => { setAdding(null); loadProjects(); }}
+          onAdded={(name) => { setAdding(null); loadProjects(); if (name) openCockpit(name); }}
+        />
+      )}
     </div>
   );
 }

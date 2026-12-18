@@ -53,7 +53,7 @@ type Props = { attachments: ReturnType<typeof useAttachments>; disabled?: boolea
 
 export function AttachmentBar({ attachments, disabled }: Props) {
   const input = useRef<HTMLInputElement>(null);
-  const { items, problem, add, remove } = attachments;
+  const { items, add } = attachments;
   return (
     <div className="attach">
       <div className="attach-row">
@@ -61,6 +61,15 @@ export function AttachmentBar({ attachments, disabled }: Props) {
         <span className="field-hint">Or paste or drop one into the box. PNG, JPEG, GIF or WebP, up to 5 MB.</span>
         <input ref={input} type="file" accept={TYPES.join(",")} multiple hidden onChange={(e) => { void add([...(e.target.files ?? [])]); e.target.value = ""; }} />
       </div>
+      <AttachmentList attachments={attachments} />
+    </div>
+  );
+}
+
+export function AttachmentList({ attachments }: { attachments: ReturnType<typeof useAttachments> }) {
+  const { items, problem, remove } = attachments;
+  return (
+    <>
       {items.length > 0 && (
         <ul className="attach-list">
           {items.map((item, i) => (
@@ -72,9 +81,12 @@ export function AttachmentBar({ attachments, disabled }: Props) {
         </ul>
       )}
       {problem && <p className="reply-error" role="alert">{problem}</p>}
-    </div>
+    </>
   );
 }
+
+export const IMAGE_TYPES = TYPES.join(",");
+export const MAX_ATTACHMENTS = MAX_IMAGES;
 
 export function useImageDrop(add: (files: File[]) => Promise<void>) {
   const [over, setOver] = useState(false);

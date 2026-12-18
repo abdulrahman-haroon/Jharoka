@@ -1,30 +1,33 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { voiceClear, voiceConfirm, voiceOverlayHeight, voiceState, type VoiceView } from "./api";
-import { describeIntent } from "./components/VoiceCard";
-import { CheckIcon, MicIcon, SpinIcon } from "./components/Icons";
+import { openMicrophoneSettings, voiceClear, voiceConfirm, voiceOverlayHeight, voiceState, type VoiceView } from "./api";
+import { describeIntent, intentQuestion } from "./components/VoiceCard";
+import { AlertIcon, CheckIcon, CloseIcon, MicIcon } from "./components/Icons";
+import { Level } from "./features/voice";
 
-const BARS = [0.55, 0.8, 1, 0.8, 0.55];
-const LINGER_MS = 7000;
-const CONFIRM_LINGER_MS = 45000;
-const MAX_CHOICES = 6;
+const INFO_MS = 8000;
+const CONFIRM_MS = 45000;
+const FIRST_CHIPS = 7;
+const MARGIN = 12;
 
-function heightFor(view: VoiceView | null) {
-  if (!view) return 118;
-  if (view.phase === "ready" && view.confirm) return view.intent?.kind === "unknown" ? 250 : 178;
-  if (view.phase === "ready" || view.phase === "done" || view.phase === "failed") return 150;
-  return 118;
-}
+const ACTION: Record<string, string> = { run: "Start", unknown: "Start", open: "Open", compare: "Open", stop: "Stop", clone: "Clone", status: "Show" };
+
+const hide = () => getCurrentWindow().hide().catch(() => {});
 
 export default function VoiceOverlay() {
   const [view, setView] = useState<VoiceView | null>(null);
-  const [workingSince, setWorkingSince] = useState(Date.now());
+  const [since, setSince] = useState(Date.now());
   const [now, setNow] = useState(Date.now());
   const [error, setError] = useState("");
+  const [pick, setPick] = useState<string | null>(null);
+  const [more, setMore] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const sent = useRef(0);
   const phase = view?.phase ?? "idle";
   const seq = view?.seq ?? 0;
   const confirming = phase === "ready" && !!view?.confirm;
-  const height = heightFor(view);
+  const unknown = view?.intent?.kind === "unknown";
 
   useEffect(() => {
     const tick = () => voiceState().then(setView).catch(() => {});
@@ -33,19 +36,17 @@ export default function VoiceOverlay() {
     return () => clearInterval(t);
   }, []);
 
-  useEffect(() => { voiceOverlayHeight(height).catch(() => {}); }, [height]);
-  useEffect(() => setError(""), [seq, phase]);
+  useEffect(() => { setError(""); setPick(null); setMore(false); setBusy(false); }, [seq, phase]);
 
   useEffect(() => {
-    if (phase === "working") setWorkingSince(Date.now());
-    if (phase === "idle") getCurrentWindow().hide().catch(() => {});
-    if (phase === "ready" || phase === "failed" || phase === "done") {
-      const t = setTimeout(() => {
-        if (confirming) voiceClear().catch(() => {});
-        getCurrentWindow().hide().catch(() => {});
-      }, confirming ? CONFIRM_LINGER_MS : LINGER_MS);
-      return () => clearTimeout(t);
-    }
+    if (phase === "working") setSince(Date.now());
+    if (phase === "idle") { hide(); return; }
+    if (phase === "failed" || phase === "listening" || phase === "working") return;
+    const t = setTimeout(() => {
+      if (confirming) voiceClear().catch(() => {});
+      hide();
+    }, confirming ? CONFIRM_MS : INFO_MS);
+    return () => clearTimeout(t);
   }, [phase, seq, confirming]);
 
   useEffect(() => {
@@ -54,62 +55,106 @@ export default function VoiceOverlay() {
     return () => clearInterval(t);
   }, [phase]);
 
-  if (!view || phase === "idle") return <div className="voice-overlay voice-empty" />;
-  const level = Math.sqrt(Math.min(1, view.level * 4));
-  const answer = (project: string | null) => voiceConfirm(project).catch((e) => setError(String(e)));
-  const unknown = view.intent?.kind === "unknown";
-  const dismiss = () => { voiceClear().catch(() => {}); getCurrentWindow().hide().catch(() => {}); };
+  useLayoutEffect(() => {
+    const el = root.current;
+    if (!el) return;
+    const report = () => {
+      const height = Math.max(100, Math.min(360, Math.ceil(el.getBoundingClientRect().height) + MARGIN * 2));
+      if (height !== sent.current) {
+        sent.current = height;
+        voiceOverlayHeight(height).catch(() => {});
+      }
+    };
+    report();
+    const ro = new ResizeObserver(report);
+    ro.observe(el);
+    return () => ro.disconnect();
+  });
+
+  const dismiss = () => { voiceClear().catch(() => {}); hide(); };
+  const answer = (project: string | null) => {
+    setBusy(true);
+    setError("");
+    voiceConfirm(project).catch((e) => { setError(String(e)); setBusy(false); });
+  };
+
+  if (!view || phase === "idle") return <div className="vcard-root vcard-empty" ref={root} />;
+
+  if (phase === "listening" || phase === "working") {
+    return (
+      <div className="vcard-root" ref={root}>
+        <div className="vcard-pill" role="status" aria-live="polite">
+          {phase === "listening" ? (
+            <>
+              <span className="vcard-mic" aria-hidden="true"><MicIcon size={11} /></span>
+              <b>Mic on</b>
+              <Level level={view.level} bars={6} className="vcard-wave" />
+              <span>{view.toggle ? "press the talk key again to stop" : "let go of the key when you are done"}</span>
+            </>
+          ) : (
+            <>
+              <span className="vcard-spin" aria-hidden="true" />
+              <b>{view.busy || "Understanding"}</b>
+              <span>{Math.max(0, Math.round((now - since) / 1000))} s</span>
+            </>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  const q = intentQuestion(view.intent);
+  const chips = more ? view.choices : view.choices.slice(0, FIRST_CHIPS);
+  const failed = phase === "failed";
 
   return (
-    <div className={`voice-overlay voice-${phase}`} role="status" aria-live="polite">
-      <div className="voice-main">
-        <span className="voice-badge" aria-hidden="true">{phase === "working" ? <SpinIcon size={20} /> : phase === "done" ? <CheckIcon size={20} /> : <MicIcon size={20} />}</span>
-        <span className="voice-body">
-          {phase === "listening" && (
-            <>
-              <strong>Microphone is on</strong>
-              <span className="voice-sub">{view.toggle ? "Speak now. Press the talk key again when you are done." : "Speak now. Let go of the key when you are done."}</span>
-            </>
-          )}
-          {phase === "working" && (
-            <>
-              <strong>{view.busy || "Microphone is off. Understanding you…"}</strong>
-              <span className="voice-sub">{Math.max(0, Math.round((now - workingSince) / 1000))} s so far</span>
-            </>
-          )}
+    <div className="vcard-root" ref={root}>
+      <section className={`vcard sh-glass vcard-${phase}`} role={failed ? "alert" : "status"} aria-live="polite">
+        <header className="vcard-head">
+          <span className="vcard-orb" aria-hidden="true" />
+          <b>Jharoka</b>
+          <span>· {failed ? "couldn't do that" : phase === "done" ? "done" : "heard you"}</span>
+          <span className="vcard-grow" />
+          {phase === "ready" && <span>Transcribed on this PC</span>}
+          {!confirming && <button type="button" className="vcard-x" onClick={dismiss} aria-label="Dismiss"><CloseIcon size={12} /></button>}
+        </header>
+        <div className="vcard-body">
           {phase === "ready" && (
             <>
-              <strong className="voice-heard">“{view.transcript}”</strong>
-              <span className="voice-sub">{describeIntent(view.intent)}</span>
+              <p className="vcard-quote">“{view.transcript}”</p>
+              <p className="vcard-ask">
+                {confirming ? <>{q.before}<b>{q.bold}</b>{q.after}</> : describeIntent(view.intent)}
+              </p>
+              {confirming && unknown && (
+                <div className="vcard-chips" role="radiogroup" aria-label="Project for this task">
+                  {chips.map((name) => (
+                    <button key={name} type="button" role="radio" aria-checked={pick === name} className={`vcard-chip ${pick === name ? "vcard-chip-on" : ""}`} onClick={() => setPick(name)}>{name}</button>
+                  ))}
+                  {!more && view.choices.length > FIRST_CHIPS && <button type="button" className="vcard-chip vcard-chip-more" onClick={() => setMore(true)}>{view.choices.length - FIRST_CHIPS} more…</button>}
+                  {view.choices.length === 0 && <span className="vcard-dim">No projects yet. Add one in Jharoka first.</span>}
+                </div>
+              )}
             </>
           )}
-          {phase === "done" && <strong>{view.outcome}</strong>}
-          {phase === "failed" && (
+          {phase === "done" && <p className="vcard-line"><span className="vcard-ok" aria-hidden="true"><CheckIcon size={12} /></span>{view.outcome}</p>}
+          {failed && (
             <>
-              <strong>{view.error}</strong>
-              <span className="voice-sub">{view.fix}</span>
+              <p className="vcard-line"><span className="vcard-bad" aria-hidden="true"><AlertIcon size={12} /></span>{view.error}</p>
+              {view.fix && <p className="vcard-fix">{view.fix}</p>}
             </>
           )}
-        </span>
-        {phase === "listening" && (
-          <span className="voice-bars" aria-hidden="true">
-            {BARS.map((weight, i) => <i key={i} style={{ transform: `scaleY(${0.15 + 0.85 * level * weight})` }} />)}
-          </span>
+          {error && <p className="vcard-err" role="alert">{error}</p>}
+        </div>
+        {(confirming || failed) && (
+          <footer className="vcard-foot">
+            {confirming && <span className="vcard-dim">{unknown ? "Pick a project, or say “cancel”" : "Or say “yes” / “cancel”"}</span>}
+            <span className="vcard-grow" />
+            {failed && view.fix.includes("Privacy") && <button type="button" className="vcard-btn" onClick={() => openMicrophoneSettings().catch((e) => setError(String(e)))}>Open microphone settings</button>}
+            <button type="button" className="vcard-btn" onClick={dismiss}>{confirming ? "Cancel" : "Dismiss"}</button>
+            {confirming && <button type="button" className="vcard-btn vcard-pri" disabled={busy || (unknown && !pick)} onClick={() => answer(unknown ? pick : null)}>{ACTION[view.intent?.kind ?? "run"] ?? "Yes"}</button>}
+          </footer>
         )}
-      </div>
-      {confirming && unknown && (
-        <div className="voice-choices" role="group" aria-label="Start this as a task in">
-          {view.choices.slice(0, MAX_CHOICES).map((name) => <button key={name} type="button" className="ghost" onClick={() => answer(name)}>{name}</button>)}
-          {view.choices.length === 0 && <span className="voice-sub">No projects yet. Add one in Workspace.</span>}
-        </div>
-      )}
-      {error && <span className="voice-sub voice-error">{error}</span>}
-      {(phase === "ready" || phase === "done" || phase === "failed") && (
-        <div className="voice-actions">
-          {confirming && !unknown && <button type="button" className="primary" onClick={() => answer(null)}>Start</button>}
-          <button type="button" className="ghost" onClick={dismiss}>{confirming ? "Cancel" : "Dismiss"}</button>
-        </div>
-      )}
+      </section>
     </div>
   );
 }

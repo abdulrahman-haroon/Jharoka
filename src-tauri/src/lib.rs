@@ -2212,6 +2212,7 @@ pub fn run() {
             assistant::project_tree,
             assistant::project_file,
             assistant::task_changes,
+            assistant::project_branch,
             workspace_folders,
             workspace_add_folder,
             workspace_clone,

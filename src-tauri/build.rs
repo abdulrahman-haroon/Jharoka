@@ -88,6 +88,7 @@ fn main() {
         "project_tree",
         "project_file",
         "task_changes",
+        "project_branch",
         "tts_voices",
         "tts_test",
         "tts_stop",

@@ -27,7 +27,25 @@ export function describeIntent(intent: Intent | null): string {
   }
 }
 
-const megabytes = (n: number) => `${Math.round(n / 1_048_576)} MB`;
+export type IntentQuestion = { before: string; bold: string; after: string };
+
+export function intentQuestion(intent: Intent | null): IntentQuestion {
+  const ask = (before: string, bold: string, after: string) => ({ before, bold, after });
+  switch (intent?.kind) {
+    case "run": return ask("Start a task in ", intent.project, " with Claude?");
+    case "open": return ask("Open ", intent.project, "?");
+    case "clone": return ask("Clone ", intent.repo, " from GitHub?");
+    case "stop": return ask("Stop the running task in ", intent.project, "?");
+    case "compare": return ask("Open Compare for ", intent.project, intent.prompt ? " with this task?" : "?");
+    case "status": return ask("Show ", "what is running", "?");
+    case "confirm": return ask("", "Yes", "");
+    case "cancel": return ask("", "Cancel", "");
+    case "unknown": return ask("Which project should Claude work on?", "", "");
+    default: return ask("", "", "");
+  }
+}
+
+const megabytes =(n: number) => `${Math.round(n / 1_048_576)} MB`;
 
 export function VoiceCard({ voice, save }: Props) {
   const [status, setStatus] = useState<VoiceStatus | null>(null);

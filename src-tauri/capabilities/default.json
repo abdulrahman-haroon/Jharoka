@@ -86,6 +86,7 @@
     "allow-project-tree",
     "allow-project-file",
     "allow-task-changes",
+    "allow-project-branch",
     "allow-tts-voices",
     "allow-tts-test",
     "allow-tts-stop",

@@ -247,6 +247,16 @@ pub async fn project_file(app: AppHandle, project: String, path: String) -> Resu
 }
 
 #[tauri::command]
+pub async fn project_branch(app: AppHandle, project: String) -> Result<Option<String>, String> {
+    blocking(app, move |state| {
+        let root = project_root(state, &project)?;
+        let branch = actions::git_in(&root.to_string_lossy(), &["rev-parse", "--abbrev-ref", "HEAD"]).ok().map(|b| b.trim().to_string());
+        Ok(branch.filter(|b| !b.is_empty() && b.len() <= 120))
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn task_changes(app: AppHandle, id: String) -> Result<actions::Changes, String> {
     blocking(app, move |state| actions::git_changes(&state.tasks.folder(&id)?.to_string_lossy())).await
 }

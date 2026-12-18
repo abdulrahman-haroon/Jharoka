@@ -1,5 +1,4 @@
-import type { AgentTask, Dashboard } from "../api";
-import { CommandCenter } from "../components/CommandCenter";
+import type { Dashboard } from "../api";
 import { DailyBars, Heatmap } from "../components/Charts";
 import { ProviderTag, providerName } from "../components/Agents";
 import { StatusBadge } from "../components/StatusBadge";
@@ -8,7 +7,7 @@ import { GithubSnapshot } from "../components/GithubSnapshot";
 import { useSessionRows, withinDays } from "../useSessionRows";
 import { money, since, tokens } from "../format";
 
-export type HomeDestination = "live" | "sessions" | "projects" | "insights" | "github" | "start" | "work";
+export type HomeDestination = "live" | "sessions" | "projects" | "insights" | "github" | "start";
 
 const SHORTCUTS: { page: HomeDestination; title: string; detail: string; icon: React.ReactNode }[] = [
   { page: "sessions", title: "Sessions", detail: "Find past work", icon: <ListIcon /> },
@@ -18,7 +17,7 @@ const SHORTCUTS: { page: HomeDestination; title: string; detail: string; icon: R
   { page: "start", title: "New project", detail: "Start something new", icon: <PlusIcon /> },
 ];
 
-export function HomeView({ data, tasks, onNavigate, onOpenSession }: { data: Dashboard; tasks: AgentTask[]; onNavigate: (page: HomeDestination) => void; onOpenSession: (id: string) => void }) {
+export function HomeView({ data, onNavigate, onOpenSession }: { data: Dashboard; onNavigate: (page: HomeDestination) => void; onOpenSession: (id: string) => void }) {
   const needs = Math.max(data.needs_you, data.approvals.length);
   const recent = [...data.sessions].sort((a, b) => Date.parse(b.last_active) - Date.parse(a.last_active)).slice(0, 4);
   const week = data.daily.slice(-7);
@@ -30,7 +29,6 @@ export function HomeView({ data, tasks, onNavigate, onOpenSession }: { data: Das
   let offset = 0;
   return (
     <div className="home">
-      <CommandCenter data={data} tasks={tasks} onWorkspace={() => onNavigate("work")} onLive={() => onNavigate("live")} />
       <section className="card home-status">
         <div className="home-status-copy">
           <span className="home-eyebrow"><PulseIcon size={14} /> Your agents</span>
