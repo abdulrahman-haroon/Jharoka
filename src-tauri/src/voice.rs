@@ -72,6 +72,8 @@ struct Context {
     project: Option<String>,
     local: bool,
     dictate: bool,
+    /// Jharoka's own window had the keyboard when the key went down.
+    focused: bool,
 }
 
 #[derive(Clone)]
@@ -215,7 +217,7 @@ impl Voice {
         self.lock().pending.clone()
     }
 
-    pub fn begin(&self, toggle: bool) -> Result<(), String> {
+    pub fn begin(&self, toggle: bool, focused: bool) -> Result<(), String> {
         let mut inner = self.lock();
         match inner.view.phase {
             Phase::Listening => return Ok(()),
@@ -227,7 +229,8 @@ impl Voice {
             Ok(recorder) => {
                 inner.recorder = Some(recorder);
                 inner.since = Some(Instant::now());
-                let quiet = inner.context.local;
+                inner.context.focused = focused;
+                let quiet = inner.context.local && focused;
                 inner.view = View { phase: Phase::Listening, toggle, quiet, ..blank(seq) };
                 Ok(())
             }
@@ -259,7 +262,7 @@ impl Voice {
     fn complete(&self, seq: u64, outcome: Result<String, String>, projects: &[String], started: Instant, callbacks: &Callbacks, pending: Option<&Intent>, context: &Context) {
         let (mut view, step) = settled(seq, outcome, projects, started.elapsed().as_millis() as u64, &callbacks.refine, pending);
         if matches!(view.intent, Some(Intent::Unknown { .. })) && view.phase == Phase::Ready {
-            if context.dictate {
+            if context.dictate && context.focused {
                 view = View { dictate: true, confirm: false, choices: Vec::new(), ..view };
             } else if let Some(project) = context.project.as_ref().filter(|p| projects.contains(p)) {
                 view.suggest = project.clone();
@@ -370,6 +373,7 @@ mod tests {
         let voice = Voice::default();
         voice.set_context(Some("web".into()), true);
         voice.set_dictation(true);
+        voice.lock().context.focused = true;
         let context = voice.lock().context.clone();
         voice.complete(1, Ok("good morning".into()), &names(), Instant::now(), &quiet_callbacks(), None, &context);
         let view = voice.view();

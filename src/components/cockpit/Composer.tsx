@@ -43,15 +43,8 @@ export function Composer({ placeholder, canSend, working, commands, voice, label
   useEffect(() => { if (autoFocus) area.current?.focus(); }, [autoFocus]);
   const ready = canSend && !busy;
   useEffect(() => {
-    const sync = () => voiceDictation(ready && document.hasFocus()).catch(() => {});
-    sync();
-    window.addEventListener("focus", sync);
-    window.addEventListener("blur", sync);
-    return () => {
-      window.removeEventListener("focus", sync);
-      window.removeEventListener("blur", sync);
-      voiceDictation(false).catch(() => {});
-    };
+    voiceDictation(ready).catch(() => {});
+    return () => { voiceDictation(false).catch(() => {}); };
   }, [ready]);
   const heard = voice.view;
   useEffect(() => {

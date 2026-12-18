@@ -949,7 +949,8 @@ fn spawn_voice_worker(app: AppHandle, keys: std::sync::mpsc::Receiver<bool>) {
                     match (toggle, pressed, listening) {
                         (false, true, _) | (true, true, false) => {
                             state.tts.stop();
-                            let _ = state.voice.begin(toggle);
+                            let focused = app.get_webview_window("main").is_some_and(|w| w.is_focused().unwrap_or(false));
+                            let _ = state.voice.begin(toggle, focused);
                             show_voice_overlay(&app);
                         }
                         (false, false, _) | (true, true, true) => end(&state),

@@ -129,14 +129,7 @@ export default function Dashboard() {
   const voiceProject = (page === "cockpit" ? cockpit.project : "") || infos[0]?.name || null;
   const ownsMic = (page === "home" || page === "cockpit") && !openSessionId;
   useEffect(() => {
-    const sync = () => voiceContext(voiceProject, ownsMic && document.hasFocus()).catch(() => {});
-    sync();
-    window.addEventListener("focus", sync);
-    window.addEventListener("blur", sync);
-    return () => {
-      window.removeEventListener("focus", sync);
-      window.removeEventListener("blur", sync);
-    };
+    voiceContext(voiceProject, ownsMic).catch(() => {});
   }, [voiceProject, ownsMic]);
   const taskPending = agentTasks.reduce((n, t) => n + t.pending.length, 0);
   const needs = (data ? Math.max(data.needs_you, data.approvals.length) : 0) + taskPending;
