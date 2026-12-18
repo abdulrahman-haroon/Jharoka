@@ -22,6 +22,7 @@ const MAX_OPTIONS: usize = 8;
 const MAX_ANSWER_CHARS: usize = 500;
 const MAX_COMMANDS: usize = 400;
 const MAX_TODOS: usize = 50;
+const MAX_LISTED: usize = 60;
 const HIDDEN_BLOCKS: [&str; 4] = ["thinking", "redacted_thinking", "tool_result", "citations"];
 const DECLINED: &str = "The user declined this action. Do not retry it; ask what to do instead.";
 
@@ -62,6 +63,24 @@ pub struct Todo {
     pub active_form: String,
 }
 
+#[derive(Serialize, Clone, Debug, Default, PartialEq)]
+pub struct McpServer {
+    pub name: String,
+    pub status: String,
+}
+
+#[derive(Serialize, Clone, Debug, Default, PartialEq)]
+pub struct Details {
+    pub version: String,
+    pub permission_mode: String,
+    pub output_style: String,
+    pub plugins: Vec<String>,
+    pub mcp: Vec<McpServer>,
+    pub agents: Vec<String>,
+    pub tools: usize,
+    pub skills: usize,
+}
+
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct Pending {
     pub request_id: String,
@@ -90,6 +109,9 @@ pub struct Task {
     pub model: String,
     pub commands: Vec<String>,
     pub todos: Vec<Todo>,
+    pub details: Details,
+    pub context_tokens: u64,
+    pub context_pct: Option<u8>,
     #[serde(skip)]
     root: PathBuf,
     #[serde(skip)]
@@ -221,6 +243,9 @@ impl Task {
             model: String::new(),
             commands: Vec::new(),
             todos: Vec::new(),
+            details: Details::default(),
+            context_tokens: 0,
+            context_pct: None,
             root,
             shown_root: folder.to_path_buf(),
             seen: HashSet::new(),
@@ -260,7 +285,15 @@ impl Task {
         let Ok(v) = serde_json::from_str::<Value>(line) else { return out };
         match v["type"].as_str() {
             Some("system") if v["subtype"] == "init" => self.apply_init(&v),
-            Some("assistant") => self.apply_assistant(&v),
+            Some("assistant") => {
+                self.apply_usage(&v);
+                self.apply_assistant(&v);
+            }
+            Some("control_response") => {
+                if let Some(model) = v["response"]["response"]["model"].as_str() {
+                    self.model = cap(model, 80);
+                }
+            }
             Some("control_request") => self.apply_control(&v, &mut out),
             Some("control_cancel_request") => {
                 if let Some(id) = v["request_id"].as_str() {
@@ -288,6 +321,39 @@ impl Task {
         if !names.is_empty() {
             self.commands = names;
         }
+        let words = |key: &str, field: &str| -> Vec<String> {
+            v[key].as_array().into_iter().flatten().filter_map(|x| x.as_str().or_else(|| x[field].as_str())).map(|n| cap(n, 120)).take(MAX_LISTED).collect()
+        };
+        self.details = Details {
+            version: cap(v["claude_code_version"].as_str().unwrap_or(""), 40),
+            permission_mode: cap(v["permissionMode"].as_str().unwrap_or(""), 40),
+            output_style: cap(v["output_style"].as_str().unwrap_or(""), 60),
+            plugins: words("plugins", "name"),
+            mcp: v["mcp_servers"].as_array().into_iter().flatten().take(MAX_LISTED).map(|m| McpServer { name: cap(m["name"].as_str().unwrap_or(""), 120), status: cap(m["status"].as_str().unwrap_or(""), 40) }).filter(|m| !m.name.is_empty()).collect(),
+            agents: words("agents", "name"),
+            tools: v["tools"].as_array().map_or(0, Vec::len),
+            skills: v["skills"].as_array().map_or(0, Vec::len),
+        };
+    }
+
+    fn apply_usage(&mut self, v: &Value) {
+        if !v["parent_tool_use_id"].is_null() {
+            return;
+        }
+        let usage = &v["message"]["usage"];
+        let used: u64 = ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"].iter().filter_map(|k| usage[*k].as_u64()).sum();
+        if used > 0 {
+            self.context_tokens = used;
+            self.context_pct = crate::stats::context_pct(used);
+        }
+    }
+
+    pub fn set_model_line(&mut self, model: &str) -> Result<String, String> {
+        if model.is_empty() || model.len() > 64 || !model.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_')) {
+            return Err("That isn't a model name.".into());
+        }
+        self.model = model.to_string();
+        Ok(json!({ "type": "control_request", "request_id": format!("model-{model}"), "request": { "subtype": "set_model", "model": model } }).to_string())
     }
 
     fn apply_todos(&mut self, input: &Value) {
@@ -469,7 +535,7 @@ impl Tasks {
         tasks.into_iter().map(|(_, t)| t).collect()
     }
 
-    pub fn start(&self, project: &str, folder: &Path, resume: Option<&str>, prompt: &str, images: &[Image], on_ask: OnAsk) -> Result<String, String> {
+    pub fn start(&self, project: &str, folder: &Path, resume: Option<&str>, model: Option<&str>, prompt: &str, images: &[Image], on_ask: OnAsk) -> Result<String, String> {
         let prompt = prompt.trim();
         if prompt.is_empty() || prompt.chars().count() > MAX_PROMPT_CHARS {
             return Err("The task must be between 1 and 20,000 characters.".into());
@@ -485,7 +551,7 @@ impl Tasks {
         };
         let mut task = Task::new(id.clone(), project.to_string(), folder)?;
         let first = task.add_user(prompt, images);
-        let mut child = actions::spawn_claude_task(folder, resume)?;
+        let mut child = actions::spawn_claude_task(folder, resume, model)?;
         let pid = child.id();
         let (Some(stdin), Some(stdout), Some(stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else {
             let _ = child.kill();
@@ -554,6 +620,11 @@ impl Tasks {
 
     pub fn folder(&self, id: &str) -> Result<PathBuf, String> {
         self.with(id, |e| e.task.folder().to_path_buf())
+    }
+
+    pub fn set_model(&self, id: &str, model: &str) -> Result<(), String> {
+        let (line, stdin) = self.with(id, |e| e.task.set_model_line(model).map(|l| (l, e.stdin.clone())))??;
+        write_line(&stdin, &line)
     }
 
     pub fn stop(&self, id: &str) -> Result<(), String> {
@@ -745,6 +816,49 @@ mod tests {
     }
 
     #[test]
+    fn startup_describes_the_session_for_the_details_panel() {
+        let dir = sandbox("details");
+        let mut t = task(&dir);
+        t.apply_line(r#"{"type":"system","subtype":"init","session_id":"s","claude_code_version":"2.1.346","permissionMode":"default","output_style":"default","plugins":[{"name":"ponytail","path":"x"},{"name":"caveman"}],"mcp_servers":[{"name":"docs","status":"connected"},{"status":"x"}],"agents":["Explore","claude"],"tools":["Read","Edit","Bash"],"skills":["a","b"]}"#);
+        let d = &t.details;
+        assert_eq!((d.version.as_str(), d.permission_mode.as_str(), d.tools, d.skills), ("2.1.346", "default", 3, 2));
+        assert_eq!(d.plugins, ["ponytail", "caveman"]);
+        assert_eq!(d.mcp, vec![McpServer { name: "docs".into(), status: "connected".into() }]);
+        assert_eq!(d.agents, ["Explore", "claude"]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_context_follows_the_latest_main_message_only() {
+        let dir = sandbox("context");
+        let mut t = task(&dir);
+        let line = |parent: Value, input: u64, cached: u64| json!({ "type": "assistant", "parent_tool_use_id": parent, "message": { "id": format!("m{input}"), "content": [], "usage": { "input_tokens": input, "cache_read_input_tokens": cached, "cache_creation_input_tokens": 10 } } }).to_string();
+        t.apply_line(&line(Value::Null, 2, 99_990));
+        assert_eq!((t.context_tokens, t.context_pct), (100_002, Some(50)));
+        t.apply_line(&line(json!("toolu_sub"), 9, 900_000));
+        assert_eq!(t.context_tokens, 100_002);
+        t.apply_line(&line(Value::Null, 2, 149_990));
+        assert_eq!((t.context_tokens, t.context_pct), (150_002, Some(75)));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn changing_the_model_sends_a_request_and_learns_the_real_name() {
+        let dir = sandbox("model");
+        let mut t = task(&dir);
+        let line = t.set_model_line("sonnet").unwrap();
+        let v: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!((v["request"]["subtype"].as_str(), v["request"]["model"].as_str()), (Some("set_model"), Some("sonnet")));
+        assert_eq!(t.model, "sonnet");
+        t.apply_line(r#"{"type":"control_response","response":{"subtype":"success","request_id":"model-sonnet","response":{"model":"claude-sonnet-5-5"}}}"#);
+        assert_eq!(t.model, "claude-sonnet-5-5");
+        for bad in ["", "a b", "x;rm", "../x", &"m".repeat(65)] {
+            assert!(t.set_model_line(bad).is_err(), "{bad}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn startup_lists_the_commands_skills_and_model() {
         let dir = sandbox("init-commands");
         let mut t = task(&dir);
@@ -912,7 +1026,7 @@ mod tests {
         let seen = asked.clone();
         let on_ask: OnAsk = Arc::new(move |_, p| seen.lock().unwrap().push(p.detail.clone()));
         let prompt = "Create a file named made.txt containing the word ok, then run exactly this shell command: node -e \"require('fs').writeFileSync('ran.txt', '1')\" and tell me when it is done.";
-        let id = tasks.start("demo", &dir, None, prompt, &[], on_ask).unwrap();
+        let id = tasks.start("demo", &dir, None, None, prompt, &[], on_ask).unwrap();
 
         let waiting = wait_for(&tasks, |t| t.status == Status::Waiting || t.status == Status::Idle);
         assert_eq!(waiting.status, Status::Waiting, "a command must wait for the user: {waiting:?}");
@@ -944,7 +1058,7 @@ mod tests {
         let tasks = Tasks::default();
         let on_ask: OnAsk = Arc::new(|_, _| {});
         let prompt = "Use the AskUserQuestion tool to ask me which color I prefer: red or blue. Then tell me the color I chose in one word.";
-        let id = tasks.start("demo", &dir, None, prompt, &[], on_ask).unwrap();
+        let id = tasks.start("demo", &dir, None, None, prompt, &[], on_ask).unwrap();
         let waiting = wait_for(&tasks, |t| t.status == Status::Waiting);
         let question = waiting.pending[0].clone();
         assert_eq!(question.kind, "question");

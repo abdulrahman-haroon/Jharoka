@@ -67,6 +67,7 @@
     "allow-task-send",
     "allow-task-decide",
     "allow-task-answer",
+    "allow-task-set-model",
     "allow-task-stop",
     "allow-task-dismiss",
     "allow-voice-status",

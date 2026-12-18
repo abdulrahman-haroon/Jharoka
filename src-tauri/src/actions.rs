@@ -879,7 +879,11 @@ pub fn start_agent(agent: StartAgent, exe: &Path, dir: &Path, line: &'static str
     spawn_in_console(exe, &agent.args(line), dir)
 }
 
-pub fn spawn_claude_task(dir: &Path, resume: Option<&str>) -> Result<Child, String> {
+pub fn valid_model_alias(model: &str) -> bool {
+    !model.is_empty() && model.len() <= 64 && model.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_'))
+}
+
+pub fn spawn_claude_task(dir: &Path, resume: Option<&str>, model: Option<&str>) -> Result<Child, String> {
     if !dir.is_dir() {
         return Err("This project's folder no longer exists.".into());
     }
@@ -901,6 +905,12 @@ pub fn spawn_claude_task(dir: &Path, resume: Option<&str>) -> Result<Child, Stri
             return Err("Invalid session id.".into());
         }
         cmd.args(["--resume", id]);
+    }
+    if let Some(model) = model {
+        if !valid_model_alias(model) {
+            return Err("That isn't a model name.".into());
+        }
+        cmd.args(["--model", model]);
     }
     cmd.current_dir(dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     flags(&mut cmd, CREATE_NO_WINDOW).spawn().map_err(|e| format!("Couldn't start Claude Code: {e}"))

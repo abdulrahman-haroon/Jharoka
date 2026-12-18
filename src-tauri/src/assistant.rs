@@ -45,7 +45,8 @@ pub fn merge_projects(added: Vec<folders::Folder>, recent: Vec<(String, String)>
 
 pub fn plausible_project(name: &str, path: &Path, home: Option<&Path>) -> bool {
     let looks_like_an_id = name.len() >= 12 && name.chars().all(|c| c.is_ascii_hexdigit() || c == '-');
-    name.chars().count() >= 2 && !looks_like_an_id && home.is_none_or(|h| !same_folder(h, path)) && path.is_dir()
+    let scratch = std::env::temp_dir();
+    name.chars().count() >= 2 && !looks_like_an_id && home.is_none_or(|h| !same_folder(h, path)) && !path.starts_with(&scratch) && path.is_dir()
 }
 
 fn same_folder(a: &Path, b: &Path) -> bool {
@@ -115,7 +116,7 @@ fn status_text(state: &AppState) -> String {
     summary(&state.tasks.list(), working, waiting)
 }
 
-pub fn start_task(app: &AppHandle, state: &AppState, project: &str, prompt: &str, resume: Option<&str>, images: &[Image]) -> Result<String, String> {
+pub fn start_task(app: &AppHandle, state: &AppState, project: &str, prompt: &str, resume: Option<&str>, model: Option<&str>, images: &[Image]) -> Result<String, String> {
     let folder = match resume {
         Some(id) => {
             let (meta, running) = crate::session_info(state, id)?;
@@ -133,7 +134,7 @@ pub fn start_task(app: &AppHandle, state: &AppState, project: &str, prompt: &str
     let dir = starter::existing_dir(&folder)?;
     let handle = app.clone();
     let on_ask: workspace::OnAsk = Arc::new(move |project, pending| crate::notify_task_waiting(&handle, project, pending));
-    state.tasks.start(project, &dir, resume, prompt, images, on_ask)
+    state.tasks.start(project, &dir, resume, model, prompt, images, on_ask)
 }
 
 fn clone_by_voice(app: &AppHandle, state: &AppState, repo: &str) -> Result<String, String> {
@@ -156,7 +157,7 @@ pub fn run_intent(app: &AppHandle, intent: Intent) -> Result<String, String> {
     let state = app.state::<AppState>();
     match intent {
         Intent::Run { project, prompt } => {
-            start_task(app, &state, &project, &prompt, None, &[])?;
+            start_task(app, &state, &project, &prompt, None, None, &[])?;
             request_nav(&state, Nav { page: "work".into(), project: project.clone(), prompt: String::new() });
             crate::show_main(app);
             Ok(format!("Started a task in {project}."))
@@ -348,18 +349,19 @@ mod tests {
     }
 
     #[test]
-    fn ids_home_folders_and_missing_folders_are_not_projects() {
-        let base = std::env::temp_dir().join(format!("jharoka-plausible-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        let real = base.join("AgentPulse");
-        std::fs::create_dir_all(&real).unwrap();
-        assert!(plausible_project("AgentPulse", &real, Some(&base)));
+    fn ids_home_folders_scratch_folders_and_missing_folders_are_not_projects() {
+        let real = std::env::current_dir().unwrap();
+        let elsewhere = real.join("not-home");
+        assert!(plausible_project("AgentPulse", &real, Some(&elsewhere)));
+        assert!(plausible_project("B2C_FE", &real, None));
         assert!(!plausible_project("AgentPulse", &real, Some(&real)));
-        assert!(!plausible_project("AgentPulse", &base.join("gone"), None));
+        assert!(!plausible_project("AgentPulse", &real.join("gone"), None));
         assert!(!plausible_project("b246b4fb-b3d9-43fc-89e0-b32f51b963c5", &real, None));
         assert!(!plausible_project("x", &real, None));
-        assert!(plausible_project("B2C_FE", &real, None));
-        std::fs::remove_dir_all(base).unwrap();
+        let scratch = std::env::temp_dir().join(format!("jharoka-sandbox-{}", std::process::id()));
+        std::fs::create_dir_all(&scratch).unwrap();
+        assert!(!plausible_project("jharoka-sandbox", &scratch, None));
+        std::fs::remove_dir_all(&scratch).unwrap();
     }
 
     #[test]

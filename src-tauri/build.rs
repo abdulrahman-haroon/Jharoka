@@ -68,6 +68,7 @@ fn main() {
         "task_send",
         "task_decide",
         "task_answer",
+        "task_set_model",
         "task_stop",
         "task_dismiss",
         "voice_status",

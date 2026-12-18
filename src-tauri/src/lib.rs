@@ -1064,9 +1064,14 @@ fn notify_task_waiting(app: &AppHandle, project: &str, pending: &workspace::Pend
 /// Starts a Claude Code task in a project's folder. The UI sends the project name and the task;
 /// the folder comes from our log index, never from the UI.
 #[tauri::command]
-async fn task_start(app: AppHandle, project: String, prompt: String, resume: Option<String>, images: Vec<images::Attachment>) -> Result<String, String> {
+async fn task_start(app: AppHandle, project: String, prompt: String, resume: Option<String>, model: Option<String>, images: Vec<images::Attachment>) -> Result<String, String> {
     let handle = app.clone();
-    blocking(app, move |s| assistant::start_task(&handle, s, &project, &prompt, resume.as_deref(), &images::check(images)?)).await
+    blocking(app, move |s| assistant::start_task(&handle, s, &project, &prompt, resume.as_deref(), model.as_deref().filter(|m| !m.is_empty()), &images::check(images)?)).await
+}
+
+#[tauri::command]
+async fn task_set_model(app: AppHandle, id: String, model: String) -> Result<(), String> {
+    blocking(app, move |s| s.tasks.set_model(&id, &model)).await
 }
 
 fn pick_folder(app: &AppHandle, title: &str) -> Option<PathBuf> {
@@ -2185,6 +2190,7 @@ pub fn run() {
             task_send,
             task_decide,
             task_answer,
+            task_set_model,
             task_stop,
             task_dismiss,
             voice_status,
