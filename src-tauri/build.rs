@@ -37,6 +37,7 @@ fn main() {
         "handoff",
         "set_marks",
         "set_mute",
+        "voice_follow_open",
         "voice_pics",
         "voice_compose",
         "voice_sticky",

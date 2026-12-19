@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { getSettings, openMicrophoneSettings, voiceFollow, voiceFollowClear, voiceFollowAllowAll, voiceFollowDecide, type Follow, voiceClear, voiceHold, voiceConfirm, voiceOverlayHeight, voicePick, voiceState, voicePics, voicePause, voiceSubmitText, voiceCompose, voiceSticky, voiceSession, voiceNewSession, voiceKeep, voiceFocusable, voiceChat, voiceChatExtra, workspaceProjects, type Pic, type VoiceSession, type VoiceView } from "./api";
+import { getSettings, openMicrophoneSettings, voiceFollow, voiceFollowClear, voiceFollowOpen, voiceFollowAllowAll, voiceFollowDecide, type Follow, voiceClear, voiceHold, voiceConfirm, voiceOverlayHeight, voicePick, voiceState, voicePics, voicePause, voiceSubmitText, voiceCompose, voiceSticky, voiceSession, voiceNewSession, voiceKeep, voiceFocusable, voiceChat, voiceChatExtra, workspaceProjects, type Pic, type VoiceSession, type VoiceView } from "./api";
 import { describeIntent, intentQuestion } from "./components/VoiceCard";
 import { AlertIcon, CheckIcon, CloseIcon, MicIcon } from "./components/Icons";
 import { VoicePics } from "./components/VoicePics";
@@ -167,7 +167,8 @@ export default function VoiceOverlay() {
             <span>· {follow.project}</span>
             <span className="vcard-grow" />
             <span>{follow.state === "working" ? "Working" : follow.state === "waiting" ? "Needs you" : follow.state === "done" ? "Finished" : "Stopped"}</span>
-            <button type="button" className="vcard-x" onClick={stopFollow} aria-label="Hide"><CloseIcon size={12} /></button>
+            <button type="button" className="vcard-chip" title="Open this chat in Jharoka" onClick={() => voiceFollowOpen().catch((e) => setError(String(e)))}>Open chat</button>
+            <button type="button" className="vcard-x" onClick={stopFollow} aria-label="Hide this card" title="Hide this card. The task keeps running."><CloseIcon size={12} /></button>
           </header>
           <div className="vcard-body">
             {follow.state === "working" && <p className="vcard-line"><span className="vcard-spin" aria-hidden="true" />{follow.line}</p>}

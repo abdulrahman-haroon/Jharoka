@@ -2528,6 +2528,7 @@ pub fn run() {
             assistant::voice_attach_screen,
             assistant::voice_detach,
             assistant::voice_follow,
+            assistant::voice_follow_open,
             assistant::voice_follow_decide,
             assistant::voice_follow_allow_all,
             assistant::voice_follow_clear,

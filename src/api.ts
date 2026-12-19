@@ -484,6 +484,7 @@ export const voiceClear = () => invoke("voice_clear");
 export type FollowAsk = { request_id: string; summary: string; detail: string; destructive: boolean; voice_ok: boolean; question: boolean };
 export type Follow = { task: string; project: string; state: "working" | "waiting" | "done" | "error"; line: string; asks: FollowAsk[]; reply: string };
 export const voiceFollow = () => invoke<Follow | null>("voice_follow");
+export const voiceFollowOpen = () => invoke("voice_follow_open");
 export const voiceFollowDecide = (requestId: string, allow: boolean) => invoke("voice_follow_decide", { requestId, allow });
 export const voiceFollowClear = () => invoke("voice_follow_clear");
 export const openMicrophoneSettings = () => invoke("open_microphone_settings");

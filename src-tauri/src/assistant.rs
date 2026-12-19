@@ -965,6 +965,16 @@ pub fn voice_follow(app: AppHandle, state: TauriState<'_, AppState>) -> Option<F
 
 #[tauri::command]
 pub fn voice_follow_decide(state: TauriState<'_, AppState>, request_id: String, allow: bool) -> Result<(), String> {
+/// Opens the followed chat in the app.
+#[tauri::command]
+pub fn voice_follow_open(app: AppHandle, state: TauriState<'_, AppState>) -> Result<(), String> {
+    let follow = follow_of(&state).ok_or("Nothing is being followed.")?;
+    let session = state.tasks.list().into_iter().find(|t| t.id == follow.task).and_then(|t| t.session_id).unwrap_or_default();
+    request_nav(&state, Nav { page: "work".into(), project: follow.project, task: follow.task, session, ..Nav::default() });
+    crate::show_main(&app);
+    Ok(())
+}
+
     let task = follow_of(&state).ok_or("Nothing is being followed.")?;
     state.tasks.decide(&task.task, &request_id, allow)?;
     state.voice.cancel_answer();

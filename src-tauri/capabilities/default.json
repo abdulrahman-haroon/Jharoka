@@ -43,6 +43,7 @@
     "allow-set-marks",
     "allow-set-mute",
     "allow-project-missing",
+    "allow-voice-follow-open",
     "allow-voice-pics",
     "allow-voice-compose",
     "allow-voice-sticky",
