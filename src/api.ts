@@ -457,6 +457,13 @@ export const voiceInstall = (model: string) => invoke("voice_install", { model }
 export const voiceRemove = () => invoke("voice_remove");
 export const voiceState = () => invoke<VoiceView>("voice_state");
 export type Pic = { name: string; kind: "image" | "screen" | "file" };
+export type PicPreview = { name: string; kind: string; size: number; image: string | null; text: string | null };
+export type VoiceSession = { project: string; minutes: number };
+export const voicePicPreview = (index: number) => invoke<PicPreview | null>("voice_pic_preview", { index });
+export const voiceCompose = (on: boolean) => invoke("voice_compose", { on });
+export const voiceSticky = (on: boolean) => invoke("voice_sticky", { on });
+export const voiceSession = () => invoke<VoiceSession | null>("voice_session");
+export const voiceNewSession = () => invoke("voice_new_session");
 export const voicePics = () => invoke<Pic[]>("voice_pics");
 export const voiceAttach = (images: { name: string; data: string }[]) => invoke<Pic[]>("voice_attach", { images });
 export const voiceAttachClipboard = () => invoke<Pic[]>("voice_attach_clipboard");

@@ -1,14 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { getSettings, openMicrophoneSettings, voiceFollow, voiceFollowClear, voiceFollowAllowAll, voiceFollowDecide, type Follow, voiceClear, voiceHold, voiceConfirm, voiceOverlayHeight, voicePick, voiceState, voicePics, voicePause, voiceSubmitText, type Pic, type VoiceView } from "./api";
+import { getSettings, openMicrophoneSettings, voiceFollow, voiceFollowClear, voiceFollowAllowAll, voiceFollowDecide, type Follow, voiceClear, voiceHold, voiceConfirm, voiceOverlayHeight, voicePick, voiceState, voicePics, voicePause, voiceSubmitText, voiceCompose, voiceSticky, voiceSession, voiceNewSession, type Pic, type VoiceSession, type VoiceView } from "./api";
 import { describeIntent, intentQuestion } from "./components/VoiceCard";
 import { AlertIcon, CheckIcon, CloseIcon, MicIcon } from "./components/Icons";
 import { VoicePics } from "./components/VoicePics";
 import { Level, hotkeyLabel } from "./features/voice";
 
-const INFO_MS = 8000;
-const CONFIRM_MS = 45000;
-const DONE_MS = 20000;
+const THREAD_MAX = 4;
 const FIRST_CHIPS = 7;
 const MARGIN = 12;
 
@@ -30,6 +28,12 @@ export default function VoiceOverlay() {
   const [follow, setFollow] = useState<Follow | null>(null);
   const [pics, setPics] = useState<Pic[]>([]);
   const [draft, setDraft] = useState<string | null>(null);
+  const [message, setMessage] = useState("");
+  const [dictating, setDictating] = useState(false);
+  const [thread, setThread] = useState<{ you: string; result: string }[]>([]);
+  const [session, setSession] = useState<VoiceSession | null>(null);
+  const engaged = useRef(false);
+  const noted = useRef(-1);
   const root = useRef<HTMLDivElement>(null);
   const sent = useRef(0);
   const editAfter = useRef(false);
@@ -60,21 +64,38 @@ export default function VoiceOverlay() {
 
   useEffect(() => {
     if (phase === "working") setSince(Date.now());
-    if (phase === "idle") { if (!follow) hide(); return; }
-    if (phase === "failed" || phase === "listening" || phase === "working") return;
-    if (follow || draft !== null) return;
-    const t = setTimeout(() => {
-      if (confirming) voiceClear().catch(() => {});
-      hide();
-    }, confirming ? CONFIRM_MS : INFO_MS);
-    return () => clearTimeout(t);
-  }, [phase, seq, confirming, !!follow, draft !== null]);
+    if (phase !== "idle" && view && !view.quiet) engaged.current = true;
+    if (phase === "idle" && !follow && !engaged.current) hide();
+  }, [phase, seq, !!follow]);
 
   useEffect(() => {
-    if (follow?.state !== "done") return;
-    const t = setTimeout(() => { voiceFollowClear().catch(() => {}); hide(); }, DONE_MS);
-    return () => clearTimeout(t);
-  }, [follow?.state, follow?.task]);
+    if (follow) engaged.current = true;
+  }, [!!follow]);
+
+  useEffect(() => {
+    const load = () => voiceSession().then(setSession).catch(() => {});
+    load();
+    const t = setInterval(load, 3000);
+    return () => clearInterval(t);
+  }, []);
+
+  useEffect(() => { voiceSticky(!!session).catch(() => {}); }, [!!session]);
+  useEffect(() => { voiceCompose(message.trim() !== "" || dictating).catch(() => {}); }, [message.trim() !== "", dictating]);
+
+  useEffect(() => {
+    if (!view || view.seq === noted.current) return;
+    if (view.phase === "ready" && view.dictate && view.transcript) {
+      noted.current = view.seq;
+      setMessage((m) => (m.trim() ? `${m.trimEnd()} ${view.transcript}` : view.transcript));
+      setDictating(false);
+      voiceClear().catch(() => {});
+    } else if (view.phase === "done" && view.transcript) {
+      noted.current = view.seq;
+      setThread((t) => [...t, { you: view.transcript, result: view.outcome }].slice(-THREAD_MAX));
+    } else if (view.phase === "failed") {
+      setDictating(false);
+    }
+  }, [view?.seq, view?.phase]);
 
   useEffect(() => {
     if (phase !== "working") return;
@@ -98,7 +119,9 @@ export default function VoiceOverlay() {
     return () => ro.disconnect();
   });
 
-  const dismiss = () => { voiceClear().catch(() => {}); hide(); };
+  const back = () => { voiceClear().catch(() => {}); };
+  const dismiss = () => { engaged.current = false; voiceClear().catch(() => {}); hide(); };
+  const newSession = () => { voiceNewSession().then(() => { setThread([]); setMessage(""); setPics([]); setSession(null); setDictating(false); }).catch((e) => setError(String(e))); };
   const send = () => {
     setBusy(true);
     setError("");
@@ -112,7 +135,7 @@ export default function VoiceOverlay() {
 
   if (follow && (!view || phase === "idle" || phase === "done")) {
     const ask = follow.asks[0];
-    const stopFollow = () => { voiceFollowClear().catch(() => {}); hide(); };
+    const stopFollow = () => { engaged.current = false; voiceFollowClear().catch(() => {}); hide(); };
     const decide = (allow: boolean) => { setBusy(true); setError(""); voiceFollowDecide(ask.request_id, allow).catch((e) => setError(String(e))).finally(() => setBusy(false)); };
     return (
       <div className="vcard-root" ref={root}>
@@ -138,6 +161,12 @@ export default function VoiceOverlay() {
             {follow.state === "error" && <p className="vcard-line"><span className="vcard-bad" aria-hidden="true"><AlertIcon size={12} /></span>{follow.line}</p>}
             {error && <p className="vcard-err" role="alert">{error}</p>}
           </div>
+          {(follow.state === "done" || follow.state === "error") && (
+            <footer className="vcard-foot">
+              <span className="vcard-grow" />
+              <button type="button" className="vcard-btn vcard-pri" title="Reply or add something in the same conversation" onClick={() => voiceFollowClear().catch(() => {})}>Reply</button>
+            </footer>
+          )}
           {follow.state === "waiting" && ask && !ask.question && (
             <footer className="vcard-foot">
               <span className="vcard-dim">{ask.voice_ok ? `${talk || "Press the talk key"}, then say “allow” or “deny”.` : "This one is risky, so it needs a click."}</span>
@@ -172,9 +201,50 @@ export default function VoiceOverlay() {
             <span className="vcard-mic vcard-mic-live" aria-hidden="true"><MicIcon size={11} /></span>
             <Level level={view.level} bars={6} className="vcard-wave" />
             <span className="vcard-grow" />
-            {view.partial && !view.question && <button type="button" className="vcard-btn" title="Stop listening and correct the words" disabled={busy} onClick={() => { editAfter.current = true; done(); }}>Stop and edit</button>}
-            <button type="button" className="vcard-btn" onClick={() => voiceClear().catch(() => {})}>Cancel</button>
+            {view.partial && !view.question && <button type="button" className="vcard-btn" title="Stop listening and correct the words" disabled={busy} onClick={() => { editAfter.current = true; done(); }}>Edit</button>}
+            <button type="button" className="vcard-btn" title="Stop listening and type or paste instead" onClick={back}>Type</button>
+            <button type="button" className="vcard-btn" onClick={dismiss}>Cancel</button>
             <button type="button" className="vcard-btn vcard-pri" disabled={busy} onClick={done}>Done</button>
+          </footer>
+        </section>
+      </div>
+    );
+  }
+
+  if (!follow && (!view || phase === "idle") && engaged.current) {
+    const speak = () => { setDictating(true); setError(""); voiceHold(true).catch((e) => { setError(String(e)); setDictating(false); }); };
+    const sendMessage = () => {
+      const text = message.trim();
+      if (!text) return;
+      setMessage("");
+      setDictating(false);
+      voiceSubmitText(text).catch((e) => { setError(String(e)); setMessage(text); });
+    };
+    return (
+      <div className="vcard-root" ref={root}>
+        <section className="vcard sh-glass" role="region" aria-label="Message to Jharoka">
+          <header className="vcard-head">
+            <span className="vcard-orb" aria-hidden="true" />
+            <b>Jharoka</b>
+            <span>· {session ? <>continuing in <b className="vcard-sess">{session.project}</b></> : "new conversation"}</span>
+            <span className="vcard-grow" />
+            <button type="button" className="vcard-chip" title="Forget this conversation, its files and what finished, and start over" onClick={newSession}>New session</button>
+            <button type="button" className="vcard-x" onClick={dismiss} aria-label="Close"><CloseIcon size={12} /></button>
+          </header>
+          <div className="vcard-body">
+            {thread.length > 0 && (
+              <div className="vcard-thread">
+                {thread.map((t, i) => <p key={i}><b>You:</b> {t.you}<br />{t.result}</p>)}
+              </div>
+            )}
+            <textarea className="vcard-compose" autoFocus rows={3} value={message} onChange={(e) => setMessage(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); sendMessage(); } }} placeholder="Paste or type a message. Click Speak, or press the talk key, to add by voice." aria-label="Message" />
+            <VoicePics pics={pics} onPics={setPics} onError={setError} />
+            {error && <p className="vcard-err" role="alert">{error}</p>}
+          </div>
+          <footer className="vcard-foot">
+            <button type="button" className="vcard-btn" onClick={speak}><MicIcon size={11} /> Speak</button>
+            <span className="vcard-hint">{talk || "Press the talk key"} to talk</span>
+            <button type="button" className="vcard-btn vcard-pri" disabled={!message.trim()} title="Ctrl+Enter" onClick={sendMessage}>Send</button>
           </footer>
         </section>
       </div>
@@ -221,7 +291,7 @@ export default function VoiceOverlay() {
           <span>· {failed ? "couldn't do that" : asking ? "asking you" : phase === "done" ? "done" : "heard you"}</span>
           <span className="vcard-grow" />
           {phase === "ready" && <span>Transcribed on this PC</span>}
-          {!confirming && <button type="button" className="vcard-x" onClick={dismiss} aria-label="Dismiss"><CloseIcon size={12} /></button>}
+          <button type="button" className="vcard-x" onClick={dismiss} aria-label="Close"><CloseIcon size={12} /></button>
         </header>
         <div className="vcard-body">
           {phase === "ready" && (
@@ -280,11 +350,12 @@ export default function VoiceOverlay() {
           )}
           {error && <p className="vcard-err" role="alert">{error}</p>}
         </div>
-        {(confirming || failed) && (
+        {(confirming || failed || phase === "done") && (
           <footer className="vcard-foot">
             {confirming && <span className="vcard-dim">{view.hold ? `Sending in a moment. ${talk || "Press the talk key"} and say “cancel” to stop.` : unknown && !guessed ? "Pick a project, or say “cancel”" : `${talk || "Press the talk key"}, then say “yes” or “cancel”. Or click Start.`}</span>}
             <span className="vcard-grow" />
             {failed && view.fix.includes("Privacy") && <button type="button" className="vcard-btn" onClick={() => openMicrophoneSettings().catch((e) => setError(String(e)))}>Open microphone settings</button>}
+            {!confirming && <button type="button" className="vcard-btn vcard-pri" title="Reply or add something in the same conversation" onClick={back}>Continue</button>}
             <button type="button" className="vcard-btn" onClick={dismiss}>{confirming ? "Cancel" : "Dismiss"}</button>
             {confirming && <button type="button" className="vcard-btn vcard-pri" disabled={busy || (unknown && !pick)} onClick={() => (view.picks.length > 0 ? send() : answer(unknown ? pick : null))}>{ACTION[view.intent?.kind ?? "run"] ?? "Yes"}</button>}
           </footer>
