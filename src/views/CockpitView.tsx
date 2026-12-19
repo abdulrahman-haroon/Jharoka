@@ -387,6 +387,13 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, voice,
               onReadAloud={task.items.some((i) => i.kind === "agent") ? () => run(taskReadAloud(task.id)) : undefined}
               onSend={(text, images) => (task.status === "idle" ? taskSend(task.id, text, images).then(onChange) : startTask(task.project, text, task.session_id, images))} />
           )}
+          {sel.kind === "session" && runningElsewhere && liveSession && liveSession.state !== "needs_you" && isBusy(liveSession) && (
+            <div className="ck-working sh-s" role="status" aria-live="polite">
+              <span className="ck-wave" aria-hidden="true"><i /><i /><i /></span>
+              <b>{liveSession.state === "working" ? "Working…" : busyText(liveSession)}</b>
+              <span className="sh-t3">in {where(liveSession.entrypoint)}{liveSession.state_since ? ` · for ${duration(Date.now() - Date.parse(liveSession.state_since))}` : ""}</span>
+            </div>
+          )}
           {sel.kind === "session" && runningElsewhere && liveSession?.state === "needs_you" && (
             <div className="ck-readonly sh-s sh-t3">
               <p>Claude is waiting for your answer in {where(liveSession.entrypoint)}. Its Allow / Deny prompt is shown there, so Jharoka can't answer it from here.</p>

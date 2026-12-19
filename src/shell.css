@@ -411,6 +411,13 @@ select.sh-input { padding-right: 6px; }
 .ck-note::before, .ck-note::after { content: ""; flex: 1; height: 1px; background: var(--sh-hair); }
 .ck-note span { max-width: 80%; overflow-wrap: anywhere; }
 .ck-typing { display: flex; align-items: center; gap: 8px; }
+.ck-working { display: flex; align-items: center; justify-content: center; gap: 10px; max-width: 820px; margin: 16px auto 0; padding: 10px 16px; border-radius: 10px; background: var(--sh-raise); color: var(--sh-t1); }
+.ck-wave { display: inline-flex; align-items: center; gap: 3px; height: 14px; }
+.ck-wave i { width: 3px; height: 4px; border-radius: 2px; background: var(--sh-work); animation: ck-wave 1s ease-in-out infinite; }
+.ck-wave i:nth-child(2) { animation-delay: 0.15s; }
+.ck-wave i:nth-child(3) { animation-delay: 0.3s; }
+@keyframes ck-wave { 0%, 100% { height: 4px; opacity: 0.5; } 50% { height: 14px; opacity: 1; } }
+:root[data-motion="reduced"] .ck-wave i { animation: none; height: 8px; }
 .ck-pulse { width: 6px; height: 6px; border-radius: 50%; background: var(--sh-work); animation: sh-pulse 1.2s ease-in-out infinite; }
 .ck-center { margin: 0; padding: 24px; text-align: center; }
 .ck-card { border: 1px solid var(--sh-hair2); border-radius: 10px; background: var(--sh-pane); overflow: hidden; }
