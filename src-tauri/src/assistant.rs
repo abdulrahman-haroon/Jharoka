@@ -881,6 +881,40 @@ fn follow_of(state: &AppState) -> Option<Follow> {
 }
 
 #[tauri::command]
+pub fn voice_draft(state: TauriState<'_, AppState>) -> String {
+    state.draft.lock().map(|d| d.clone()).unwrap_or_default()
+}
+
+#[tauri::command]
+pub fn voice_set_draft(state: TauriState<'_, AppState>, text: String) {
+    if let Ok(mut d) = state.draft.lock() {
+        *d = text;
+    }
+}
+
+#[tauri::command]
+pub fn voice_surface(state: TauriState<'_, AppState>, on: bool) {
+    state.home_box.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Keeps the voice card and the app window from showing the same message twice: while the app's
+/// Home page is in front the card steps aside (the text is in the Home box), and when the app is
+/// minimized or behind another window the card comes back with the same text and files.
+#[tauri::command]
+pub fn voice_keep(app: AppHandle, state: TauriState<'_, AppState>, open: bool) {
+    let Some(overlay) = app.get_webview_window("voice") else { return };
+    let main_in_front = app.get_webview_window("main").is_some_and(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false) && w.is_focused().unwrap_or(false));
+    let covered = main_in_front && state.home_box.load(std::sync::atomic::Ordering::Relaxed);
+    let content = state.draft.lock().is_ok_and(|d| !d.trim().is_empty()) || state.pics.lock().is_ok_and(|p| !p.is_empty());
+    let shown = overlay.is_visible().unwrap_or(false);
+    if covered && shown && state.voice.view().phase == crate::voice::Phase::Idle {
+        let _ = overlay.hide();
+    } else if !main_in_front && open && content && !shown {
+        crate::show_voice_overlay(&app);
+    }
+}
+
+#[tauri::command]
 pub fn voice_follow(app: AppHandle, state: TauriState<'_, AppState>) -> Option<Follow> {
     let main_in_front = app.get_webview_window("main").is_some_and(|w| w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false));
     let follow = follow_of(&state);

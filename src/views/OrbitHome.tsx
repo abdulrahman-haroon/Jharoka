@@ -1,9 +1,10 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { decidePermission, taskDecide, voiceClear, voiceConfirm, voicePick, voiceSubmitText, voiceAttach, voicePics, type Pic, type AgentTask, type Approval, type Dashboard, type Session } from "../api";
+import { decidePermission, taskDecide, voiceClear, voiceConfirm, voicePick, voiceSubmitText, voiceAttach, voicePics, voiceSurface, type Pic, type AgentTask, type Approval, type Dashboard, type Session } from "../api";
 import { GroupTabs } from "../components/GroupTabs";
 import type { GroupInfo } from "../features/groups";
 import { providerName } from "../components/Agents";
 import { CheckIcon, PlusIcon, SpinIcon } from "../components/Icons";
+import { useSharedDraft } from "../features/draft";
 import { VoicePics } from "../components/VoicePics";
 import { intentQuestion } from "../components/VoiceCard";
 import { busyText, clock, initials, isBusy, limitLabel, sameProject, taskActivity, taskTitle, taskTone, type ProjectInfo, type Tone } from "../features/projects";
@@ -190,7 +191,8 @@ function Sparkline({ values }: { values: number[] }) {
 export function OrbitHome({ data, tasks, projects: everyProject, groups, group, onGroup, voice, onProject, onTask, onOpenSession, onAdd, onMore, onChange }: Props) {
   const projects = group ? everyProject.filter((p) => p.group === group) : everyProject;
   const [fieldRef, size] = useSize<HTMLDivElement>();
-  const [text, setText] = useState("");
+  const [text, setText] = useSharedDraft();
+  useEffect(() => { voiceSurface(true).catch(() => {}); return () => { voiceSurface(false).catch(() => {}); }; }, []);
   const [error, setError] = useState("");
   const [sending, setSending] = useState(false);
   const [pics, setPics] = useState<Pic[]>([]);

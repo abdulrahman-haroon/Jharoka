@@ -104,6 +104,10 @@ struct AppState {
     mutes_path: PathBuf,
     groups_path: PathBuf,
     pics: Mutex<Vec<images::Pic>>,
+    /// The message being written for a spoken task, shared by the voice card and the Home box.
+    draft: Mutex<String>,
+    /// Whether the Home page, which has its own message box, is on screen.
+    home_box: std::sync::atomic::AtomicBool,
     /// Saved conversation copies ("Keep history").
     saved_dir: PathBuf,
     /// Bake-offs the user started (one task, several agents, one git worktree each).
@@ -1124,6 +1128,9 @@ fn voice_new_session(app: AppHandle) {
         state.tts.stop();
         assistant::clear_pics(&state);
         smart::forget();
+        if let Ok(mut d) = state.draft.lock() {
+            d.clear();
+        }
         if let Ok(mut m) = state.memory.lock() {
             m.clear();
         }
@@ -2509,6 +2516,10 @@ pub fn run() {
             assistant::voice_pick,
             assistant::voice_submit_text,
             assistant::voice_pause,
+            assistant::voice_draft,
+            assistant::voice_set_draft,
+            assistant::voice_surface,
+            assistant::voice_keep,
             assistant::voice_overlay_height,
             assistant::take_nav,
             tts_voices,
@@ -2566,6 +2577,8 @@ pub fn run() {
                 mutes_path,
                 groups_path,
                 pics: Mutex::new(Vec::new()),
+                draft: Mutex::new(String::new()),
+                home_box: std::sync::atomic::AtomicBool::new(false),
                 claude_dir: logs::claude_dir(&home),
                 roots: logs::roots(&home),
                 cache: Mutex::new(logs::LogCache::default()),

@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { getSettings, openMicrophoneSettings, voiceFollow, voiceFollowClear, voiceFollowAllowAll, voiceFollowDecide, type Follow, voiceClear, voiceHold, voiceConfirm, voiceOverlayHeight, voicePick, voiceState, voicePics, voicePause, voiceSubmitText, voiceCompose, voiceSticky, voiceSession, voiceNewSession, type Pic, type VoiceSession, type VoiceView } from "./api";
+import { getSettings, openMicrophoneSettings, voiceFollow, voiceFollowClear, voiceFollowAllowAll, voiceFollowDecide, type Follow, voiceClear, voiceHold, voiceConfirm, voiceOverlayHeight, voicePick, voiceState, voicePics, voicePause, voiceSubmitText, voiceCompose, voiceSticky, voiceSession, voiceNewSession, voiceKeep, type Pic, type VoiceSession, type VoiceView } from "./api";
 import { describeIntent, intentQuestion } from "./components/VoiceCard";
 import { AlertIcon, CheckIcon, CloseIcon, MicIcon } from "./components/Icons";
 import { VoicePics } from "./components/VoicePics";
+import { useSharedDraft } from "./features/draft";
 import { Level, hotkeyLabel } from "./features/voice";
 
 const THREAD_MAX = 4;
@@ -28,16 +29,19 @@ export default function VoiceOverlay() {
   const [follow, setFollow] = useState<Follow | null>(null);
   const [pics, setPics] = useState<Pic[]>([]);
   const [draft, setDraft] = useState<string | null>(null);
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useSharedDraft();
   const [dictating, setDictating] = useState(false);
   const [thread, setThread] = useState<{ you: string; result: string }[]>([]);
   const [session, setSession] = useState<VoiceSession | null>(null);
   const engaged = useRef(false);
+  const dismissed = useRef(false);
+  const content = useRef(false);
   const noted = useRef(-1);
   const root = useRef<HTMLDivElement>(null);
   const sent = useRef(0);
   const editAfter = useRef(false);
   const body = useRef<HTMLDivElement>(null);
+  content.current = message.trim() !== "" || pics.length > 0;
   const phase = view?.phase ?? "idle";
   const seq = view?.seq ?? 0;
   const confirming = phase === "ready" && !!view?.confirm;
@@ -46,7 +50,7 @@ export default function VoiceOverlay() {
   useEffect(() => { getSettings().then((s) => setTalk(`${s.voice.mode === "toggle" ? "Press" : "Hold"} ${hotkeyLabel(s.voice.hotkey)}`)).catch(() => {}); }, [phase]);
 
   useEffect(() => {
-    const tick = () => { voiceState().then(setView).catch(() => {}); voiceFollow().then(setFollow).catch(() => {}); voicePics().then(setPics).catch(() => {}); };
+    const tick = () => { voiceState().then(setView).catch(() => {}); voiceFollow().then(setFollow).catch(() => {}); voicePics().then(setPics).catch(() => {}); if (content.current && !dismissed.current) engaged.current = true; voiceKeep(!dismissed.current).catch(() => {}); };
     tick();
     const t = setInterval(tick, 120);
     return () => clearInterval(t);
@@ -64,7 +68,7 @@ export default function VoiceOverlay() {
 
   useEffect(() => {
     if (phase === "working") setSince(Date.now());
-    if (phase !== "idle" && view && !view.quiet) engaged.current = true;
+    if (phase !== "idle" && view && !view.quiet) { engaged.current = true; dismissed.current = false; }
     if (phase === "idle" && !follow && !engaged.current) hide();
   }, [phase, seq, !!follow]);
 
@@ -80,6 +84,7 @@ export default function VoiceOverlay() {
   }, []);
 
   useEffect(() => { voiceSticky(!!session).catch(() => {}); }, [!!session]);
+  useEffect(() => { dismissed.current = false; }, [message, pics.length]);
   useEffect(() => { voiceCompose(message.trim() !== "" || dictating).catch(() => {}); }, [message.trim() !== "", dictating]);
 
   useEffect(() => {
@@ -120,7 +125,7 @@ export default function VoiceOverlay() {
   });
 
   const back = () => { voiceClear().catch(() => {}); };
-  const dismiss = () => { engaged.current = false; voiceClear().catch(() => {}); hide(); };
+  const dismiss = () => { engaged.current = false; dismissed.current = true; voiceClear().catch(() => {}); hide(); };
   const newSession = () => { voiceNewSession().then(() => { setThread([]); setMessage(""); setPics([]); setSession(null); setDictating(false); }).catch((e) => setError(String(e))); };
   const send = () => {
     setBusy(true);
@@ -135,7 +140,7 @@ export default function VoiceOverlay() {
 
   if (follow && (!view || phase === "idle" || phase === "done")) {
     const ask = follow.asks[0];
-    const stopFollow = () => { engaged.current = false; voiceFollowClear().catch(() => {}); hide(); };
+    const stopFollow = () => { engaged.current = false; dismissed.current = true; voiceFollowClear().catch(() => {}); hide(); };
     const decide = (allow: boolean) => { setBusy(true); setError(""); voiceFollowDecide(ask.request_id, allow).catch((e) => setError(String(e))).finally(() => setBusy(false)); };
     return (
       <div className="vcard-root" ref={root}>
