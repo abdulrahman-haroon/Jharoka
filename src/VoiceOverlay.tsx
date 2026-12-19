@@ -33,6 +33,7 @@ export default function VoiceOverlay() {
   const root = useRef<HTMLDivElement>(null);
   const sent = useRef(0);
   const editAfter = useRef(false);
+  const body = useRef<HTMLDivElement>(null);
   const phase = view?.phase ?? "idle";
   const seq = view?.seq ?? 0;
   const confirming = phase === "ready" && !!view?.confirm;
@@ -48,6 +49,8 @@ export default function VoiceOverlay() {
   }, []);
 
   useEffect(() => { setError(""); setPick(view?.suggest || null); setMore(false); setOther(false); setBusy(false); setDraft(null); setChoice(view?.picks[0]?.id ?? ""); }, [seq, phase]);
+
+  useEffect(() => { if (phase === "listening" && body.current) body.current.scrollTop = body.current.scrollHeight; }, [view?.partial, phase]);
 
   useEffect(() => {
     if (!editAfter.current) return;
@@ -159,9 +162,9 @@ export default function VoiceOverlay() {
             <b>Jharoka</b>
             <span>· {view.question ? "asking you" : "listening"}</span>
           </header>
-          <div className="vcard-body">
+          <div className="vcard-body" ref={body}>
             {view.question && <p className="vcard-line">{view.question}</p>}
-            <p className={view.partial ? "vcard-quote" : "vcard-dim"}>{view.partial ? `“${view.partial}”` : view.question ? "Say your answer, then click Done." : "Go ahead, I'm listening. Click Done when you have finished."}{view.partial && !view.question && <button type="button" className="vcard-edit" title="Stop listening and correct the words" disabled={busy} onClick={() => { editAfter.current = true; done(); }}>Stop and edit</button>}</p>
+            <p className={view.partial ? "vcard-quote" : "vcard-dim"}>{view.partial ? `“${view.partial}”` : view.question ? "Say your answer, then click Done." : "Go ahead, I'm listening. Click Done when you have finished."}</p>
             <VoicePics pics={pics} onPics={setPics} onError={setError} compact />
             {error && <p className="vcard-err" role="alert">{error}</p>}
           </div>
@@ -169,6 +172,7 @@ export default function VoiceOverlay() {
             <span className="vcard-mic vcard-mic-live" aria-hidden="true"><MicIcon size={11} /></span>
             <Level level={view.level} bars={6} className="vcard-wave" />
             <span className="vcard-grow" />
+            {view.partial && !view.question && <button type="button" className="vcard-btn" title="Stop listening and correct the words" disabled={busy} onClick={() => { editAfter.current = true; done(); }}>Stop and edit</button>}
             <button type="button" className="vcard-btn" onClick={() => voiceClear().catch(() => {})}>Cancel</button>
             <button type="button" className="vcard-btn vcard-pri" disabled={busy} onClick={done}>Done</button>
           </footer>
@@ -223,7 +227,10 @@ export default function VoiceOverlay() {
           {phase === "ready" && (
             <>
               {draft === null ? (
-                <p className="vcard-quote">“{view.transcript}”{confirming && <button type="button" className="vcard-edit" onClick={() => { voicePause().catch(() => {}); setDraft(view.transcript); }}>Edit</button>}</p>
+                <>
+                  <p className="vcard-quote">“{view.transcript}”</p>
+                  {confirming && <button type="button" className="vcard-edit" onClick={() => { voicePause().catch(() => {}); setDraft(view.transcript); }}>Edit the words</button>}
+                </>
               ) : (
                 <div className="vcard-editbox">
                   <textarea autoFocus rows={Math.min(8, Math.max(2, Math.ceil(draft.length / 48)))} value={draft} onChange={(e) => setDraft(e.target.value)} aria-label="Correct what I heard" />

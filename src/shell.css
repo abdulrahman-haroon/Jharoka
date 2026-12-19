@@ -553,7 +553,7 @@ select.sh-input { padding-right: 6px; }
 .vcard-x:hover { background: var(--sh-raise); color: var(--sh-t1); }
 .vcard-body { padding: 14px 16px; max-height: 320px; overflow-y: auto; }
 .vcard-body p { margin: 0; }
-.vcard-quote { font-size: 13px; line-height: 20px; color: var(--sh-t1); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.vcard-quote { font-size: 13px; line-height: 20px; color: var(--sh-t1); overflow-wrap: anywhere; white-space: pre-wrap; }
 .vcard-ask { margin-top: 12px !important; color: var(--sh-t2); overflow-wrap: anywhere; }
 .vcard-ask b { font-weight: 600; color: var(--sh-t1); }
 .vcard-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 12px; max-height: 112px; overflow-y: auto; }
@@ -912,9 +912,10 @@ html, body, #root { height: 100%; overflow: hidden; }
 .vpics-chip button:hover { background: var(--sh-hover); }
 .vpics-add { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 
-.vcard-edit { margin-left: 10px; padding: 0 8px; height: 20px; border: 0; border-radius: 6px; background: var(--sh-hover); color: var(--sh-t2); font: 500 11px/20px var(--sh-font); vertical-align: middle; }
+.vcard-edit { margin-left: 0; padding: 0 8px; height: 20px; border: 0; border-radius: 6px; background: var(--sh-hover); color: var(--sh-t2); font: 500 11px/20px var(--sh-font); vertical-align: middle; }
 .vcard-edit:hover { color: var(--sh-t1); }
 .vcard-editbox { display: flex; flex-direction: column; gap: 8px; }
 .vcard-editbox textarea { width: 100%; resize: vertical; padding: 8px 10px; border: 1px solid var(--sh-hair2); border-radius: 8px; background: var(--sh-raise); color: var(--sh-t1); font: 400 13px/18px var(--sh-font); }
 .vcard-editbtns { display: flex; justify-content: flex-end; gap: 8px; }
 
+.vcard-edit { display: inline-block; margin-top: 8px; }
