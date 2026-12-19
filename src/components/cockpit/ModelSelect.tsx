@@ -4,6 +4,8 @@ import { CheckIcon } from "../Icons";
 
 export const ModelCatalog = createContext<string[]>([]);
 
+const SHORT: Record<string, string> = { "": "Auto", low: "Low", medium: "Med", high: "High", xhigh: "XHigh", max: "Max" };
+
 type Props = {
   model: string;
   picked: string;
@@ -62,10 +64,14 @@ export function ModelSelect({ model, picked, disabled, allowDefault, up = true, 
           </div>
           {onEffort && (
             <>
-              <p className="mp-cap">Effort</p>
-              <div className="mp-efforts" role="radiogroup" aria-label="Effort">
+              <div className="mp-sep" />
+              <div className="mp-eff-head">
+                <p className="mp-cap">Effort</p>
+                <span className="mp-eff-now">{effortName(shownEffort) === "Auto" ? "Auto" : effortName(shownEffort)}</span>
+              </div>
+              <div className="mp-seg" role="radiogroup" aria-label="Effort">
                 {EFFORTS.map((f) => (
-                  <button key={f.id || "auto"} type="button" role="radio" aria-checked={shownEffort === f.id} title={f.hint} className={`mp-chip ${shownEffort === f.id ? "mp-chip-on" : ""}`} onClick={() => onEffort(f.id)}>{f.label}</button>
+                  <button key={f.id || "auto"} type="button" role="radio" aria-checked={shownEffort === f.id} aria-label={f.label} title={f.label} className={`mp-seg-btn ${shownEffort === f.id ? "mp-seg-on" : ""}`} onClick={() => onEffort(f.id)}>{SHORT[f.id] ?? f.label}</button>
                 ))}
               </div>
               <p className="mp-note">{effortNote ?? EFFORTS.find((f) => f.id === shownEffort)?.hint}</p>

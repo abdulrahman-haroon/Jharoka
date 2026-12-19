@@ -27,10 +27,10 @@ export function SessionStrip({ model, picked, context, contextTokens, mode, appl
         {picked || pickedEffort ? <span className="sh-t3">{applies === "now" ? "model: next message" : "when you continue"}</span> : <span className="sh-t3">{modelName(model)}</span>}
       </span>
       {context != null && (
-        <span className="ck-strip-item" title="Estimated share of the context window in use">
+        <span className="ck-strip-item" title="How full the context window is. Claude Code compacts the chat a little before it is completely full, and shows the same thing as the space left until then.">
           Context
           <span className={`orbit-track ck-strip-meter ${context >= 85 ? "orbit-track-high" : ""}`}><i style={{ width: `${Math.min(100, context)}%` }} /></span>
-          {context}%{contextTokens ? ` · ${tokens(contextTokens)}` : ""}
+          {context}% used · {Math.max(0, 100 - context)}% left{contextTokens ? ` · ${tokens(contextTokens)}` : ""}
         </span>
       )}
       {mode && <span className="ck-strip-item" title="Permission mode of this conversation">{MODES[mode] ?? mode}</span>}

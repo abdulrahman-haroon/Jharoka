@@ -143,8 +143,8 @@ function SessionTab({ task, row, live, picked, canSwitchNow, onPickModel }: { ta
           {pct != null ? (
             <span className="ck-sess-ctx">
               <span className={`orbit-track ${pct >= 85 ? "orbit-track-high" : ""}`}><i style={{ width: `${Math.min(100, pct)}%` }} /></span>
-              <span>{pct}%{task ? ` · ${task.context_tokens.toLocaleString()} tokens` : ""}</span>
-              <span className="sh-s sh-t3">An estimate. The window is 200k or 1M tokens depending on the model.</span>
+              <span>{pct}% used · {Math.max(0, 100 - pct)}% left{task ? ` · ${task.context_tokens.toLocaleString()} tokens` : ""}</span>
+              <span className="sh-s sh-t3">An estimate from the logs. VS Code shows the same thing as the space left until auto-compact, which is slightly less than 100% minus this. The window is 200k or 1M tokens.</span>
             </span>
           ) : <span className="sh-t3">Not known yet</span>}
         </Row>
