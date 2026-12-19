@@ -35,6 +35,8 @@ pub struct View {
     pub quiet: bool,
     /// These words belong in the message box that is open, not in a new task.
     pub dictate: bool,
+    /// The cockpit composer that owned the microphone when recording started.
+    pub dictation_target: Option<String>,
     /// A project to pre-select when the words name none.
     pub suggest: String,
     /// What the speech engine makes of the words so far, while the key is still down.
@@ -118,6 +120,7 @@ struct Context {
     project: Option<String>,
     local: bool,
     dictate: bool,
+    dictation_target: Option<String>,
     auto: bool,
     hold: Duration,
     recent: Option<String>,
@@ -182,6 +185,7 @@ fn blank(seq: u64) -> View {
         seq,
         quiet: false,
         dictate: false,
+        dictation_target: None,
         suggest: String::new(),
         partial: String::new(),
         hold: false,
@@ -401,7 +405,8 @@ impl Voice {
                 inner.context.focused = focused;
                 let quiet = inner.context.local && focused;
                 let question = inner.saved.as_ref().filter(|v| v.phase == Phase::Done && v.outcome.trim_end().ends_with('?')).map(|v| v.outcome.clone()).unwrap_or_default();
-                inner.view = View { phase: Phase::Listening, toggle, quiet, question, ..blank(seq) };
+                let dictation_target = if focused && inner.context.dictate { inner.context.dictation_target.clone() } else { None };
+                inner.view = View { phase: Phase::Listening, toggle, quiet, question, dictation_target, ..blank(seq) };
                 drop(inner);
                 if let Some(live) = live {
                     self.preview(seq, live);
@@ -424,7 +429,9 @@ impl Voice {
             let Some(recorder) = inner.recorder.take() else { return };
             inner.since = None;
             inner.view.phase = Phase::Working;
-            (recorder, inner.view.seq, inner.pending.clone(), inner.context.clone())
+            let mut context = inner.context.clone();
+            context.dictation_target = inner.view.dictation_target.clone();
+            (recorder, inner.view.seq, inner.pending.clone(), context)
         };
         let shared = self.clone();
         let started = Instant::now();
@@ -437,6 +444,22 @@ impl Voice {
     }
 
     fn complete(&self, seq: u64, outcome: Result<String, String>, projects: &[String], started: Instant, callbacks: &Callbacks, pending: Option<&Intent>, context: &Context) {
+        if let Some(target) = &context.dictation_target {
+            let took = started.elapsed().as_millis() as u64;
+            let view = match outcome {
+                Err(error) => failed(seq, error, Some(took)),
+                Ok(raw) => {
+                    let transcript = intent::clean_transcript(&raw);
+                    if transcript.is_empty() {
+                        failed(seq, "I didn't catch anything. Hold the key, speak, then let go.".into(), Some(took))
+                    } else {
+                        View { phase: Phase::Ready, transcript, dictate: true, dictation_target: Some(target.clone()), took_ms: Some(took), ..blank(seq) }
+                    }
+                }
+            };
+            self.lock().view = view;
+            return;
+        }
         if pending.is_none()
             && let Ok(raw) = &outcome
         {
@@ -618,7 +641,7 @@ impl Voice {
             }
             let seq = inner.view.seq + 1;
             inner.view = View { phase: Phase::Working, busy: "Understanding…".into(), transcript: text.to_string(), ..blank(seq) };
-            (seq, inner.pending.clone(), Context { dictate: false, typed: true, ..inner.context.clone() })
+            (seq, inner.pending.clone(), Context { dictate: false, dictation_target: None, typed: true, ..inner.context.clone() })
         };
         let shared = self.clone();
         let (text, started) = (text.to_string(), Instant::now());
@@ -745,8 +768,10 @@ impl Voice {
         self.lock().context.sticky = on;
     }
 
-    pub fn set_dictation(&self, on: bool) {
-        self.lock().context.dictate = on;
+    pub fn set_dictation(&self, target: Option<String>) {
+        let mut inner = self.lock();
+        inner.context.dictate = target.is_some();
+        inner.context.dictation_target = target;
     }
 
     pub fn busy(&self, text: &str) {
@@ -809,7 +834,7 @@ mod tests {
     fn plain_words_go_to_the_open_chat_when_one_can_take_them() {
         let voice = Voice::default();
         voice.set_context(Some("web".into()), true);
-        voice.set_dictation(true);
+        voice.set_dictation(Some("row:example".into()));
         voice.lock().context.focused = true;
         let context = voice.lock().context.clone();
         voice.complete(1, Ok("good morning".into()), &names(), Instant::now(), &quiet_callbacks(), None, &context);
@@ -824,7 +849,7 @@ mod tests {
         let count = heard.clone();
         let callbacks = Callbacks { refine: keep(), execute: Arc::new(|_| {}), announce: Arc::new(move |_| *count.lock().unwrap() += 1), answer: Arc::new(|_| None), pick: Arc::new(|_, _| None) };
         let voice = Voice::default();
-        voice.set_dictation(true);
+        voice.set_dictation(Some("row:example".into()));
         voice.lock().context.focused = true;
         let context = voice.lock().context.clone();
         voice.complete(1, Ok("good morning".into()), &names(), Instant::now(), &callbacks, None, &context);
@@ -877,6 +902,7 @@ mod tests {
     fn a_typed_message_in_an_open_chat_is_held_only_briefly() {
         let voice = Voice::default();
         voice.set_chat(Some("Jharoka".into()));
+        voice.set_dictation(Some("row:example".into()));
         voice.lock().context.hold = Duration::from_millis(60);
         let sent = Arc::new(Mutex::new(0));
         let counter = sent.clone();
@@ -895,6 +921,31 @@ mod tests {
         voice.complete(1, Ok("and also mention the tests".into()), &names(), Instant::now(), &quiet_callbacks(), None, &context);
         let view = voice.view();
         assert!(view.dictate && !view.confirm && view.transcript == "and also mention the tests");
+    }
+
+    #[test]
+    fn cockpit_dictation_never_routes_commands_or_answers_to_the_voice_card() {
+        let voice = Voice::default();
+        voice.set_dictation(Some("row:example".into()));
+        voice.set_compose(true);
+        voice.set_chat(Some("Jharoka".into()));
+        let context = voice.lock().context.clone();
+        let calls = Arc::new(Mutex::new(0));
+        let seen = calls.clone();
+        let callbacks = Callbacks {
+            answer: Arc::new(move |_| { *seen.lock().unwrap() += 1; Some(Ok("answered".into())) }),
+            execute: Arc::new(|_| panic!("dictation must not execute a task")),
+            refine: Arc::new(|_, _| panic!("dictation must not call the assistant")),
+            ..quiet_callbacks()
+        };
+        for text in ["allow", "Ask Claude in Jharoka to fix it"] {
+            voice.complete(1, Ok(text.into()), &names(), Instant::now(), &callbacks, None, &context);
+            let view = voice.view();
+            assert_eq!(view.transcript, text);
+            assert_eq!(view.dictation_target.as_deref(), Some("row:example"));
+            assert!(view.dictate && !view.confirm);
+        }
+        assert_eq!(*calls.lock().unwrap(), 0);
     }
 
     fn options() -> Vec<PickOption> {
@@ -1016,8 +1067,8 @@ mod tests {
     #[test]
     fn spoken_commands_still_win_over_dictation() {
         let voice = Voice::default();
-        voice.set_dictation(true);
-        let context = voice.lock().context.clone();
+        voice.set_dictation(Some("row:example".into()));
+        let context = Context { dictation_target: None, ..voice.lock().context.clone() };
         voice.complete(1, Ok("Ask Claude in Jharoka to fix it".into()), &names(), Instant::now(), &quiet_callbacks(), None, &context);
         assert!(!voice.view().dictate);
         assert!(matches!(voice.pending(), Some(Intent::Run { .. })));

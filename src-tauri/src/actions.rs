@@ -5,6 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -272,6 +273,156 @@ fn shortcuts(dir: &Path, depth: u8, out: &mut Vec<(String, PathBuf)>) {
         {
             out.push((name, p));
         }
+    }
+}
+
+#[derive(Serialize)]
+pub struct EditorOption {
+    pub id: String,
+    pub name: String,
+}
+
+struct Editor {
+    option: EditorOption,
+    executable: Option<PathBuf>,
+}
+
+fn editor_shortcut(name: &str) -> Option<&'static [&'static str]> {
+    let name = name.to_ascii_lowercase();
+    if name == "cursor" {
+        Some(&["cursor.exe"])
+    } else if name == "windsurf" {
+        Some(&["windsurf.exe"])
+    } else if name == "jetbrains rider" || name.starts_with("jetbrains rider ") || name == "rider" || name.starts_with("rider ") {
+        Some(&["rider64.exe", "rider.exe"])
+    } else if name == "intellij idea" || name.starts_with("intellij idea ") {
+        Some(&["idea64.exe", "idea.exe"])
+    } else {
+        None
+    }
+}
+
+#[cfg(windows)]
+fn shortcut_editors() -> Result<Vec<Editor>, String> {
+    let mut shortcuts_found = Vec::new();
+    for root in start_menu_roots() {
+        shortcuts(&root, 3, &mut shortcuts_found);
+    }
+    shortcuts_found.retain(|(name, _)| editor_shortcut(name).is_some());
+    shortcuts_found.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+    resolve_shortcut_editors(&shortcuts_found)
+}
+
+#[cfg(windows)]
+fn resolve_shortcut_editors(shortcuts_found: &[(String, PathBuf)]) -> Result<Vec<Editor>, String> {
+    const SCRIPT: &str = r#"
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+$shell = New-Object -ComObject WScript.Shell
+$items = @([Console]::In.ReadToEnd() | ConvertFrom-Json)
+$results = @(foreach ($item in $items) {
+    $link = $shell.CreateShortcut($item.path)
+    @{ name = $item.name; target = $link.TargetPath; arguments = $link.Arguments }
+})
+ConvertTo-Json -InputObject $results -Compress
+"#;
+    if shortcuts_found.is_empty() {
+        return Ok(Vec::new());
+    }
+    let input = serde_json::to_string(&shortcuts_found.iter().map(|(name, path)| serde_json::json!({ "name": name, "path": path })).collect::<Vec<_>>()).map_err(|e| e.to_string())?;
+    let powershell = find_on_path(&["powershell.exe"]).ok_or("PowerShell is required to discover installed editor shortcuts.")?;
+    let result = run_with_input(&powershell, &["-NoProfile", "-NonInteractive", "-Command", SCRIPT], Path::new("."), &input, std::time::Duration::from_secs(15))?;
+    if !result.ok {
+        return Err(format!("Couldn't discover installed editors: {}", result.stderr.trim()));
+    }
+    let resolved: Vec<ResolvedEditor> = serde_json::from_str(result.stdout.trim()).map_err(|e| format!("Couldn't read installed editor shortcuts: {e}"))?;
+    validated_shortcut_editors(resolved)
+}
+
+#[derive(Deserialize)]
+struct ResolvedEditor {
+    name: String,
+    target: String,
+    arguments: String,
+}
+
+fn validated_shortcut_editors(resolved: Vec<ResolvedEditor>) -> Result<Vec<Editor>, String> {
+    let mut editors: Vec<Editor> = Vec::new();
+    for item in resolved {
+        let Some(expected) = editor_shortcut(&item.name) else { continue };
+        let path = PathBuf::from(&item.target);
+        if !item.arguments.trim().is_empty() || !path.is_absolute() || !path.is_file()
+            || !path.file_name().is_some_and(|n| expected.iter().any(|e| n.eq_ignore_ascii_case(e))) {
+            continue;
+        }
+        if editors.iter().any(|e| e.executable.as_ref() == Some(&path)) {
+            continue;
+        }
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        path.hash(&mut hash);
+        let id = format!("shortcut-{:016x}", hash.finish());
+        if editors.iter().any(|e| e.option.id == id) {
+            return Err("Couldn't distinguish two installed editors.".into());
+        }
+        editors.push(Editor { option: EditorOption { id, name: item.name }, executable: Some(path) });
+    }
+    Ok(editors)
+}
+
+#[cfg(not(windows))]
+fn shortcut_editors() -> Result<Vec<Editor>, String> {
+    Ok(Vec::new())
+}
+
+fn installed_editors() -> Result<Vec<Editor>, String> {
+    let mut editors = Vec::new();
+    if find_code().is_some() {
+        editors.push(Editor { option: EditorOption { id: "vscode".into(), name: "VS Code".into() }, executable: None });
+    }
+    if find_devenv().is_some_and(|p| p.is_file()) {
+        editors.push(Editor { option: EditorOption { id: "visual_studio".into(), name: "Visual Studio".into() }, executable: None });
+    }
+    if cfg!(windows) {
+        for (id, name, executables) in [
+            ("path-cursor", "Cursor", &["cursor.exe"][..]),
+            ("path-windsurf", "Windsurf", &["windsurf.exe"][..]),
+            ("path-rider", "Rider", &["rider64.exe", "rider.exe"][..]),
+            ("path-idea", "IntelliJ IDEA", &["idea64.exe", "idea.exe"][..]),
+        ] {
+            if let Some(path) = find_on_path(executables).filter(|p| p.is_absolute()) {
+                editors.push(Editor { option: EditorOption { id: id.into(), name: name.into() }, executable: Some(path) });
+            }
+        }
+    }
+    for editor in shortcut_editors()? {
+        if !editors.iter().any(|e| e.executable.as_ref().zip(editor.executable.as_ref()).is_some_and(|(a, b)| a.to_string_lossy().eq_ignore_ascii_case(&b.to_string_lossy()))) {
+            editors.push(editor);
+        }
+    }
+    Ok(editors)
+}
+
+pub fn available_project_editors() -> Result<Vec<EditorOption>, String> {
+    Ok(installed_editors()?.into_iter().map(|e| e.option).collect())
+}
+
+fn select_installed_editor(editors: Vec<Editor>, id: &str) -> Result<Editor, String> {
+    editors.into_iter().find(|e| e.option.id == id).ok_or_else(|| "That editor is no longer available. Open the menu again to refresh the list.".into())
+}
+
+pub fn open_project_editor(cwd: &str, id: &str) -> Result<(), String> {
+    let editor = select_installed_editor(installed_editors()?, id)?;
+    match (editor.option.id.as_str(), editor.executable) {
+        ("vscode", _) => open_folder_in_vscode(cwd),
+        ("visual_studio", _) => open_in_visual_studio(cwd).map(|_| ()),
+        (_, Some(executable)) => {
+            let dir = existing_dir(cwd)?;
+            let mut cmd = command(&executable);
+            cmd.arg(dir.as_os_str());
+            allow_foreground();
+            flags(&mut cmd, 0).spawn().map(|_| ()).map_err(|e| format!("Couldn't open {}: {e}", editor.option.name))
+        }
+        _ => Err("That editor is not supported.".into()),
     }
 }
 
@@ -1057,7 +1208,8 @@ pub fn open_folder_in_vscode(dir: &str) -> Result<(), String> {
     let mut cmd = command(&code);
     cmd.arg(dir.as_os_str());
     allow_foreground();
-    flags(&mut cmd, CREATE_NO_WINDOW).status().map(|_| ()).map_err(|e| e.to_string())
+    let status = flags(&mut cmd, CREATE_NO_WINDOW).status().map_err(|e| e.to_string())?;
+    if status.success() { Ok(()) } else { Err(format!("VS Code could not open the project ({status}).")) }
 }
 
 /// What changed in a project's working tree, for the review screen. Read-only.
@@ -1387,6 +1539,51 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn editor_shortcuts_are_limited_to_supported_names() {
+        for name in ["Cursor", "Windsurf", "JetBrains Rider 2026.1", "Rider 2026.1", "IntelliJ IDEA 2026.1"] {
+            assert!(editor_shortcut(name).is_some(), "{name}");
+        }
+        for name in ["Cursor Updater", "JetBrains Toolbox", "Notepad"] {
+            assert!(editor_shortcut(name).is_none(), "{name}");
+        }
+    }
+
+    #[test]
+    fn editor_selection_rejects_paths_and_missing_editors() {
+        let editors = || vec![Editor { option: EditorOption { id: "vscode".into(), name: "VS Code".into() }, executable: None }];
+        assert!(select_installed_editor(editors(), "vscode").is_ok());
+        assert!(select_installed_editor(editors(), "visual_studio").is_err());
+        assert!(select_installed_editor(editors(), "C:\\other.exe").is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn editor_shortcuts_are_resolved_and_their_targets_checked() {
+        let unique = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("jharoka-editor-{}-{unique}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let target = dir.join("Cursor.exe");
+        let shortcut = dir.join("Cursor.lnk");
+        std::fs::write(&target, b"").unwrap();
+        let powershell = find_on_path(&["powershell.exe"]).unwrap();
+        let input = serde_json::json!({ "link": shortcut, "target": target }).to_string();
+        let script = "$ErrorActionPreference='Stop'; $v=[Console]::In.ReadToEnd() | ConvertFrom-Json; $s=(New-Object -ComObject WScript.Shell).CreateShortcut($v.link); $s.TargetPath=$v.target; $s.Save()";
+        assert!(run_with_input(&powershell, &["-NoProfile", "-NonInteractive", "-Command", script], &dir, &input, std::time::Duration::from_secs(15)).unwrap().ok);
+        let found = resolve_shortcut_editors(&[("Cursor".into(), shortcut.clone())]).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].option.name, "Cursor");
+        assert_eq!(found[0].executable.as_ref(), Some(&target));
+        let rejected = validated_shortcut_editors(vec![
+            ResolvedEditor { name: "Windsurf".into(), target: target.to_string_lossy().into(), arguments: String::new() },
+            ResolvedEditor { name: "Cursor".into(), target: target.to_string_lossy().into(), arguments: "--extra".into() },
+        ]).unwrap();
+        assert!(rejected.is_empty());
+        std::fs::remove_file(shortcut).unwrap();
+        std::fs::remove_file(target).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
 
     #[test]
     fn start_arguments_are_fixed_text() {

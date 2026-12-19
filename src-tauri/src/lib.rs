@@ -1151,8 +1151,8 @@ fn voice_new_session(app: AppHandle) {
 }
 
 #[tauri::command]
-fn voice_dictation(state: TauriState<'_, AppState>, on: bool) {
-    state.voice.set_dictation(on);
+fn voice_dictation(state: TauriState<'_, AppState>, target: Option<String>) {
+    state.voice.set_dictation(target);
 }
 
 #[tauri::command]
@@ -2483,6 +2483,8 @@ pub fn run() {
             open_dashboard,
             open_session,
             focus_session,
+            assistant::available_project_editors,
+            assistant::open_project_editor,
             continue_after_limit,
             session_diff,
             bakeoff_start,

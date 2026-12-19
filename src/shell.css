@@ -367,6 +367,10 @@ select.sh-input { padding-right: 6px; }
 .ck-path { margin-top: 2px; font-size: 11px; line-height: 16px; color: var(--sh-t3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ck-list-btns { display: flex; gap: 8px; margin-top: 12px; }
 .ck-list-btns .sh-pri { flex: 1; }
+.ck-editor { position: relative; margin-top: 6px; }
+.ck-editor-toggle { width: 100%; }
+.ck-editor-menu { position: absolute; z-index: 4; top: calc(100% + 4px); left: 0; right: 0; display: flex; flex-direction: column; gap: 4px; padding: 8px; border: 1px solid var(--sh-hair2); border-radius: 8px; }
+.ck-editor-menu button { justify-content: flex-start; }
 .ck-forget { margin-top: 8px; color: var(--sh-t3); font-weight: 400; }
 .ck-list-scroll { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: 8px; }
 .ck-grp { padding: 16px 16px 4px; }

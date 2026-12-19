@@ -216,6 +216,9 @@ export const bakeoffList = () => invoke<Bakeoff[]>("bakeoff_list");
 export const bakeoffOpen = (id: string, agent: StartAgent) => invoke("bakeoff_open", { id, agent });
 export const bakeoffFinish = (id: string, keep: StartAgent | null) => invoke<string>("bakeoff_finish", { id, keep });
 export const focusSession = (id: string) => invoke("focus_session", { id });
+export type ProjectEditor = { id: string; name: string };
+export const availableProjectEditors = () => invoke<ProjectEditor[]>("available_project_editors");
+export const openProjectEditor = (project: string, editor: string) => invoke<void>("open_project_editor", { project, editor });
 export const sendReply = (id: string, message: string, mode: PermissionMode) => invoke("send_reply", { id, message, mode });
 export const cancelReply = (id: string) => invoke("cancel_reply", { id });
 export const dismissReply = (id: string) => invoke("dismiss_reply", { id });
@@ -444,6 +447,7 @@ export type VoiceView = {
   seq: number;
   quiet: boolean;
   dictate: boolean;
+  dictation_target: string | null;
   suggest: string;
   partial: string;
   hold: boolean;
@@ -453,7 +457,7 @@ export type VoiceView = {
 };
 export const voicePick = (id: string) => invoke("voice_pick", { id });
 export const voiceContext = (project: string | null, local: boolean) => invoke("voice_context", { project, local });
-export const voiceDictation = (on: boolean) => invoke("voice_dictation", { on });
+export const voiceDictation = (target: string | null) => invoke("voice_dictation", { target });
 export const voiceStatus = () => invoke<VoiceStatus>("voice_status");
 export const voiceInstall = (model: string) => invoke("voice_install", { model });
 export const voiceRemove = () => invoke("voice_remove");

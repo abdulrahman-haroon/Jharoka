@@ -46,3 +46,5 @@ rust -->|opt-in push| ntfy
 - Copilot session credits flow from local usage records through the existing dashboard and session-history commands to the main window and widget; missing values are not treated as zero.
 - Home, History and Insights reuse the opt-in GitHub result for locally detected repositories. Account and repository filters affect only GitHub PR/issue activity, not local agent usage.
 - Project architecture diagrams use the existing blueprint data with local zoom, pan and component selection; interaction does not read additional project files or use the network.
+- Cockpit dictation is bound to the composer open when recording starts. Its transcript goes only to that composer, leaving its attachments and explicit Send action intact; the separate voice card handles its own messages.
+- Cockpit's editor menu discovers supported local editors on request. It sends a known project name and a discovered editor ID to Rust, which rechecks the installation and opens the project without sending an agent message; executable paths never reach the frontend.

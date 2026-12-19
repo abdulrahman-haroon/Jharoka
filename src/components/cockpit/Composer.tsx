@@ -43,12 +43,12 @@ export function Composer({ placeholder, canSend, working, commands, voice, label
   useEffect(() => { if (autoFocus) area.current?.focus(); }, [autoFocus]);
   const ready = canSend && !busy;
   useEffect(() => {
-    voiceDictation(ready).catch(() => {});
-    return () => { voiceDictation(false).catch(() => {}); };
-  }, [ready]);
+    voiceDictation(ready ? imageKey : null).catch(() => {});
+    return () => { voiceDictation(null).catch(() => {}); };
+  }, [ready, imageKey]);
   const heard = voice.view;
   useEffect(() => {
-    if (!heard || heard.phase !== "ready" || !heard.dictate || !heard.transcript) return;
+    if (!heard || heard.phase !== "ready" || !heard.dictate || heard.dictation_target !== imageKey || !heard.transcript) return;
     setText((current) => (current.trim() ? `${current.trimEnd()} ${heard.transcript}` : heard.transcript));
     area.current?.focus();
     voiceClear().catch(() => {});

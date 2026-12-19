@@ -82,6 +82,8 @@
     "allow-toggle-widget",
     "allow-open-session",
     "allow-focus-session",
+    "allow-available-project-editors",
+    "allow-open-project-editor",
     "allow-continue-after-limit",
     "allow-session-diff",
     "allow-bakeoff-start",

@@ -11,3 +11,6 @@
 | GitHub CLI | 2 | optional read-only GitHub activity and on-demand PR previews | https://cli.github.com | 2026-12-05 |
 | serde | 1 | typed local session usage, including optional Copilot credits | https://serde.rs | 2026-12-05 |
 | SVG | browser | local dashboard charts and interactive architecture diagrams, without a chart library | https://developer.mozilla.org/en-US/docs/Web/SVG | 2026-12-05 |
+
+Voice dictation uses the existing local speech engine and typed Tauri commands; cockpit composer identity stays in memory and is not sent to an AI service.
+Cockpit editor selection reuses local launchers and, on Windows, resolves supported Start Menu shortcuts using a fixed PowerShell script through main-window-only typed Tauri commands.

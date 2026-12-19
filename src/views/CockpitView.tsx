@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { GroupPicker } from "../components/GroupTabs";
-import { getSettings, projectBranch, saveSettings, sessionHistory, taskDismiss, taskReadAloud, taskSend, taskSetModel, taskStart, taskStop, workspaceForgetFolder, type Agent, type AgentTask, type Dashboard, type Project, type SessionRow } from "../api";
+import { availableProjectEditors, getSettings, openProjectEditor, projectBranch, saveSettings, sessionHistory, taskDismiss, taskReadAloud, taskSend, taskSetModel, taskStart, taskStop, workspaceForgetFolder, type Agent, type AgentTask, type Dashboard, type Project, type ProjectEditor, type SessionRow } from "../api";
 import { groupColor, type GroupInfo } from "../features/groups";
 import { providerName } from "../components/Agents";
 import { PlusIcon, SearchIcon } from "../components/Icons";
@@ -45,7 +45,7 @@ const RAIL_OPEN = 240;
 const RAIL_CLOSED = 56;
 const LIST_WIDTH = 264;
 const MIN_THREAD = 420;
-const where = (entrypoint: string) => (entrypoint.includes("vscode") ? "VS Code" : entrypoint === "visual-studio" ? "Visual Studio" : "a terminal");
+const where = (entrypoint: string) => (entrypoint.includes("vscode") ? "VS Code" : entrypoint === "visual-studio" ? "Visual Studio" : entrypoint === "copilot-cli" ? "another app" : "a terminal");
 const STATUS_TEXT: Record<AgentTask["status"], string> = { working: "Working", waiting: "Waiting for you", idle: "Ready", error: "Failed", stopped: "Stopped" };
 
 function readInspector() {
@@ -115,6 +115,9 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
   const [newEffort, setNewEffort] = useState("");
   const [effortPick, setEffortPick] = useState("");
   const [pluginsOpen, setPluginsOpen] = useState(false);
+  const [editorMenu, setEditorMenu] = useState(false);
+  const [editorBusy, setEditorBusy] = useState(false);
+  const [editors, setEditors] = useState<ProjectEditor[]>([]);
   const [railOpen, setRailOpen] = useState(() => readStored(RAIL_KEY, "closed") === "open");
   const [railFilter, setRailFilter] = useState("");
   const [inspWidth, setInspWidth] = useState(() => Number(readStored(WIDTH_KEY, String(DEFAULT_INSPECTOR))) || DEFAULT_INSPECTOR);
@@ -234,6 +237,18 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
     } else setModelPick(id);
   };
   const run = (work: Promise<unknown>) => { setError(""); work.then(onChange).catch((e) => setError(String(e))); };
+  const showEditors = () => {
+    if (editorMenu) { setEditorMenu(false); return; }
+    setEditorMenu(true);
+    setEditorBusy(true);
+    setError("");
+    availableProjectEditors().then(setEditors).catch((e) => { setEditorMenu(false); setError(String(e)); }).finally(() => setEditorBusy(false));
+  };
+  const openEditor = (id: string) => {
+    setEditorBusy(true);
+    setError("");
+    openProjectEditor(project, id).then(() => setEditorMenu(false)).catch((e) => setError(String(e))).finally(() => setEditorBusy(false));
+  };
   const five = data ? claudeFiveHour(data.limits) : null;
   const week = data?.limits.find((l) => l.provider === "claude" && /week/i.test(l.window));
   const live = task && (task.status === "working" || task.status === "waiting");
@@ -286,6 +301,15 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
           <div className="ck-list-btns">
             <button type="button" className="sh-btn sh-pri" disabled={!project} onClick={() => setSel({ kind: "new" })}>New task</button>
             <button type="button" className="sh-btn" onClick={() => onAdd("clone")}>Clone</button>
+          </div>
+          <div className="ck-editor" onKeyDown={(e) => { if (e.key === "Escape") setEditorMenu(false); }}>
+            <button type="button" className="sh-btn ck-editor-toggle" disabled={!raw} aria-expanded={editorMenu} aria-controls="ck-editors" title="Open the project in an installed editor; the selected conversation may not open automatically" onClick={showEditors}>Open in…</button>
+            {editorMenu && <div id="ck-editors" className="ck-editor-menu sh-glass" role="group" aria-label="Installed editors">
+              {editorBusy ? <span className="sh-s sh-t3">Please wait…</span> : editors.length === 0 ? <span className="sh-s sh-t3">No supported editors found. Check your PATH or Start Menu shortcuts.</span> : editors.map((editor) => (
+                <button key={editor.id} type="button" className="sh-btn" onClick={() => openEditor(editor.id)}>{editor.name}</button>
+              ))}
+              {!editorBusy && editors.length > 0 && <span className="sh-s sh-t3">Some installations may not appear.</span>}
+            </div>}
           </div>
           {raw?.source === "added" && <button type="button" className="sh-link ck-forget" title="The folder stays on your computer" onClick={() => { workspaceForgetFolder(raw.name).then(onProjectsChange).catch((e) => setError(String(e))); }}>Remove from list</button>}
         </div>
@@ -387,7 +411,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
 
         <div className="ck-compose-wrap">
           {sel.kind === "new" && (
-            <Composer key={`new-${project}`} imageKey="new" label="The task" placeholder={newProject ? `Ask Claude in ${newProject} to …` : "Add a project first"} canSend={!!newProject} working={false} commands={commands} voice={voice} sendLabel="Start" autoFocus onError={setError}
+            <Composer key={`new-${project}`} imageKey={`new:${project}`} label="The task" placeholder={newProject ? `Ask Claude in ${newProject} to …` : "Add a project first"} canSend={!!newProject} working={false} commands={commands} voice={voice} sendLabel="Start" autoFocus onError={setError}
               onSend={(text, images) => startTask(newProject, text, null, images)} />
           )}
           {task && <ContextWarning used={task.context_tokens} busy={!(task.status === "idle" || ((task.status === "error" || task.status === "stopped") && !!task.session_id))} hint={live ? "Available when Claude has finished" : undefined} onCompact={() => (task.status === "idle" ? run(taskSend(task.id, "/compact", []).then(onChange)) : run(startTask(task.project, "/compact", task.session_id, [])))} />}
@@ -410,18 +434,19 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
               <span className="sh-t3">in {where(liveSession.entrypoint)}{liveSession.state_since ? ` · for ${duration(Date.now() - Date.parse(liveSession.state_since))}` : ""}</span>
             </div>
           )}
-          {sel.kind === "session" && runningElsewhere && liveSession?.state === "needs_you" && (
+          {sel.kind === "session" && runningElsewhere && liveSession?.state === "needs_you" && sessionProvider === "claude" && (
             <div className="ck-readonly sh-s sh-t3">
               <p>Claude is waiting for your answer in {where(liveSession.entrypoint)}. Its Allow / Deny prompt is shown there, so Jharoka can't answer it from here.</p>
               <p>{approvalsOn ? "Approvals are on, so new permission requests from terminal chats appear in Jharoka first. This one was already waiting in the terminal before that, or it is a question rather than a permission." : "Turn on approvals and the permission requests from terminal chats will appear in Jharoka first, with Allow and Deny."}</p>
               {!approvalsOn && <button type="button" className="sh-btn" onClick={() => { getSettings().then((s) => saveSettings({ ...s, approvals: { ...s.approvals, enabled: true } })).then((s) => setApprovalsOn(s.approvals.enabled)).catch((e) => setError(String(e))); }}>Turn on approvals</button>}
             </div>
           )}
-          {sel.kind === "session" && runningElsewhere && liveSession && <p className="ck-readonly sh-s sh-t3">This conversation is running in {where(liveSession.entrypoint)} right now, so Jharoka shows it live and can't send to it. You can continue it here once it finishes.</p>}
+          {sel.kind === "session" && runningElsewhere && liveSession?.state === "needs_you" && sessionProvider !== "claude" && <p className="ck-readonly sh-s sh-t3">{providerName(sessionProvider ?? liveSession.provider)} is waiting for your answer in its original app.</p>}
+          {sel.kind === "session" && runningElsewhere && liveSession && <p className="ck-readonly sh-s sh-t3">This conversation is running in {where(liveSession.entrypoint)} right now, so Jharoka shows it live and can't send to it. {sessionProvider === "claude" ? "You can continue it here once it finishes." : "Use its original app to reply; the editor buttons open the project, not necessarily this chat."}</p>}
           {row && !runningElsewhere && (resumable
             ? <Composer key={row.id} imageKey={`row:${row.id}`} label="Continue this conversation" placeholder="Continue this conversation with Claude" canSend working={false} commands={commands} voice={voice} sendLabel="Continue" onError={setError}
                 onSend={(text, images) => startTask(project, text, row.id, images)} />
-            : <p className="ck-readonly sh-s sh-t3">{row.saved ? "Only a saved copy of this conversation is left, so it can't be continued." : `${providerName(row.provider)} conversations can be read here but only Claude Code ones can be continued.`}</p>)}
+            : <p className="ck-readonly sh-s sh-t3">{row.saved ? "Only a saved copy of this conversation is left, so it can't be continued." : `${providerName(row.provider)} conversations are read-only here. Use the original app to reply; the editor buttons open the project, not necessarily this chat.`}</p>)}
         </div>
       </main>
 

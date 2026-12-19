@@ -77,6 +77,8 @@ fn main() {
         "open_dashboard",
         "open_session",
         "focus_session",
+        "available_project_editors",
+        "open_project_editor",
         "continue_after_limit",
         "session_diff",
         "bakeoff_start",

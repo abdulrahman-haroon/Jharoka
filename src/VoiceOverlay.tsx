@@ -105,7 +105,7 @@ export default function VoiceOverlay() {
 
   useEffect(() => {
     if (!view || view.seq === noted.current) return;
-    if (view.phase === "ready" && view.dictate && view.transcript) {
+    if (view.phase === "ready" && view.dictate && !view.dictation_target && view.transcript) {
       noted.current = view.seq;
       setMessage((m) => (m.trim() ? `${m.trimEnd()} ${view.transcript}` : view.transcript));
       setDictating(false);

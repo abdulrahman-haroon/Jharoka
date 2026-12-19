@@ -215,6 +215,19 @@ fn launch(state: &AppState, tool: &str, project: Option<&str>) -> Result<String,
     }
 }
 
+#[tauri::command]
+pub async fn available_project_editors(app: AppHandle) -> Result<Vec<actions::EditorOption>, String> {
+    blocking(app, |_| actions::available_project_editors()).await
+}
+
+#[tauri::command]
+pub async fn open_project_editor(app: AppHandle, project: String, editor: String) -> Result<(), String> {
+    blocking(app, move |state| {
+        let folder = folder_of(state, &project).ok_or_else(|| format!("I don't know where {project} is."))?;
+        actions::open_project_editor(&folder, &editor)
+    }).await
+}
+
 fn recall(app: &AppHandle, state: &AppState, what: &str, project: Option<&str>) -> Result<String, String> {
     let now = jiff::Timestamp::now();
     let found = state.memory.lock().map_err(|e| e.to_string())?.pipe_find(project, now).ok_or("I don't have a recent result to point to.")?;
