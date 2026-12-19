@@ -103,6 +103,7 @@ struct AppState {
     mutes: Mutex<mutes::Mutes>,
     mutes_path: PathBuf,
     groups_path: PathBuf,
+    pics: Mutex<Vec<images::Pic>>,
     /// Saved conversation copies ("Keep history").
     saved_dir: PathBuf,
     /// Bake-offs the user started (one task, several agents, one git worktree each).
@@ -1102,6 +1103,7 @@ fn voice_clear(app: AppHandle) {
     if let Some(state) = app.try_state::<AppState>() {
         state.voice.cancel();
         state.tts.stop();
+        assistant::clear_pics(&state);
     }
 }
 
@@ -2452,6 +2454,12 @@ pub fn run() {
             voice_context,
             voice_dictation,
             voice_clear,
+            assistant::voice_pics,
+            assistant::voice_attach,
+            assistant::voice_attach_clipboard,
+            assistant::voice_attach_file,
+            assistant::voice_attach_screen,
+            assistant::voice_detach,
             assistant::voice_follow,
             assistant::voice_follow_decide,
             assistant::voice_follow_allow_all,
@@ -2515,6 +2523,7 @@ pub fn run() {
                 mutes: Mutex::new(mutes::load(&mutes_path)),
                 mutes_path,
                 groups_path,
+                pics: Mutex::new(Vec::new()),
                 claude_dir: logs::claude_dir(&home),
                 roots: logs::roots(&home),
                 cache: Mutex::new(logs::LogCache::default()),

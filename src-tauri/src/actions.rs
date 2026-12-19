@@ -766,6 +766,8 @@ pub fn open_microphone_settings() -> Result<(), String> {
 }
 
 const SPEAK_SCRIPT: &str = "Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; if ($env:JHAROKA_VOICE) { try { $s.SelectVoice($env:JHAROKA_VOICE) } catch { } }; $s.Rate = [int]$env:JHAROKA_RATE; $s.Volume = [int]$env:JHAROKA_VOLUME; $s.Speak($env:JHAROKA_SAY)";
+const SHOT_SCRIPT: &str = r#"$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Drawing,System.Windows.Forms; Add-Type -TypeDefinition 'using System;using System.Text;using System.Runtime.InteropServices;public class JhW{[StructLayout(LayoutKind.Sequential)]public struct R{public int L,T,Rt,B;}[DllImport("user32.dll")]public static extern bool SetProcessDPIAware();[DllImport("user32.dll")]public static extern IntPtr GetForegroundWindow();[DllImport("user32.dll")]public static extern bool GetWindowRect(IntPtr h,out R r);[DllImport("user32.dll",CharSet=CharSet.Unicode)]public static extern int GetWindowText(IntPtr h,StringBuilder s,int n);}'; [void][JhW]::SetProcessDPIAware(); $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $title=''; $x=$b.X; $y=$b.Y; $w=$b.Width; $h=$b.Height; if($env:JHAROKA_SHOT -eq 'window'){ $f=[JhW]::GetForegroundWindow(); $r=New-Object JhW+R; if([JhW]::GetWindowRect($f,[ref]$r)){ $ww=$r.Rt-$r.L; $hh=$r.B-$r.T; if($ww -gt 80 -and $hh -gt 80){ $x=$r.L; $y=$r.T; $w=$ww; $h=$hh; $sb=New-Object System.Text.StringBuilder 200; [void][JhW]::GetWindowText($f,$sb,200); $title=$sb.ToString() } } }; $bmp=New-Object System.Drawing.Bitmap $w,$h; $g=[System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($x,$y,0,0,$bmp.Size); $g.Dispose(); if($w -gt 1600){ $s=New-Object System.Drawing.Bitmap $bmp,1600,([int]($h*1600/$w)); $bmp.Dispose(); $bmp=$s }; $bmp.Save($env:JHAROKA_OUT,[System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose(); Write-Output $title"#;
+const CLIP_SCRIPT: &str = "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $i=[System.Windows.Forms.Clipboard]::GetImage(); if($i -eq $null){ exit 3 }; $i.Save($env:JHAROKA_OUT,[System.Drawing.Imaging.ImageFormat]::Png)";
 const VOICES_SCRIPT: &str = "Add-Type -AssemblyName System.Speech; (New-Object System.Speech.Synthesis.SpeechSynthesizer).GetInstalledVoices() | Where-Object { $_.Enabled } | ForEach-Object { $_.VoiceInfo.Name }";
 
 #[cfg(windows)]
@@ -786,6 +788,50 @@ pub fn spawn_speech(text: &str, voice: &str, rate: i32, volume: i32) -> Result<C
 #[cfg(not(windows))]
 pub fn spawn_speech(_text: &str, _voice: &str, _rate: i32, _volume: i32) -> Result<Child, String> {
     Err("Spoken replies are only available on Windows for now.".into())
+}
+
+/// Runs a fixed PowerShell script that writes one PNG to a temp file; returns the bytes and what the
+/// script printed. The file is read and deleted at once.
+#[cfg(windows)]
+fn png_from_script(script: &str, extra: &[(&str, &str)]) -> Result<(Vec<u8>, String), String> {
+    let exe = find_on_path(&["powershell.exe"]).ok_or("PowerShell isn't available.")?;
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let out = std::env::temp_dir().join(format!("jharoka-pic-{nanos}.png"));
+    let mut cmd = command(&exe);
+    cmd.args(["-NoProfile", "-NonInteractive", "-Sta", "-Command", script]).env("JHAROKA_OUT", &out).stdin(Stdio::null());
+    for (k, v) in extra {
+        cmd.env(k, v);
+    }
+    let result = flags(&mut cmd, CREATE_NO_WINDOW).output().map_err(|e| e.to_string());
+    let bytes = std::fs::read(&out);
+    let _ = std::fs::remove_file(&out);
+    let result = result?;
+    match (result.status.code(), bytes) {
+        (Some(0), Ok(b)) if !b.is_empty() => Ok((b, String::from_utf8_lossy(&result.stdout).trim().chars().filter(|c| !c.is_control()).take(80).collect())),
+        (Some(3), _) => Err("The clipboard has no image. Copy one first.".into()),
+        _ => Err("Couldn't capture the picture.".into()),
+    }
+}
+
+/// A picture of the window in front, or of the whole main screen, and the window's title.
+#[cfg(windows)]
+pub fn capture_screen(whole: bool) -> Result<(Vec<u8>, String), String> {
+    png_from_script(SHOT_SCRIPT, &[("JHAROKA_SHOT", if whole { "screen" } else { "window" })])
+}
+
+#[cfg(windows)]
+pub fn clipboard_image() -> Result<Vec<u8>, String> {
+    png_from_script(CLIP_SCRIPT, &[]).map(|(b, _)| b)
+}
+
+#[cfg(not(windows))]
+pub fn capture_screen(_whole: bool) -> Result<(Vec<u8>, String), String> {
+    Err("Screenshots are only available on Windows for now.".into())
+}
+
+#[cfg(not(windows))]
+pub fn clipboard_image() -> Result<Vec<u8>, String> {
+    Err("Pasting an image is only available on Windows for now.".into())
 }
 
 #[cfg(windows)]
@@ -1324,6 +1370,17 @@ pub fn start_reply(replies: &Replies, id: &str, cwd: &str, model: Option<&str>, 
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "takes a real screenshot"]
+    fn a_screenshot_is_a_png_of_the_window_or_the_screen() {
+        for whole in [false, true] {
+            let (bytes, _title) = capture_screen(whole).unwrap();
+            assert_eq!(crate::images::media_type(&bytes), Some("image/png"));
+            assert!(bytes.len() < crate::images::MAX_IMAGE_BYTES);
+        }
+    }
+
     use super::*;
 
     #[test]

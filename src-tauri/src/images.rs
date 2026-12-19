@@ -18,6 +18,28 @@ pub struct Image {
     pub data: String,
 }
 
+/// A picture waiting to travel with the next spoken task.
+#[derive(Debug, Clone)]
+pub struct Pic {
+    pub name: String,
+    pub kind: &'static str,
+    pub image: Image,
+}
+
+#[derive(serde::Serialize, Debug, Clone, PartialEq)]
+pub struct PicInfo {
+    pub name: String,
+    pub kind: &'static str,
+}
+
+pub fn pic_from_bytes(name: &str, kind: &'static str, bytes: &[u8]) -> Result<Pic, String> {
+    if bytes.len() > MAX_IMAGE_BYTES {
+        return Err(format!("{} is larger than 5 MB.", display(name)));
+    }
+    let media_type = media_type(bytes).ok_or_else(|| format!("{} isn't a PNG, JPEG, GIF or WebP image.", display(name)))?;
+    Ok(Pic { name: name.chars().filter(|c| !c.is_control()).take(80).collect(), kind, image: Image { media_type, data: STANDARD.encode(bytes) } })
+}
+
 pub fn media_type(bytes: &[u8]) -> Option<&'static str> {
     match bytes {
         [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, ..] => Some("image/png"),
@@ -56,6 +78,15 @@ fn display(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_waiting_picture_must_be_a_real_small_image() {
+        let png = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 1, 2];
+        let pic = pic_from_bytes("shot\n.png", "image", &png).unwrap();
+        assert_eq!((pic.image.media_type, pic.name.as_str()), ("image/png", "shot.png"));
+        assert!(pic_from_bytes("a", "image", b"not an image").is_err());
+        assert!(pic_from_bytes("a", "image", &vec![0u8; MAX_IMAGE_BYTES + 1]).is_err());
+    }
+
     use super::*;
 
     const PNG: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0];

@@ -902,3 +902,12 @@ html, body, #root { height: 100%; overflow: hidden; }
 .gp-on, .gp-on:hover { background: color-mix(in srgb, var(--sh-accent) 14%, transparent); }
 .gp-item .gt-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gt-dot-all { background: var(--sh-t3); }
+
+.vpics { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.vpics-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.vpics-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; height: 24px; padding: 0 4px 0 9px; border-radius: 999px; background: color-mix(in srgb, var(--sh-accent) 14%, transparent); color: var(--sh-t1); font-size: 12px; }
+.vpics-screen { background: color-mix(in srgb, #f5a524 18%, transparent); }
+.vpics-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vpics-chip button { display: inline-grid; place-items: center; width: 18px; height: 18px; border: 0; border-radius: 50%; background: transparent; color: inherit; }
+.vpics-chip button:hover { background: var(--sh-hover); }
+.vpics-add { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }

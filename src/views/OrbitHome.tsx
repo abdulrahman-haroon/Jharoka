@@ -1,9 +1,10 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { decidePermission, taskDecide, voiceClear, voiceConfirm, voicePick, voiceSubmitText, type AgentTask, type Approval, type Dashboard, type Session } from "../api";
+import { decidePermission, taskDecide, voiceClear, voiceConfirm, voicePick, voiceSubmitText, voiceAttach, voicePics, type Pic, type AgentTask, type Approval, type Dashboard, type Session } from "../api";
 import { GroupTabs } from "../components/GroupTabs";
 import type { GroupInfo } from "../features/groups";
 import { providerName } from "../components/Agents";
 import { CheckIcon, PlusIcon, SpinIcon } from "../components/Icons";
+import { VoicePics } from "../components/VoicePics";
 import { intentQuestion } from "../components/VoiceCard";
 import { busyText, clock, initials, isBusy, limitLabel, sameProject, taskActivity, taskTitle, taskTone, type ProjectInfo, type Tone } from "../features/projects";
 import { Level, MicButton, hotkeyLabel, type VoiceInfo } from "../features/voice";
@@ -192,6 +193,24 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
   const [text, setText] = useState("");
   const [error, setError] = useState("");
   const [sending, setSending] = useState(false);
+  const [pics, setPics] = useState<Pic[]>([]);
+  useEffect(() => {
+    const tick = () => voicePics().then(setPics).catch(() => {});
+    tick();
+    const t = setInterval(tick, 1500);
+    return () => clearInterval(t);
+  }, []);
+  const pasted = (e: React.ClipboardEvent) => {
+    const files = [...e.clipboardData.files].filter((f) => f.type.startsWith("image/"));
+    if (files.length === 0) return;
+    e.preventDefault();
+    Promise.all(files.map((f) => new Promise<{ name: string; data: string }>((ok, no) => {
+      const r = new FileReader();
+      r.onload = () => ok({ name: f.name || "Pasted image", data: String(r.result).split(",")[1] ?? "" });
+      r.onerror = () => no(new Error("That image could not be read."));
+      r.readAsDataURL(f);
+    }))).then((images) => voiceAttach(images)).then(setPics).catch((err) => setError(String(err)));
+  };
   const input = useRef<HTMLInputElement>(null);
   const now = useNow(1000);
   const sessions = data?.sessions ?? [];
@@ -408,12 +427,14 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
               onChange={(e) => setText(e.target.value)}
               placeholder={`Ask Claude in ${target} to …`}
               aria-label="Tell Jharoka what to do"
-              maxLength={2000}
+              maxLength={20000}
+              onPaste={pasted}
               spellCheck
             />
             <MicButton voice={voice} onError={setError} />
             <button type="submit" className="sh-btn sh-pri" disabled={sending || !text.trim()}>Send</button>
           </form>
+          <VoicePics pics={pics} onPics={setPics} onError={setError} />
           {error && <p className="sh-error orbit-error" role="alert">{error}<button type="button" className="sh-link" onClick={() => setError("")}>Dismiss</button></p>}
         </div>
         <div className="orbit-foot sh-s sh-t3">

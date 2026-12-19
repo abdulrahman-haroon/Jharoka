@@ -220,6 +220,96 @@ fn recall(app: &AppHandle, state: &AppState, what: &str, project: Option<&str>) 
     }
 }
 
+pub fn clear_pics(state: &AppState) {
+    if let Ok(mut p) = state.pics.lock() {
+        p.clear();
+    }
+}
+
+fn pic_infos(state: &AppState) -> Vec<crate::images::PicInfo> {
+    state.pics.lock().map(|p| p.iter().map(|x| crate::images::PicInfo { name: x.name.clone(), kind: x.kind }).collect()).unwrap_or_default()
+}
+
+fn add_pic(state: &AppState, pic: crate::images::Pic) -> Result<Vec<crate::images::PicInfo>, String> {
+    {
+        let mut pics = state.pics.lock().map_err(|e| e.to_string())?;
+        if pics.len() >= crate::images::MAX_IMAGES {
+            return Err(format!("Attach at most {} pictures at a time.", crate::images::MAX_IMAGES));
+        }
+        if pics.iter().map(|p| p.image.data.len() / 4 * 3).sum::<usize>() + pic.image.data.len() / 4 * 3 > crate::images::MAX_TOTAL_BYTES {
+            return Err("The pictures together are larger than 12 MB.".into());
+        }
+        pics.push(pic);
+    }
+    Ok(pic_infos(state))
+}
+
+#[tauri::command]
+pub fn voice_pics(state: TauriState<'_, AppState>) -> Vec<crate::images::PicInfo> {
+    pic_infos(&state)
+}
+
+#[tauri::command]
+pub fn voice_attach(state: TauriState<'_, AppState>, images: Vec<crate::images::Attachment>) -> Result<Vec<crate::images::PicInfo>, String> {
+    for item in images {
+        let bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, item.data.as_bytes()).map_err(|_| "That isn't a readable image.".to_string())?;
+        add_pic(&state, crate::images::pic_from_bytes(&item.name, "image", &bytes)?)?;
+    }
+    Ok(pic_infos(&state))
+}
+
+#[tauri::command]
+pub async fn voice_attach_clipboard(app: AppHandle) -> Result<Vec<crate::images::PicInfo>, String> {
+    blocking(app, |state| add_pic(state, crate::images::pic_from_bytes("Pasted image", "image", &actions::clipboard_image()?)?)).await
+}
+
+#[tauri::command]
+pub async fn voice_attach_file(app: AppHandle) -> Result<Vec<crate::images::PicInfo>, String> {
+    let handle = app.clone();
+    blocking(app, move |state| {
+        use tauri_plugin_dialog::DialogExt;
+        let Some(path) = handle.dialog().file().set_title("Choose a picture").add_filter("Pictures", &["png", "jpg", "jpeg", "gif", "webp"]).blocking_pick_file().and_then(|p| p.into_path().ok()) else { return Ok(pic_infos(state)) };
+        if std::fs::metadata(&path).map_or(true, |m| m.len() > crate::images::MAX_IMAGE_BYTES as u64) {
+            return Err("That picture is larger than 5 MB.".into());
+        }
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "Picture".into());
+        add_pic(state, crate::images::pic_from_bytes(&name, "image", &std::fs::read(&path).map_err(|e| e.to_string())?)?)
+    })
+    .await
+}
+
+/// A picture of the window in front (or the whole screen), taken with Jharoka's own cards out of the way.
+pub fn capture_pic(app: &AppHandle, whole: bool) -> Result<crate::images::Pic, String> {
+    let overlay = app.get_webview_window("voice").filter(|w| w.is_visible().unwrap_or(false));
+    if let Some(o) = &overlay {
+        let _ = o.hide();
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    let shot = actions::capture_screen(whole);
+    if let Some(o) = &overlay {
+        let _ = o.show();
+    }
+    let (bytes, title) = shot?;
+    let name = if whole || title.is_empty() { "Screenshot of the screen".to_string() } else { format!("Screenshot of {title}") };
+    crate::images::pic_from_bytes(&name, "screen", &bytes)
+}
+
+#[tauri::command]
+pub async fn voice_attach_screen(app: AppHandle, whole: bool) -> Result<Vec<crate::images::PicInfo>, String> {
+    let handle = app.clone();
+    blocking(app, move |state| add_pic(state, capture_pic(&handle, whole)?)).await
+}
+
+#[tauri::command]
+pub fn voice_detach(state: TauriState<'_, AppState>, index: usize) -> Vec<crate::images::PicInfo> {
+    if let Ok(mut p) = state.pics.lock() {
+        if index < p.len() {
+            p.remove(index);
+        }
+    }
+    pic_infos(&state)
+}
+
 pub fn run_intent(app: &AppHandle, intent: Intent) -> Result<String, String> {
     let state = app.state::<AppState>();
     match intent {
@@ -234,19 +324,28 @@ pub fn run_intent(app: &AppHandle, intent: Intent) -> Result<String, String> {
             let background = state.settings.lock().is_ok_and(|s| s.voice.auto_start);
             let preferred = state.voice.take_chosen(&project);
             let candidates = session_candidates(&state, &project, preferred.as_deref().and_then(|p| p.strip_prefix("session:")));
+            let pics: Vec<crate::images::Pic> = state.pics.lock().map(|mut p| std::mem::take(&mut *p)).unwrap_or_default();
+            let images: Vec<Image> = pics.iter().map(|p| p.image.clone()).collect();
             let outcome = match pick_session(&project, &state.tasks.list(), &candidates, &prompt, preferred.as_deref()) {
-                Target::Task(id) => state.tasks.send(&id, &prompt, &[]).map(|_| format!("Sent to the open chat in {project}.")),
-                Target::Queue(id) => state.tasks.queue(&id, &prompt).map(|_| format!("The chat in {project} is still working. I'll send it when it finishes.")),
+                Target::Task(id) => state.tasks.send(&id, &prompt, &images).map(|_| format!("Sent to the open chat in {project}.")),
+                Target::Queue(id) if images.is_empty() => state.tasks.queue(&id, &prompt).map(|_| format!("The chat in {project} is still working. I'll send it when it finishes.")),
+                Target::Queue(_) => start_task(app, &state, &project, &prompt, None, None, None, &images).map(|_| format!("Started a new chat in {project}: the open one is still working and can't take pictures later.")),
                 Target::Waiting => {
                     if let Ok(mut f) = state.follow.lock() {
                         *f = Some(project.clone());
                     }
                     Err(format!("{project} is waiting for your OK on something first. Answer that, then say this again."))
                 }
-                Target::Resume { session, fork } => start_task(app, &state, &project, &prompt, Some((&session, fork)), None, None, &[]).map(|_| format!("Continued the latest chat in {project}{}.", if fork { " as a copy" } else { "" })),
-                Target::Busy { place } => start_task(app, &state, &project, &prompt, None, None, None, &[]).map(|_| format!("Started a new chat in {project}: the latest one is busy in {place}.")),
-                Target::New => start_task(app, &state, &project, &prompt, None, None, None, &[]).map(|_| format!("Started a task in {project}.")),
-            }?;
+                Target::Resume { session, fork } => start_task(app, &state, &project, &prompt, Some((&session, fork)), None, None, &images).map(|_| format!("Continued the latest chat in {project}{}.", if fork { " as a copy" } else { "" })),
+                Target::Busy { place } => start_task(app, &state, &project, &prompt, None, None, None, &images).map(|_| format!("Started a new chat in {project}: the latest one is busy in {place}.")),
+                Target::New => start_task(app, &state, &project, &prompt, None, None, None, &images).map(|_| format!("Started a task in {project}.")),
+            };
+            if outcome.is_err() && !pics.is_empty() {
+                if let Ok(mut p) = state.pics.lock() {
+                    *p = pics;
+                }
+            }
+            let outcome = outcome?;
             if background {
                 if let Ok(mut f) = state.follow.lock() {
                     *f = Some(project.clone());

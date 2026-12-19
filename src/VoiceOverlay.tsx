@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { getSettings, openMicrophoneSettings, voiceFollow, voiceFollowClear, voiceFollowAllowAll, voiceFollowDecide, type Follow, voiceClear, voiceHold, voiceConfirm, voiceOverlayHeight, voicePick, voiceState, type VoiceView } from "./api";
+import { getSettings, openMicrophoneSettings, voiceFollow, voiceFollowClear, voiceFollowAllowAll, voiceFollowDecide, type Follow, voiceClear, voiceHold, voiceConfirm, voiceOverlayHeight, voicePick, voiceState, voicePics, type Pic, type VoiceView } from "./api";
 import { describeIntent, intentQuestion } from "./components/VoiceCard";
 import { AlertIcon, CheckIcon, CloseIcon, MicIcon } from "./components/Icons";
+import { VoicePics } from "./components/VoicePics";
 import { Level, hotkeyLabel } from "./features/voice";
 
 const INFO_MS = 8000;
@@ -27,6 +28,7 @@ export default function VoiceOverlay() {
   const [busy, setBusy] = useState(false);
   const [talk, setTalk] = useState("");
   const [follow, setFollow] = useState<Follow | null>(null);
+  const [pics, setPics] = useState<Pic[]>([]);
   const root = useRef<HTMLDivElement>(null);
   const sent = useRef(0);
   const phase = view?.phase ?? "idle";
@@ -37,7 +39,7 @@ export default function VoiceOverlay() {
   useEffect(() => { getSettings().then((s) => setTalk(`${s.voice.mode === "toggle" ? "Press" : "Hold"} ${hotkeyLabel(s.voice.hotkey)}`)).catch(() => {}); }, [phase]);
 
   useEffect(() => {
-    const tick = () => { voiceState().then(setView).catch(() => {}); voiceFollow().then(setFollow).catch(() => {}); };
+    const tick = () => { voiceState().then(setView).catch(() => {}); voiceFollow().then(setFollow).catch(() => {}); voicePics().then(setPics).catch(() => {}); };
     tick();
     const t = setInterval(tick, 120);
     return () => clearInterval(t);
@@ -152,6 +154,7 @@ export default function VoiceOverlay() {
           <div className="vcard-body">
             {view.question && <p className="vcard-line">{view.question}</p>}
             <p className={view.partial ? "vcard-quote" : "vcard-dim"}>{view.partial ? `“${view.partial}”` : view.question ? "Say your answer, then click Done." : "Go ahead, I'm listening. Click Done when you have finished."}</p>
+            <VoicePics pics={pics} onPics={setPics} onError={setError} compact />
             {error && <p className="vcard-err" role="alert">{error}</p>}
           </div>
           <footer className="vcard-foot">
@@ -230,6 +233,7 @@ export default function VoiceOverlay() {
                   </button>
                 </div>
               )}
+              {confirming && <VoicePics pics={pics} onPics={setPics} onError={setError} />}
               {guessed && confirming && <button type="button" className="vcard-chip vcard-chip-more" onClick={() => setOther(true)}>Another project…</button>}
               {confirming && unknown && !guessed && (
                 <div className="vcard-chips" role="radiogroup" aria-label="Project for this task">
