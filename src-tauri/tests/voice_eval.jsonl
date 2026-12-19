@@ -17,3 +17,6 @@
 {"said":"Show me the response","projects":["AgentPulse"],"intent":"recall"}
 {"said":"What did it say","projects":["AgentPulse"],"intent":"recall"}
 {"said":"Read the reply from agent pulse","projects":["AgentPulse","web-portal"],"intent":"recall"}
+{"said":"Open it in VS Code","projects":["AgentPulse"],"intent":"launch"}
+{"said":"Open agent pulse in Visual Studio","projects":["AgentPulse","web-portal"],"intent":"launch","project":"AgentPulse"}
+{"said":"Show me the changes you made","projects":["AgentPulse"],"intent":"recall"}

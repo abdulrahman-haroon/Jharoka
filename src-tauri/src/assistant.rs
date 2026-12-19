@@ -155,6 +155,22 @@ fn clone_by_voice(app: &AppHandle, state: &AppState, repo: &str) -> Result<Strin
     Ok(format!("Cloned {name}."))
 }
 
+fn launch(state: &AppState, tool: &str, project: Option<&str>) -> Result<String, String> {
+    let now = jiff::Timestamp::now();
+    let name = match project {
+        Some(p) => p.to_string(),
+        None => state.memory.lock().map_err(|e| e.to_string())?.last(now).map(|r| r.project.clone()).or_else(|| state.voice.screen_project()).ok_or("Tell me which project, for example “open it in VS Code” right after a chat finishes, or say its name.")?,
+    };
+    let folder = folder_of(state, &name).ok_or_else(|| format!("I don't know where {name} is."))?;
+    match tool {
+        "vscode" => actions::open_folder_in_vscode(&folder).map(|_| format!("Opened {name} in VS Code.")),
+        "visualstudio" => actions::open_in_visual_studio(&folder).map(|m| format!("{m} ({name})")),
+        "terminal" => actions::open_terminal(&folder).map(|_| format!("Opened a terminal in {name}.")),
+        "explorer" => actions::open_explorer(&folder).map(|_| format!("Opened {name} in Explorer.")),
+        _ => Err("I can't open that yet.".into()),
+    }
+}
+
 fn recall(app: &AppHandle, state: &AppState, what: &str, project: Option<&str>) -> Result<String, String> {
     let now = jiff::Timestamp::now();
     let found = state.memory.lock().map_err(|e| e.to_string())?.pipe_find(project, now).ok_or("I don't have a recent result to point to.")?;
@@ -196,8 +212,9 @@ pub fn run_intent(app: &AppHandle, intent: Intent) -> Result<String, String> {
                 return Ok(format!("{project} uses {agent}, which Jharoka can't send to yet, so I opened it. Say “ask Claude in {project} to…” to use Claude there."));
             }
             let background = state.settings.lock().is_ok_and(|s| s.voice.auto_start);
-            let candidates = session_candidates(&state, &project);
-            let outcome = match pick_session(&project, &state.tasks.list(), &candidates, &prompt) {
+            let preferred = state.voice.take_chosen(&project);
+            let candidates = session_candidates(&state, &project, preferred.as_deref().and_then(|p| p.strip_prefix("session:")));
+            let outcome = match pick_session(&project, &state.tasks.list(), &candidates, &prompt, preferred.as_deref()) {
                 Target::Task(id) => state.tasks.send(&id, &prompt, &[]).map(|_| format!("Sent to the open chat in {project}.")),
                 Target::Queue(id) => state.tasks.queue(&id, &prompt).map(|_| format!("The chat in {project} is still working. I'll send it when it finishes.")),
                 Target::Waiting => Err(format!("The chat in {project} is waiting for your answer first.")),
@@ -238,6 +255,7 @@ pub fn run_intent(app: &AppHandle, intent: Intent) -> Result<String, String> {
         }
         Intent::Status => Ok(status_text(&state)),
         Intent::Recall { what, project } => recall(app, &state, &what, project.as_deref()),
+        Intent::Launch { tool, project } => launch(&state, &tool, project.as_deref()),
         Intent::Unknown { .. } | Intent::Confirm | Intent::Cancel => Err("That isn't something I can do yet.".into()),
     }
 }
@@ -276,9 +294,22 @@ fn asks_for_new(prompt: &str) -> bool {
 
 /// Where a spoken task for a project should go: the chat already open in Jharoka, else the
 /// project's newest Claude session, else a new task. `sessions` is newest first.
-pub fn pick_session(project: &str, tasks: &[workspace::Task], sessions: &[Candidate], prompt: &str) -> Target {
-    if asks_for_new(prompt) {
+pub fn pick_session(project: &str, tasks: &[workspace::Task], sessions: &[Candidate], prompt: &str, preferred: Option<&str>) -> Target {
+    if asks_for_new(prompt) || preferred == Some("new") {
         return Target::New;
+    }
+    if let Some(wanted) = preferred.and_then(|p| p.strip_prefix("task:")) {
+        match tasks.iter().find(|t| t.id == wanted).map(|t| t.status) {
+            Some(Status::Idle) => return Target::Task(wanted.to_string()),
+            Some(Status::Working) => return Target::Queue(wanted.to_string()),
+            Some(Status::Waiting) => return Target::Waiting,
+            _ => {}
+        }
+    }
+    if let Some(wanted) = preferred.and_then(|p| p.strip_prefix("session:"))
+        && let Some(s) = sessions.iter().find(|s| s.id == wanted)
+    {
+        return if s.busy { Target::Busy { place: s.place.clone() } } else { Target::Resume { session: s.id.clone(), fork: s.open_somewhere } };
     }
     let mine = || tasks.iter().rev().filter(|t| t.project == project);
     if let Some(t) = mine().find(|t| t.status == Status::Idle) {
@@ -315,7 +346,7 @@ fn place(entrypoint: &str) -> String {
     if entrypoint.contains("vscode") { "VS Code".into() } else if entrypoint == "visual-studio" { "Visual Studio".into() } else { "a terminal".into() }
 }
 
-fn session_candidates(state: &AppState, project: &str) -> Vec<Candidate> {
+fn session_candidates(state: &AppState, project: &str, wanted: Option<&str>) -> Vec<Candidate> {
     let Ok(rows) = crate::all_sessions(state) else { return Vec::new() };
     let live = state.states.lock().map(|s| s.clone()).unwrap_or_default();
     let in_app: std::collections::HashSet<String> = state.tasks.list().into_iter().filter_map(|t| t.session_id).collect();
@@ -323,6 +354,7 @@ fn session_candidates(state: &AppState, project: &str) -> Vec<Candidate> {
     let mut mine: Vec<&crate::stats::SessionRow> = rows.iter().filter(|r| r.provider == crate::logs::Provider::Claude && !r.saved && r.project.eq_ignore_ascii_case(project) && !in_app.contains(&r.id)).collect();
     mine.sort_by(|a, b| b.last_active.cmp(&a.last_active));
     mine.into_iter()
+        .filter(|r| wanted.is_none_or(|w| r.id == w))
         .take(1)
         .map(|r| {
             let busy = live.get(&r.id).is_some_and(|s| matches!(*s, "working" | "needs_you"));
@@ -404,11 +436,95 @@ fn smart_context(app: &AppHandle) -> crate::smart::Ctx {
     crate::smart::Ctx { screen: state.voice.screen_project(), last_result, recent }
 }
 
+const CHAT_WINDOW_DAYS: f32 = 14.0;
+const EXCERPT_CHARS: usize = 400;
+
+fn age_hours(stamp: &str, now: jiff::Timestamp) -> f32 {
+    stamp.parse::<jiff::Timestamp>().map_or(1000.0, |t| (now.duration_since(t).as_secs_f32() / 3600.0).max(0.0))
+}
+
+fn chat_candidates(state: &AppState, project: &str) -> Vec<crate::picker::Candidate> {
+    use crate::picker::{Candidate as Chat, State as Chats};
+    let now = jiff::Timestamp::now();
+    let last_session = state.memory.lock().ok().and_then(|m| m.last(now).map(|r| r.session.clone()));
+    let tasks = state.tasks.list();
+    let mut out: Vec<Chat> = tasks
+        .iter()
+        .filter(|t| t.project == project && !matches!(t.status, Status::Error | Status::Stopped))
+        .map(|t| {
+            let title = t.items.iter().find(|i| i.kind == "you").and_then(|i| i.text.lines().next()).unwrap_or("Task").chars().take(80).collect();
+            let text = t.items.iter().rev().find(|i| i.kind == "agent").map(|i| i.text.chars().take(EXCERPT_CHARS).collect()).unwrap_or_default();
+            let state = match t.status {
+                Status::Idle => Chats::IdleInApp,
+                Status::Waiting => Chats::Waiting,
+                _ => Chats::Busy,
+            };
+            Chat { id: format!("task:{}", t.id), title, text, age_hours: age_hours(&t.started, now), state, continuity: t.session_id.is_some() && t.session_id == last_session, place: String::new() }
+        })
+        .collect();
+    let in_app: std::collections::HashSet<String> = tasks.iter().filter_map(|t| t.session_id.clone()).collect();
+    let live = state.states.lock().map(|s| s.clone()).unwrap_or_default();
+    if let Ok(rows) = crate::all_sessions(state) {
+        let mut mine: Vec<&crate::stats::SessionRow> = rows.iter().filter(|r| r.provider == crate::logs::Provider::Claude && !r.saved && r.project.eq_ignore_ascii_case(project) && !in_app.contains(&r.id)).collect();
+        mine.sort_by(|a, b| b.last_active.cmp(&a.last_active));
+        for r in mine.into_iter().take(20) {
+            let age = age_hours(&r.last_active, now);
+            if age > CHAT_WINDOW_DAYS * 24.0 {
+                continue;
+            }
+            let busy = live.get(&r.id).is_some_and(|s| matches!(*s, "working" | "needs_you"));
+            let chat_state = if busy { Chats::Busy } else if age < OPEN_WINDOW_SECS as f32 / 3600.0 { Chats::OpenElsewhere } else { Chats::Resumable };
+            let title = if r.marks.name.is_empty() { r.title.chars().take(80).collect() } else { r.marks.name.clone() };
+            out.push(Chat { id: format!("session:{}", r.id), title, text: r.last_prompt.chars().take(EXCERPT_CHARS).collect(), age_hours: age, state: chat_state, continuity: last_session.as_deref() == Some(r.id.as_str()), place: place(&r.entrypoint) });
+        }
+    }
+    out
+}
+
+fn ago(hours: f32) -> String {
+    if hours < 1.0 { "just now".into() } else if hours < 24.0 { format!("{} h ago", hours.round()) } else if hours < 48.0 { "yesterday".into() } else { format!("{} days ago", (hours / 24.0).round()) }
+}
+
+fn pick_plan(app: &AppHandle, project: &str, prompt: &str) -> Option<crate::voice::PickPlan> {
+    use crate::picker::{Decision, State as Chats};
+    use crate::voice::{PickOption, PickPlan};
+    if asks_for_new(prompt) {
+        return None;
+    }
+    let state = app.state::<AppState>();
+    let chats = chat_candidates(&state, project);
+    if chats.is_empty() {
+        return None;
+    }
+    let title_of = |id: &str| chats.iter().find(|c| c.id == id).map(|c| c.title.clone()).unwrap_or_default();
+    let ignore = crate::names::tokens(project);
+    Some(match crate::picker::decide(prompt, &ignore, &chats) {
+        Decision::Auto { id, why } => PickPlan::Auto { label: title_of(&id), id, why },
+        Decision::New { why } => PickPlan::New { why },
+        Decision::Ask { options, .. } => PickPlan::Ask {
+            options: options
+                .into_iter()
+                .map(|r| {
+                    let how = match r.state {
+                        Chats::IdleInApp => "open here".to_string(),
+                        Chats::Waiting => "waiting for your answer".to_string(),
+                        Chats::OpenElsewhere => format!("open in {} (continues a copy)", if r.place.is_empty() { "another window" } else { &r.place }),
+                        _ => "can be continued".to_string(),
+                    };
+                    let matched = if r.matches.is_empty() { String::new() } else { format!(" · matches {}", r.matches.join(", ")) };
+                    PickOption { id: r.id, label: r.title, detail: format!("{} · {how}{matched}", ago(r.age_hours)) }
+                })
+                .collect(),
+        },
+    })
+}
+
 pub fn callbacks(app: &AppHandle) -> Callbacks {
     let executor = app.clone();
     let announcer = app.clone();
     let refiner = app.clone();
     let answerer = app.clone();
+    let picker = app.clone();
     Callbacks {
         refine: Arc::new(move |text, names| crate::smart::interpret(&refiner, text, names, &smart_context(&refiner))),
         execute: Arc::new(move |intent| {
@@ -420,7 +536,21 @@ pub fn callbacks(app: &AppHandle) -> Callbacks {
         }),
         announce: Arc::new(move |view| crate::speak_view(&announcer, view)),
         answer: Arc::new(move |heard| answer_by_voice(&answerer, heard)),
+        pick: Arc::new(move |project, prompt| pick_plan(&picker, project, prompt)),
     }
+}
+
+#[tauri::command]
+pub async fn voice_pick(app: AppHandle, id: String) -> Result<(), String> {
+    let handle = app.clone();
+    blocking(app, move |state| {
+        let intent = state.voice.choose(&id)?;
+        let result = run_intent(&handle, intent);
+        let reply = result.clone().map(|_| ());
+        finish(&handle, result);
+        reply
+    })
+    .await
 }
 
 #[tauri::command]
@@ -557,7 +687,8 @@ mod tests {
                 Intent::Compare { project, .. } => ("compare", Some(project.as_str())),
                 Intent::Clone { .. } => ("clone", None),
                 Intent::Status => ("status", None),
-                Intent::Recall { .. } => ("recall", None),
+                Intent::Recall { project, .. } => ("recall", project.as_deref()),
+                Intent::Launch { project, .. } => ("launch", project.as_deref()),
                 Intent::Confirm => ("confirm", None),
                 Intent::Cancel => ("cancel", None),
                 Intent::Unknown { .. } => ("unknown", None),
@@ -583,13 +714,13 @@ mod tests {
         let tasks = vec![idle, working, waiting];
         let old = Candidate { id: "s1".into(), busy: false, place: "VS Code".into(), open_somewhere: true };
         let busy = Candidate { id: "s2".into(), busy: true, place: "a terminal".into(), open_somewhere: false };
-        assert_eq!(super::pick_session("web", &tasks, &[], "fix it"), Target::Task("t1".into()));
-        assert_eq!(super::pick_session("api", &tasks, &[], "fix it"), Target::Queue("t2".into()));
-        assert_eq!(super::pick_session("docs", &tasks, &[], "fix it"), Target::Waiting);
-        assert_eq!(super::pick_session("other", &tasks, &[old.clone()], "fix it"), Target::Resume { session: "s1".into(), fork: true });
-        assert_eq!(super::pick_session("other", &tasks, &[busy], "fix it"), Target::Busy { place: "a terminal".into() });
-        assert_eq!(super::pick_session("other", &tasks, &[], "fix it"), Target::New);
-        assert_eq!(super::pick_session("web", &tasks, &[old], "start a new chat and fix it"), Target::New);
+        assert_eq!(super::pick_session("web", &tasks, &[], "fix it", None), Target::Task("t1".into()));
+        assert_eq!(super::pick_session("api", &tasks, &[], "fix it", None), Target::Queue("t2".into()));
+        assert_eq!(super::pick_session("docs", &tasks, &[], "fix it", None), Target::Waiting);
+        assert_eq!(super::pick_session("other", &tasks, &[old.clone()], "fix it", None), Target::Resume { session: "s1".into(), fork: true });
+        assert_eq!(super::pick_session("other", &tasks, &[busy], "fix it", None), Target::Busy { place: "a terminal".into() });
+        assert_eq!(super::pick_session("other", &tasks, &[], "fix it", None), Target::New);
+        assert_eq!(super::pick_session("web", &tasks, &[old], "start a new chat and fix it", None), Target::New);
     }
 
     #[test]

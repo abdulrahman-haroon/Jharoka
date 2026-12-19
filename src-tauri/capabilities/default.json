@@ -82,6 +82,7 @@
     "allow-voice-clear",
     "allow-open-microphone-settings",
     "allow-voice-confirm",
+    "allow-voice-pick",
     "allow-voice-submit-text",
     "allow-take-nav",
     "allow-workspace-projects",

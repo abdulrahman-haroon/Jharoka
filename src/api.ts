@@ -415,6 +415,7 @@ export type Intent =
   | { kind: "cancel" }
   | { kind: "status" }
   | { kind: "recall"; what: string; project: string | null }
+  | { kind: "launch"; tool: string; project: string | null }
   | { kind: "unknown"; text: string };
 export type VoiceView = {
   phase: "idle" | "listening" | "working" | "ready" | "done" | "failed";
@@ -435,7 +436,10 @@ export type VoiceView = {
   suggest: string;
   partial: string;
   hold: boolean;
+  note: string;
+  picks: { id: string; label: string; detail: string }[];
 };
+export const voicePick = (id: string) => invoke("voice_pick", { id });
 export const voiceContext = (project: string | null, local: boolean) => invoke("voice_context", { project, local });
 export const voiceDictation = (on: boolean) => invoke("voice_dictation", { on });
 export const voiceStatus = () => invoke<VoiceStatus>("voice_status");

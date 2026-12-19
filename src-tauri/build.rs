@@ -83,6 +83,7 @@ fn main() {
         "voice_clear",
         "open_microphone_settings",
         "voice_confirm",
+        "voice_pick",
         "voice_submit_text",
         "voice_overlay_height",
         "take_nav",

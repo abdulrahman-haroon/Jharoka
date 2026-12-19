@@ -195,6 +195,104 @@ fn is_vs_window(title: &str, names: &[String]) -> bool {
 
 /// What a window showing this folder may be called: its solution files (often a level or two
 /// down), or the folder itself.
+const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
+
+/// The first line vswhere prints, when it points at devenv.exe.
+pub fn parse_vswhere(output: &str) -> Option<PathBuf> {
+    let line = output.lines().map(str::trim).find(|l| !l.is_empty())?;
+    let path = PathBuf::from(line);
+    path.file_name().is_some_and(|n| n.eq_ignore_ascii_case("devenv.exe")).then_some(path)
+}
+
+fn find_devenv() -> Option<PathBuf> {
+    static FOUND: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    FOUND
+        .get_or_init(|| {
+            let vswhere = Path::new(&std::env::var_os("ProgramFiles(x86)")?).join("Microsoft Visual Studio").join("Installer").join("vswhere.exe");
+            let (ok, out, _) = run_tool(&vswhere, &["-latest", "-prerelease", "-products", "*", "-property", "productPath", "-utf8"], std::time::Duration::from_secs(10)).ok()?;
+            ok.then(|| parse_vswhere(&out)).flatten().filter(|p| p.is_file())
+        })
+        .clone()
+}
+
+/// Solution files in a project, shallowest first: the folder itself, then two levels down.
+pub fn solution_files(dir: &Path) -> Vec<PathBuf> {
+    fn walk(dir: &Path, depth: u8, out: &mut Vec<PathBuf>) {
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("sln") || x.eq_ignore_ascii_case("slnx")) {
+                out.push(p);
+            } else if depth > 0 && e.file_type().is_ok_and(|t| t.is_dir()) && !matches!(e.file_name().to_str(), Some("node_modules" | ".git" | "bin" | "obj" | "target")) {
+                walk(&p, depth - 1, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(dir, 2, &mut out);
+    out.sort_by_key(|p| p.components().count());
+    out
+}
+
+/// Brings Visual Studio forward when it already has the project; otherwise opens the project's
+/// single solution (or its folder when there is none). Several solutions are never guessed.
+pub fn open_in_visual_studio(cwd: &str) -> Result<String, String> {
+    let dir = existing_dir(cwd)?;
+    if focus_visual_studio(cwd).is_ok() {
+        return Ok("Brought Visual Studio forward.".into());
+    }
+    let devenv = find_devenv().ok_or("Couldn't find Visual Studio on this computer.")?;
+    let solutions = solution_files(dir);
+    let target: &Path = match solutions.as_slice() {
+        [] => dir,
+        [only] => only,
+        many => {
+            let names: Vec<String> = many.iter().filter_map(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned())).collect();
+            return Err(format!("This project has several solutions ({}). Open the one you want from Visual Studio.", names.join(", ")));
+        }
+    };
+    let mut cmd = command(&devenv);
+    cmd.arg(target);
+    allow_foreground();
+    flags(&mut cmd, 0).spawn().map_err(|e| format!("Couldn't start Visual Studio: {e}"))?;
+    Ok("Opening Visual Studio.".into())
+}
+
+pub fn open_terminal(cwd: &str) -> Result<(), String> {
+    let dir = existing_dir(cwd)?;
+    let terminal = std::env::var_os("LOCALAPPDATA").map(|l| Path::new(&l).join("Microsoft").join("WindowsApps").join("wt.exe")).filter(|p| p.exists());
+    allow_foreground();
+    match terminal {
+        Some(wt) => {
+            let mut cmd = command(&wt);
+            cmd.current_dir(dir);
+            flags(&mut cmd, 0).spawn().map(|_| ()).map_err(|e| format!("Couldn't open a terminal: {e}"))
+        }
+        None => {
+            let mut cmd = command(Path::new("powershell.exe"));
+            cmd.arg("-NoLogo").current_dir(dir);
+            flags(&mut cmd, CREATE_NEW_CONSOLE).spawn().map(|_| ()).map_err(|e| format!("Couldn't open a terminal: {e}"))
+        }
+    }
+}
+
+/// Explorer reads commas and quotes in its arguments as switches, so such a path is refused.
+pub fn explorer_safe(path: &str) -> bool {
+    !path.is_empty() && !path.contains([',', '"']) && Path::new(path).is_absolute()
+}
+
+pub fn open_explorer(cwd: &str) -> Result<(), String> {
+    let dir = existing_dir(cwd)?;
+    let canonical = dir.canonicalize().map_err(|e| e.to_string())?;
+    let shown = canonical.to_string_lossy().trim_start_matches(r"\?\").to_string();
+    if !explorer_safe(&shown) {
+        return Err("Windows Explorer can't be given this folder's name safely.".into());
+    }
+    let mut cmd = command(Path::new("explorer.exe"));
+    cmd.arg(&shown);
+    allow_foreground();
+    flags(&mut cmd, 0).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
 fn solution_names(dir: &Path) -> Vec<String> {
     fn walk(dir: &Path, depth: u8, out: &mut Vec<String>) {
         for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
@@ -1181,6 +1279,29 @@ mod tests {
         assert!(is_vs_window("Shop (Running) - pay.js - Microsoft Visual Studio Insiders (Administrator)", &names));
         assert!(is_vs_window("Shop (Debugging) - Microsoft Visual Studio", &names));
         assert!(!is_vs_window("Shopping (Running) - Microsoft Visual Studio", &names));
+    }
+
+    #[test]
+    fn vswhere_output_and_solution_choice_are_read_safely() {
+        assert_eq!(parse_vswhere("\n C:\\VS\\18\\Insiders\\Common7\\IDE\\devenv.exe \n"), Some(PathBuf::from("C:\\VS\\18\\Insiders\\Common7\\IDE\\devenv.exe")));
+        assert_eq!(parse_vswhere("C:\\Windows\\notepad.exe"), None);
+        assert_eq!(parse_vswhere(""), None);
+        let root = std::env::temp_dir().join(format!("agentpulse-vs-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("src").join("node_modules")).unwrap();
+        std::fs::write(root.join("Shop.sln"), "").unwrap();
+        std::fs::write(root.join("src").join("Web.slnx"), "").unwrap();
+        std::fs::write(root.join("src").join("node_modules").join("x.sln"), "").unwrap();
+        let found = solution_files(&root);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(found.iter().filter_map(|p| p.file_stem()).map(|s| s.to_string_lossy().into_owned()).collect::<Vec<_>>(), ["Shop", "Web"]);
+    }
+
+    #[test]
+    fn explorer_refuses_paths_it_would_read_as_switches() {
+        assert!(explorer_safe("C:\\work\\app"));
+        assert!(!explorer_safe("C:\\work\\a,b"));
+        assert!(!explorer_safe("C:\\work\\a\"b"));
+        assert!(!explorer_safe("relative\\path"));
     }
 
     #[test]

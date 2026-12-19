@@ -41,6 +41,23 @@ pub struct View {
     pub partial: String,
     /// The task is held for a few seconds before it is sent; Cancel or "wait" stops it.
     pub hold: bool,
+    /// Which chat this goes to and why, when Jharoka chose one on its own.
+    pub note: String,
+    /// The chats to choose from when Jharoka could not decide; the first is recommended.
+    pub picks: Vec<PickOption>,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct PickOption {
+    pub id: String,
+    pub label: String,
+    pub detail: String,
+}
+
+pub enum PickPlan {
+    Auto { id: String, label: String, why: String },
+    New { why: String },
+    Ask { options: Vec<PickOption> },
 }
 
 #[derive(Debug, PartialEq)]
@@ -65,6 +82,8 @@ pub type Announce = Arc<dyn Fn(&View) + Send + Sync>;
 pub type Live = Arc<dyn Fn(&[i16]) -> Option<String> + Send + Sync>;
 /// Ends the recording, as pressing the talk key again would.
 pub type Stop = Arc<dyn Fn() + Send + Sync>;
+/// Decides whether a task for a project continues a chat, starts a new one, or needs asking.
+pub type Pick = Arc<dyn Fn(&str, &str) -> Option<PickPlan> + Send + Sync>;
 pub type Answer = Arc<dyn Fn(&str) -> Option<Result<String, String>> + Send + Sync>;
 
 #[derive(Clone)]
@@ -73,9 +92,11 @@ pub struct Callbacks {
     pub execute: Execute,
     pub announce: Announce,
     pub answer: Answer,
+    pub pick: Pick,
 }
 
 struct Inner {
+    chosen: Option<(String, String)>,
     follow_ups: u8,
     saved: Option<View>,
     recorder: Option<Recorder>,
@@ -143,6 +164,8 @@ fn blank(seq: u64) -> View {
         suggest: String::new(),
         partial: String::new(),
         hold: false,
+        note: String::new(),
+        picks: Vec::new(),
     }
 }
 
@@ -154,7 +177,7 @@ pub fn needs_confirmation(intent: &Intent) -> bool {
     match intent {
         Intent::Run { .. } | Intent::Clone { .. } | Intent::Stop { .. } | Intent::Compare { .. } => true,
         Intent::Unknown { text } => !text.is_empty(),
-        Intent::Open { .. } | Intent::Status | Intent::Recall { .. } | Intent::Confirm | Intent::Cancel => false,
+        Intent::Open { .. } | Intent::Status | Intent::Recall { .. } | Intent::Launch { .. } | Intent::Confirm | Intent::Cancel => false,
     }
 }
 
@@ -177,7 +200,7 @@ pub fn plan(intent: &Intent, pending: Option<&Intent>) -> Step {
     match intent {
         Intent::Confirm => pending.map_or(Step::Show, |p| Step::Execute(p.clone())),
         Intent::Cancel => if pending.is_some() { Step::Dismiss } else { Step::Show },
-        Intent::Open { .. } | Intent::Status | Intent::Recall { .. } => Step::Execute(intent.clone()),
+        Intent::Open { .. } | Intent::Status | Intent::Recall { .. } | Intent::Launch { .. } => Step::Execute(intent.clone()),
         _ => Step::Show,
     }
 }
@@ -191,6 +214,24 @@ pub fn resolve_choice(pending: Intent, project: Option<&str>, names: &[String]) 
         (Intent::Unknown { .. }, None) => Err("Choose a project for this task.".into()),
         (other, _) => Ok(other),
     }
+}
+
+/// "The recommended one", "the second", "new chat" or a word from a title, as the id of the choice.
+fn pick_by_words(picks: &[PickOption], heard: &str) -> Option<String> {
+    let said: Vec<String> = heard.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(String::from).collect();
+    let has = |list: &[&str]| said.iter().any(|w| list.contains(&w.as_str()));
+    if has(&["new", "fresh"]) {
+        return Some("new".into());
+    }
+    if has(&["recommended", "recommend", "recommendation", "yes", "yeah", "yep", "ok", "okay", "sure", "go", "ahead"]) {
+        return picks.first().map(|p| p.id.clone());
+    }
+    let by_word: Vec<&PickOption> = picks.iter().filter(|p| p.label.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| w.len() > 3 && said.iter().any(|s| s == w))).collect();
+    if let [only] = by_word[..] {
+        return Some(only.id.clone());
+    }
+    let labels: Vec<String> = picks.iter().map(|p| p.label.clone()).collect();
+    crate::assistant::pick_option(&labels, heard).map(|i| picks[i].id.clone())
 }
 
 fn settled(seq: u64, outcome: Result<String, String>, projects: &[String], took_ms: u64, refine: &Refine, pending: Option<&Intent>) -> (View, Step) {
@@ -219,7 +260,7 @@ fn settled(seq: u64, outcome: Result<String, String>, projects: &[String], took_
 
 impl Default for Voice {
     fn default() -> Self {
-        Voice(Arc::new(Mutex::new(Inner { follow_ups: 0, saved: None, recorder: None, since: None, pending: None, view: blank(0), context: Context { hold: HOLD, ..Context::default() } })))
+        Voice(Arc::new(Mutex::new(Inner { chosen: None, follow_ups: 0, saved: None, recorder: None, since: None, pending: None, view: blank(0), context: Context { hold: HOLD, ..Context::default() } })))
     }
 }
 
@@ -369,6 +410,16 @@ impl Voice {
                 return;
             }
         }
+        if let (Some(Intent::Run { .. }), Ok(raw)) = (pending, &outcome) {
+            let picks = self.lock().view.picks.clone();
+            if !picks.is_empty()
+                && let Some(id) = pick_by_words(&picks, &intent::clean_transcript(raw))
+                && let Ok(intent) = self.choose(&id)
+            {
+                (callbacks.execute)(intent);
+                return;
+            }
+        }
         let earlier_suggestion = self.lock().view.suggest.clone();
         let (mut view, mut step) = settled(seq, outcome, projects, started.elapsed().as_millis() as u64, &callbacks.refine, pending);
         if matches!(view.intent, Some(Intent::Unknown { .. })) && view.phase == Phase::Ready {
@@ -393,7 +444,33 @@ impl Voice {
         if let Step::Execute(Intent::Unknown { text }) = &step {
             step = if earlier_suggestion.is_empty() { Step::Show } else { Step::Execute(Intent::Run { project: earlier_suggestion.clone(), prompt: text.clone() }) };
         }
-        if context.auto && step == Step::Show && view.phase == Phase::Ready && !view.dictate {
+        let mut asking = false;
+        if step == Step::Show && view.phase == Phase::Ready && !view.dictate {
+            let task = match &view.intent {
+                Some(Intent::Run { project, prompt }) => Some((project.clone(), prompt.clone())),
+                Some(Intent::Unknown { text }) if !view.suggest.is_empty() && !text.is_empty() => Some((view.suggest.clone(), text.clone())),
+                _ => None,
+            };
+            if let Some((project, prompt)) = task {
+                match (callbacks.pick)(&project, &prompt) {
+                    Some(PickPlan::Auto { id, label, why }) => {
+                        view.note = format!("Continuing “{label}” ({why}). Say “new chat” to start fresh.");
+                        self.lock().chosen = Some((project, id));
+                    }
+                    Some(PickPlan::New { why }) => {
+                        view.note = format!("Starting a new chat ({why}).");
+                        self.lock().chosen = Some((project, "new".into()));
+                    }
+                    Some(PickPlan::Ask { options }) => {
+                        view.picks = options;
+                        view.confirm = true;
+                        asking = true;
+                    }
+                    None => {}
+                }
+            }
+        }
+        if context.auto && !asking && step == Step::Show && view.phase == Phase::Ready && !view.dictate {
             let task = match &view.intent {
                 Some(Intent::Run { project, prompt }) => Some((project.clone(), prompt.clone())),
                 Some(Intent::Unknown { text }) if !view.suggest.is_empty() && !text.is_empty() => Some((view.suggest.clone(), text.clone())),
@@ -471,6 +548,32 @@ impl Voice {
         let (text, started) = (text.to_string(), Instant::now());
         std::thread::spawn(move || shared.complete(seq, Ok(text), &projects, started, &callbacks, pending.as_ref(), &context));
         Ok(())
+    }
+
+    fn run_target(inner: &Inner) -> Option<(String, String)> {
+        match inner.pending.as_ref()? {
+            Intent::Run { project, prompt } => Some((project.clone(), prompt.clone())),
+            Intent::Unknown { text } if !inner.view.suggest.is_empty() => Some((inner.view.suggest.clone(), text.clone())),
+            _ => None,
+        }
+    }
+
+    /// The owner chose one of the offered chats (or a new one): remember it for the send.
+    pub fn choose(&self, id: &str) -> Result<Intent, String> {
+        let mut inner = self.lock();
+        if id != "new" && !inner.view.picks.iter().any(|p| p.id == id) {
+            return Err("That chat is not one of the choices.".into());
+        }
+        let (project, prompt) = Self::run_target(&inner).ok_or("Nothing is waiting for a choice.")?;
+        inner.chosen = Some((project.clone(), id.to_string()));
+        inner.pending = None;
+        inner.view = View { phase: Phase::Working, busy: "Working on it…".into(), confirm: false, picks: Vec::new(), ..inner.view.clone() };
+        Ok(Intent::Run { project, prompt })
+    }
+
+    pub fn take_chosen(&self, project: &str) -> Option<String> {
+        let mut inner = self.lock();
+        inner.chosen.take().filter(|(p, _)| p == project).map(|(_, id)| id)
     }
 
     pub fn take_pending(&self, project: Option<&str>, names: &[String]) -> Result<Intent, String> {
@@ -555,7 +658,7 @@ mod tests {
     }
 
     fn quiet_callbacks() -> Callbacks {
-        Callbacks { refine: keep(), execute: Arc::new(|_| {}), announce: Arc::new(|_| {}), answer: Arc::new(|_| None) }
+        Callbacks { refine: keep(), execute: Arc::new(|_| {}), announce: Arc::new(|_| {}), answer: Arc::new(|_| None), pick: Arc::new(|_, _| None) }
     }
 
     #[test]
@@ -575,7 +678,7 @@ mod tests {
     fn dictated_words_are_not_announced_by_the_assistant() {
         let heard = Arc::new(Mutex::new(0));
         let count = heard.clone();
-        let callbacks = Callbacks { refine: keep(), execute: Arc::new(|_| {}), announce: Arc::new(move |_| *count.lock().unwrap() += 1), answer: Arc::new(|_| None) };
+        let callbacks = Callbacks { refine: keep(), execute: Arc::new(|_| {}), announce: Arc::new(move |_| *count.lock().unwrap() += 1), answer: Arc::new(|_| None), pick: Arc::new(|_, _| None) };
         let voice = Voice::default();
         voice.set_dictation(true);
         voice.lock().context.focused = true;
@@ -604,6 +707,49 @@ mod tests {
         assert_eq!(other.view().suggest, "web");
     }
 
+    fn options() -> Vec<PickOption> {
+        ["Fix login redirect", "Add dashboard charts", "Refactor settings page"].iter().enumerate().map(|(i, t)| PickOption { id: format!("session:{i}"), label: t.to_string(), detail: String::new() }).collect()
+    }
+
+    #[test]
+    fn spoken_choices_pick_the_recommended_an_ordinal_a_title_or_new() {
+        let picks = options();
+        assert_eq!(pick_by_words(&picks, "the recommended one"), Some("session:0".into()));
+        assert_eq!(pick_by_words(&picks, "go ahead"), Some("session:0".into()));
+        assert_eq!(pick_by_words(&picks, "the second one"), Some("session:1".into()));
+        assert_eq!(pick_by_words(&picks, "the settings one"), Some("session:2".into()));
+        assert_eq!(pick_by_words(&picks, "start a new chat"), Some("new".into()));
+        assert_eq!(pick_by_words(&picks, "banana"), None);
+    }
+
+    #[test]
+    fn an_unclear_chat_choice_is_asked_once_and_answered_by_voice() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let log = sent.clone();
+        let callbacks = Callbacks { refine: keep(), execute: Arc::new(move |i| log.lock().unwrap().push(i)), announce: Arc::new(|_| {}), answer: Arc::new(|_| None), pick: Arc::new(|_, _| Some(PickPlan::Ask { options: options() })) };
+        let voice = Voice::default();
+        let context = voice.lock().context.clone();
+        voice.complete(1, Ok("Ask Claude in Jharoka to fix the login redirect".into()), &names(), Instant::now(), &callbacks, None, &context);
+        assert_eq!(voice.view().picks.len(), 3);
+        assert!(voice.view().confirm && !voice.view().hold);
+        voice.lock().view.phase = Phase::Working;
+        let pending = voice.pending();
+        voice.complete(2, Ok("the second one".into()), &names(), Instant::now(), &callbacks, pending.as_ref(), &context);
+        assert_eq!(sent.lock().unwrap().len(), 1);
+        assert_eq!(voice.take_chosen("Jharoka"), Some("session:1".into()));
+    }
+
+    #[test]
+    fn a_confident_choice_is_noted_and_remembered_for_the_send() {
+        let callbacks = Callbacks { refine: keep(), execute: Arc::new(|_| {}), announce: Arc::new(|_| {}), answer: Arc::new(|_| None), pick: Arc::new(|_, _| Some(PickPlan::Auto { id: "task:t1".into(), label: "Fix login".into(), why: "matches login".into() })) };
+        let voice = Voice::default();
+        let context = voice.lock().context.clone();
+        voice.complete(1, Ok("Ask Claude in Jharoka to fix the login redirect".into()), &names(), Instant::now(), &callbacks, None, &context);
+        assert!(voice.view().note.contains("Fix login"));
+        assert_eq!(voice.take_chosen("Jharoka"), Some("task:t1".into()));
+        assert_eq!(voice.take_chosen("Jharoka"), None);
+    }
+
     #[test]
     fn auto_start_runs_a_spoken_task_in_the_suggested_project_without_asking() {
         let voice = Voice::default();
@@ -624,7 +770,7 @@ mod tests {
     fn a_held_task_is_sent_after_the_hold_unless_it_is_cancelled() {
         let sent = Arc::new(Mutex::new(Vec::new()));
         let log = sent.clone();
-        let callbacks = Callbacks { refine: keep(), execute: Arc::new(move |i| log.lock().unwrap().push(i)), announce: Arc::new(|_| {}), answer: Arc::new(|_| None) };
+        let callbacks = Callbacks { refine: keep(), execute: Arc::new(move |i| log.lock().unwrap().push(i)), announce: Arc::new(|_| {}), answer: Arc::new(|_| None), pick: Arc::new(|_, _| None) };
         let make = || {
             let voice = Voice::default();
             voice.set_context(Some("web".into()), false);
@@ -800,7 +946,7 @@ mod tests {
         let voice = Voice::default();
         let seen: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
         let log = seen.clone();
-        let callbacks = Callbacks { refine: keep(), execute: Arc::new(|_| {}), announce: Arc::new(move |v| log.lock().unwrap().push(v.transcript.clone())), answer: Arc::new(|_| None) };
+        let callbacks = Callbacks { refine: keep(), execute: Arc::new(|_| {}), announce: Arc::new(move |v| log.lock().unwrap().push(v.transcript.clone())), answer: Arc::new(|_| None), pick: Arc::new(|_, _| None) };
         voice.submit_text("  Ask Claude in Jharoka to fix it  ", names(), callbacks.clone()).unwrap();
         for _ in 0..100 {
             if voice.view().phase == Phase::Ready {
@@ -824,7 +970,7 @@ mod tests {
     fn ending_without_recording_changes_nothing() {
         let voice = Voice::default();
         let dir = std::env::temp_dir().join(format!("jharoka-voice-{}", std::process::id()));
-        let callbacks = Callbacks { refine: keep(), execute: Arc::new(|_| {}), announce: Arc::new(|_| {}), answer: Arc::new(|_| None) };
+        let callbacks = Callbacks { refine: keep(), execute: Arc::new(|_| {}), announce: Arc::new(|_| {}), answer: Arc::new(|_| None), pick: Arc::new(|_, _| None) };
         voice.end(Speech::new(dir), "fast".into(), vec![], callbacks);
         assert_eq!(voice.view().phase, Phase::Idle);
     }

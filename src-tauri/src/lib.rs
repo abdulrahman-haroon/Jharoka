@@ -20,6 +20,7 @@ mod limits;
 mod logs;
 mod mutes;
 mod names;
+mod picker;
 mod piper;
 mod policy;
 mod pricing;
@@ -2311,6 +2312,7 @@ pub fn run() {
             voice_clear,
             open_microphone_settings,
             assistant::voice_confirm,
+            assistant::voice_pick,
             assistant::voice_submit_text,
             assistant::voice_overlay_height,
             assistant::take_nav,

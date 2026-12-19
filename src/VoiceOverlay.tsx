@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { openMicrophoneSettings, voiceClear, voiceConfirm, voiceOverlayHeight, voiceState, type VoiceView } from "./api";
+import { openMicrophoneSettings, voiceClear, voiceConfirm, voiceOverlayHeight, voicePick, voiceState, type VoiceView } from "./api";
 import { describeIntent, intentQuestion } from "./components/VoiceCard";
 import { AlertIcon, CheckIcon, CloseIcon, MicIcon } from "./components/Icons";
 import { Level } from "./features/voice";
@@ -22,6 +22,7 @@ export default function VoiceOverlay() {
   const [pick, setPick] = useState<string | null>(null);
   const [more, setMore] = useState(false);
   const [other, setOther] = useState(false);
+  const [choice, setChoice] = useState("");
   const [busy, setBusy] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const sent = useRef(0);
@@ -37,7 +38,7 @@ export default function VoiceOverlay() {
     return () => clearInterval(t);
   }, []);
 
-  useEffect(() => { setError(""); setPick(view?.suggest || null); setMore(false); setOther(false); setBusy(false); }, [seq, phase]);
+  useEffect(() => { setError(""); setPick(view?.suggest || null); setMore(false); setOther(false); setBusy(false); setChoice(view?.picks[0]?.id ?? ""); }, [seq, phase]);
 
   useEffect(() => {
     if (phase === "working") setSince(Date.now());
@@ -73,6 +74,11 @@ export default function VoiceOverlay() {
   });
 
   const dismiss = () => { voiceClear().catch(() => {}); hide(); };
+  const send = () => {
+    setBusy(true);
+    setError("");
+    voicePick(choice).catch((e) => { setError(String(e)); setBusy(false); });
+  };
   const answer = (project: string | null) => {
     setBusy(true);
     setError("");
@@ -127,6 +133,21 @@ export default function VoiceOverlay() {
               <p className="vcard-ask">
                 {confirming ? <>{q.before}<b>{q.bold}</b>{q.after}</> : describeIntent(view.intent)}
               </p>
+              {view.note && <p className="vcard-dim vcard-note">{view.note}</p>}
+              {confirming && view.picks.length > 0 && (
+                <div className="vcard-picks" role="radiogroup" aria-label="Chat for this task">
+                  <p className="vcard-dim">Start a new chat, or continue one of these? I recommend the first.</p>
+                  {view.picks.map((p, i) => (
+                    <button key={p.id} type="button" role="radio" aria-checked={choice === p.id} className={`vcard-pick ${choice === p.id ? "vcard-pick-on" : ""}`} onClick={() => setChoice(p.id)}>
+                      <span className="vcard-pick-title">{p.label}{i === 0 && <i className="vcard-rec">Recommended</i>}</span>
+                      <span className="vcard-dim">{p.detail}</span>
+                    </button>
+                  ))}
+                  <button type="button" role="radio" aria-checked={choice === "new"} className={`vcard-pick ${choice === "new" ? "vcard-pick-on" : ""}`} onClick={() => setChoice("new")}>
+                    <span className="vcard-pick-title">New chat</span>
+                  </button>
+                </div>
+              )}
               {guessed && confirming && <button type="button" className="vcard-chip vcard-chip-more" onClick={() => setOther(true)}>Another project…</button>}
               {confirming && unknown && !guessed && (
                 <div className="vcard-chips" role="radiogroup" aria-label="Project for this task">
@@ -154,7 +175,7 @@ export default function VoiceOverlay() {
             <span className="vcard-grow" />
             {failed && view.fix.includes("Privacy") && <button type="button" className="vcard-btn" onClick={() => openMicrophoneSettings().catch((e) => setError(String(e)))}>Open microphone settings</button>}
             <button type="button" className="vcard-btn" onClick={dismiss}>{confirming ? "Cancel" : "Dismiss"}</button>
-            {confirming && <button type="button" className="vcard-btn vcard-pri" disabled={busy || (unknown && !pick)} onClick={() => answer(unknown ? pick : null)}>{ACTION[view.intent?.kind ?? "run"] ?? "Yes"}</button>}
+            {confirming && <button type="button" className="vcard-btn vcard-pri" disabled={busy || (unknown && !pick)} onClick={() => (view.picks.length > 0 ? send() : answer(unknown ? pick : null))}>{ACTION[view.intent?.kind ?? "run"] ?? "Yes"}</button>}
           </footer>
         )}
       </section>

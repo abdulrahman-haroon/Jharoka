@@ -21,6 +21,7 @@ pub enum Intent {
     Cancel,
     Status,
     Recall { what: String, project: Option<String> },
+    Launch { tool: String, project: Option<String> },
     Unknown { text: String },
 }
 
@@ -88,6 +89,35 @@ fn match_project(heard: &str, projects: &[(String, String)]) -> Option<usize> {
         [] => None,
         [(_, i)] => Some(*i),
         [(best, i), (next, _), ..] => (best < next).then_some(*i),
+    }
+}
+
+fn launch(ws: &[Word], whole: &str, project_names: &[String]) -> Option<Intent> {
+    let first = ws.first().map(|w| w.key.as_str()).unwrap_or_default();
+    if !matches!(first, "open" | "launch" | "start" | "show" | "bring" | "take" | "run" | "see" | "view" | "what") {
+        return None;
+    }
+    let compact: String = ws.iter().map(|w| w.key.as_str()).collect();
+    let tool = if compact.contains("visualstudiocode") || compact.contains("vscode") || compact.ends_with("incode") {
+        "vscode"
+    } else if compact.contains("visualstudio") {
+        "visualstudio"
+    } else if compact.contains("terminal") || compact.contains("powershell") || compact.contains("commandprompt") {
+        "terminal"
+    } else if compact.contains("explorer") || compact.contains("openthefolder") || compact.contains("showthefolder") {
+        "explorer"
+    } else if whole.contains("what changed") || whole.contains("what did you change") || (compact.contains("changes") && matches!(first, "show" | "see" | "view" | "open")) {
+        return Some(Intent::Recall { what: "show".into(), project: project_in(ws, project_names) });
+    } else {
+        return None;
+    };
+    Some(Intent::Launch { tool: tool.into(), project: project_in(ws, project_names) })
+}
+
+fn project_in(ws: &[Word], project_names: &[String]) -> Option<String> {
+    match crate::names::find_in_sentence(&words_text(ws), project_names) {
+        (crate::names::Match::Sure(i), _) => Some(project_names[i].clone()),
+        _ => None,
     }
 }
 
@@ -207,7 +237,7 @@ pub fn parse(transcript: &str, project_names: &[String]) -> Intent {
         return Intent::Cancel;
     }
     let lead = strip_leading(&ws, &["please", "can", "could", "you"]);
-    if let Some(found) = recall(&ws[lead..], &whole, project_names) {
+    if let Some(found) = launch(&ws[lead..], &whole, project_names).or_else(|| recall(&ws[lead..], &whole, project_names)) {
         return found;
     }
     if ws.get(lead).is_some_and(|w| w.key == "clone") {
@@ -262,6 +292,18 @@ mod tests {
 
     fn run(project: &str, prompt: &str) -> Intent {
         Intent::Run { project: project.into(), prompt: prompt.into() }
+    }
+
+    #[test]
+    fn open_in_a_tool_and_show_changes_are_commands() {
+        let launch = |tool: &str, project: Option<&str>| Intent::Launch { tool: tool.into(), project: project.map(String::from) };
+        assert_eq!(parse("open it in VS Code", &names()), launch("vscode", None));
+        assert_eq!(parse("open api server in visual studio", &names()), launch("visualstudio", Some("api-server")));
+        assert_eq!(parse("open a terminal for agent pulse", &names()), launch("terminal", Some("AgentPulse")));
+        assert_eq!(parse("show it in file explorer", &names()), launch("explorer", None));
+        assert_eq!(parse("show me the changes you made", &names()), Intent::Recall { what: "show".into(), project: None });
+        assert_eq!(parse("what changed in api server", &names()), Intent::Recall { what: "show".into(), project: Some("api-server".into()) });
+        assert_eq!(parse("open the project api server", &names()), Intent::Open { project: "api-server".into() });
     }
 
     #[test]

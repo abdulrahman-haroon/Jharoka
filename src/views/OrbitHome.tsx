@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { decidePermission, taskDecide, voiceClear, voiceConfirm, voiceSubmitText, type AgentTask, type Approval, type Dashboard, type Session } from "../api";
+import { decidePermission, taskDecide, voiceClear, voiceConfirm, voicePick, voiceSubmitText, type AgentTask, type Approval, type Dashboard, type Session } from "../api";
 import { providerName } from "../components/Agents";
 import { CheckIcon, PlusIcon, SpinIcon } from "../components/Icons";
 import { intentQuestion } from "../components/VoiceCard";
@@ -373,7 +373,15 @@ export function OrbitHome({ data, tasks, projects, voice, onProject, onTask, onO
             {phase === "ready" && view && (
               <span className="orbit-heard">
                 <span className="orbit-quote-l">“{view.transcript}”</span>
-                {confirming && (
+                {confirming && view.picks.length > 0 && (
+                  <span className="orbit-confirm">
+                    <span className="sh-t2">Continue a chat, or start a new one?</span>
+                    {view.picks.map((p, i) => <button key={p.id} type="button" className={`sh-btn ${i === 0 ? "sh-pri" : ""}`} title={p.detail} onClick={() => voicePick(p.id).catch((e) => setError(String(e)))}>{i === 0 ? `${p.label} (recommended)` : p.label}</button>)}
+                    <button type="button" className="sh-btn" onClick={() => voicePick("new").catch((e) => setError(String(e)))}>New chat</button>
+                    <button type="button" className="sh-btn" onClick={() => voiceClear().catch(() => {})}>Cancel</button>
+                  </span>
+                )}
+                {confirming && view.picks.length === 0 && (
                   <span className="orbit-confirm">
                     <span className="sh-t2">{question.before}<b>{question.bold}</b>{question.after}</span>
                     {(view.intent?.kind !== "unknown" || !!view.suggest) && <button type="button" className="sh-btn sh-pri" onClick={() => voiceConfirm(view.intent?.kind === "unknown" ? view.suggest : null).catch((e) => setError(String(e)))}>Send</button>}
