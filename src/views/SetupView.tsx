@@ -45,9 +45,9 @@ const TABS: [Tab, string, string][] = [
   ["privacy", "Privacy and history", "What is stored, what is not"],
 ];
 
-type Props = { initialTab?: Tab; status: HookStatus | null; setStatus: (s: HookStatus) => void; recheck: () => void; sources: Source[] };
+type Props = { onGuide?: () => void; initialTab?: Tab; status: HookStatus | null; setStatus: (s: HookStatus) => void; recheck: () => void; sources: Source[] };
 
-export function SetupView({ initialTab = "general", status, setStatus, recheck, sources }: Props) {
+export function SetupView({ onGuide, initialTab = "general", status, setStatus, recheck, sources }: Props) {
   const [tab, setTab] = useState<Tab>(initialTab);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -172,6 +172,15 @@ export function SetupView({ initialTab = "general", status, setStatus, recheck, 
 
       {tab === "agents" && <PluginsCard />}
 
+      {tab === "general" && onGuide && (
+        <section className="card">
+          <div className="card-head">
+            <h2 className="card-title">Setup guide</h2>
+            <button type="button" className="ghost" onClick={onGuide}>Open the guide</button>
+          </div>
+          <p className="muted">A short walk through connecting your agents, notifications and voice. Run it again any time.</p>
+        </section>
+      )}
       {tab === "general" && <AppearanceCard />}
       {tab === "general" && <ShortcutsCard />}
       {settings && tab === "voice" && <VoiceCard voice={settings.voice} save={(voice) => savePart({ voice })} />}

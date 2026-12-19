@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { autoCheckEnabled, backgroundTasks, checkUpdate, getSettings, hookStatus, takeNav, taskList, toggleWidget, useDashboard, voiceContext, workspaceProjects, type AgentTask, type BackgroundTask, type HookStatus, type Nav, type Project, type UpdateInfo, type VoiceSettings } from "./api";
-import { ChartIcon, CheckIcon, InboxIcon, ReportIcon, CompareIcon, PrIcon, ListIcon, FolderIcon, GraphIcon, HomeIcon, PulseIcon, RefreshIcon, SlidersIcon, SparkIcon, PlusIcon, SpinIcon, TerminalIcon } from "./components/Icons";
+import { autoCheckEnabled, backgroundTasks, checkUpdate, claudePlugins, getSettings, hookStatus, takeNav, taskList, toggleWidget, useDashboard, voiceContext, workspaceProjects, type AgentTask, type BackgroundTask, type HookStatus, type Nav, type Project, type UpdateInfo, type VoiceSettings } from "./api";
+import { ChartIcon, CheckIcon, InboxIcon, ReportIcon, CompareIcon, PrIcon, ListIcon, FolderIcon, GraphIcon, HomeIcon, PulseIcon, RefreshIcon, SlidersIcon, SparkIcon, PlugIcon, PlusIcon, SpinIcon, TerminalIcon } from "./components/Icons";
 import { SessionsView } from "./views/SessionsView";
 import { ProjectsView } from "./views/ProjectsView";
 import { GraphView } from "./views/GraphView";
@@ -11,6 +11,10 @@ import { LiveView } from "./views/LiveView";
 import { InsightsView } from "./views/InsightsView";
 import { HistoryView } from "./views/HistoryView";
 import { SetupView } from "./views/SetupView";
+import { SetupBar } from "./components/onboarding/SetupBar";
+import { PluginsModal } from "./components/PluginsModal";
+import { Wizard } from "./components/onboarding/Wizard";
+import { useSetup } from "./components/onboarding/useSetup";
 import { RecapView } from "./views/RecapView";
 import { ReportView } from "./views/ReportView";
 import { ReviewView } from "./views/ReviewView";
@@ -124,6 +128,12 @@ export default function Dashboard() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  const setup = useSetup(hooks, data?.sources ?? []);
+  const [wizard, setWizard] = useState<number | null>(null);
+  const [pluginsOpen, setPluginsOpen] = useState(false);
+  const [pluginCount, setPluginCount] = useState<number | null>(null);
+  useEffect(() => { claudePlugins().then((p) => setPluginCount(p.filter((x) => x.enabled).length)).catch(() => {}); }, [pluginsOpen]);
+  useEffect(() => { if (setup.ready && !setup.onboarded) setWizard((w) => w ?? 0); }, [setup.ready, setup.onboarded]);
   const sessions = data?.sessions ?? [];
   const infos = useMemo(() => projectInfos(projects, agentTasks, sessions), [projects, agentTasks, sessions]);
   const voiceProject = (page === "cockpit" ? cockpit.project : "") || [...agentTasks].reverse().find((x) => x.status === "idle")?.project || infos[0]?.name || null;
@@ -201,11 +211,18 @@ export default function Dashboard() {
           {five && <span className="sh-stat sh-hide-s" title={`${five.window}${five.estimate ? ", estimate" : ""}${five.resets_at ? `, resets ${new Date(five.resets_at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}` : ""}`}>Claude 5 h <b>{limitLabel(five)}</b></span>}
         </div>
         <span className="sh-vrule" aria-hidden="true" />
+        {pluginCount !== null && pluginCount > 0 && (
+          <button type="button" className="sh-chip" title="The Claude Code plugins that are turned on" onClick={() => setPluginsOpen(true)} aria-label={`${pluginCount} Claude Code plugins`}>
+            <PlugIcon size={13} />
+            <span className="sh-hide-s">{pluginCount} plugin{pluginCount === 1 ? "" : "s"}</span>
+          </button>
+        )}
         <button type="button" className={`sh-chip ${micChip.cls}`} title={micChip.title} onClick={() => { if (!voiceSettings?.enabled) { setSetupTab("voice"); navigate("setup"); } }} aria-label={`Voice: ${micChip.text}`}>
           <span className="sh-dot sh-mic-dot" aria-hidden="true" />
           <span className="sh-hide-s">{micChip.text}</span>
         </button>
       </header>
+      <div className="sh-slot"><SetupBar setup={setup} onOpen={setWizard} /></div>
 
       {fullBleed && !data && !error && <BootScreen />}
       {fullBleed && (!!data || !!error) && page === "home" && (
@@ -249,7 +266,7 @@ export default function Dashboard() {
           {openSessionId ? (
             <SessionPage id={openSessionId} data={data} onBack={() => setOpenSessionId(null)} />
           ) : page === "setup" ? (
-            <SetupView initialTab={setupTab} status={hooks} setStatus={setHooks} recheck={recheck} sources={data?.sources ?? []} />
+            <SetupView onGuide={() => setWizard(0)} initialTab={setupTab} status={hooks} setStatus={setHooks} recheck={recheck} sources={data?.sources ?? []} />
           ) : page === "updates" ? (
             <UpdatesCard initial={update} />
           ) : page === "sessions" ? (
@@ -302,6 +319,10 @@ export default function Dashboard() {
           onClose={() => { setAdding(null); loadProjects(); }}
           onAdded={(name) => { setAdding(null); loadProjects(); if (name) openCockpit(name); }}
         />
+      )}
+      {pluginsOpen && <PluginsModal onClose={() => setPluginsOpen(false)} onSettings={() => { navigate("setup"); setSetupTab("agents"); }} />}
+      {wizard !== null && setup.ready && (
+        <Wizard setup={setup} hooks={hooks} setHooks={setHooks} start={wizard} onClose={() => { setWizard(null); setup.refresh(); }} onSettings={(tab) => { navigate("setup"); setSetupTab(tab === "notifications" ? "general" : tab); }} />
       )}
     </div>
   );
