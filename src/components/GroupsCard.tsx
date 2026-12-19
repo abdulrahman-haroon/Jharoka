@@ -1,0 +1,51 @@
+import { useCallback, useEffect, useState } from "react";
+import { groupMove, groupRename, projectGroups, workspaceProjects, type Groups, type Project } from "../api";
+import { NO_GROUP, groupColor, groupLabel } from "../features/groups";
+
+const slug = (s: string) => s.trim().toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
+
+export function GroupsCard() {
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [g, setG] = useState<Groups>({ labels: {}, moves: {} });
+  const [fresh, setFresh] = useState("");
+  const [error, setError] = useState("");
+  const [open, setOpen] = useState<string[]>([]);
+  const load = useCallback(() => { workspaceProjects().then(setProjects).catch(() => {}); projectGroups().then(setG).catch(() => {}); }, []);
+  useEffect(load, [load]);
+  const keys = [...new Set([...projects.map((p) => p.group), ...Object.values(g.moves), ...Object.keys(g.labels)])].filter(Boolean).sort((a, b) => Number(a === NO_GROUP) - Number(b === NO_GROUP) || groupLabel(a, g).localeCompare(groupLabel(b, g)));
+  const run = (p: Promise<Groups>) => p.then((n) => { setG(n); setError(""); load(); window.dispatchEvent(new Event("agentpulse-groups")); }).catch((e) => setError(String(e)));
+  const addGroup = () => {
+    const k = slug(fresh);
+    if (!k) return;
+    run(groupRename(k, fresh.trim()));
+    setFresh("");
+  };
+  return (
+    <section className="card">
+      <h3>Project groups</h3>
+      <p className="sh-s sh-t3">Projects are sorted by the GitHub account in their git remote (the SSH profile name, such as personal or work, else the owner). Rename a group or move a project if the guess is wrong.</p>
+      {keys.map((k) => (
+        <div key={k} className="grp-block">
+          <div className="grp-head">
+            <i className="gt-dot" style={{ background: groupColor(k) }} aria-hidden="true" />
+            <input className="text-input" defaultValue={groupLabel(k, g)} key={groupLabel(k, g)} maxLength={30} aria-label={`Name of group ${k}`} onBlur={(e) => { const v = e.target.value.trim(); if (v !== groupLabel(k, g)) run(groupRename(k, v)); }} />
+          <button type="button" className="btn grp-toggle" aria-expanded={open.includes(k)} onClick={() => setOpen((o) => o.includes(k) ? o.filter((x) => x !== k) : [...o, k])}>{projects.filter((p) => p.group === k).length} projects</button>
+          </div>
+          {open.includes(k) && projects.filter((p) => p.group === k).map((p) => (
+            <label key={p.name} className="grp-row">
+              <span className="grp-name">{p.name}</span>
+              <select className="text-input" value={p.group} aria-label={`Group of ${p.name}`} onChange={(e) => run(groupMove(p.name, e.target.value))}>
+                {keys.map((o) => <option key={o} value={o}>{groupLabel(o, g)}</option>)}
+              </select>
+            </label>
+          ))}
+        </div>
+      ))}
+      <div className="grp-new">
+        <input className="text-input" value={fresh} onChange={(e) => setFresh(e.target.value)} placeholder="New group, such as Client work" maxLength={30} aria-label="New group name" onKeyDown={(e) => { if (e.key === "Enter") addGroup(); }} />
+        <button type="button" className="btn" disabled={!slug(fresh)} onClick={addGroup}>Add group</button>
+      </div>
+      {error && <p className="sh-error" role="alert">{error}</p>}
+    </section>
+  );
+}

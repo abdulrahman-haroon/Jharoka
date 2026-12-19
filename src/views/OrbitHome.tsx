@@ -1,5 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { decidePermission, taskDecide, voiceClear, voiceConfirm, voicePick, voiceSubmitText, type AgentTask, type Approval, type Dashboard, type Session } from "../api";
+import { GroupTabs } from "../components/GroupTabs";
+import type { GroupInfo } from "../features/groups";
 import { providerName } from "../components/Agents";
 import { CheckIcon, PlusIcon, SpinIcon } from "../components/Icons";
 import { intentQuestion } from "../components/VoiceCard";
@@ -11,6 +13,9 @@ type Props = {
   data: Dashboard | null;
   tasks: AgentTask[];
   projects: ProjectInfo[];
+  groups: GroupInfo[];
+  group: string;
+  onGroup: (key: string) => void;
   voice: VoiceInfo;
   onProject: (name: string) => void;
   onTask: (t: AgentTask) => void;
@@ -181,7 +186,8 @@ function Sparkline({ values }: { values: number[] }) {
   );
 }
 
-export function OrbitHome({ data, tasks, projects, voice, onProject, onTask, onOpenSession, onAdd, onMore, onChange }: Props) {
+export function OrbitHome({ data, tasks, projects: everyProject, groups, group, onGroup, voice, onProject, onTask, onOpenSession, onAdd, onMore, onChange }: Props) {
+  const projects = group ? everyProject.filter((p) => p.group === group) : everyProject;
   const [fieldRef, size] = useSize<HTMLDivElement>();
   const [text, setText] = useState("");
   const [error, setError] = useState("");
@@ -311,6 +317,7 @@ export function OrbitHome({ data, tasks, projects, voice, onProject, onTask, onO
       </aside>
 
       <main className="orbit-stage" aria-label="Projects">
+        <GroupTabs groups={groups} value={group} total={everyProject.length} onChange={onGroup} />
         <div className={`orbit-field ${working ? "orbit-field-work" : ""}`} ref={fieldRef}>
           {w > 0 && (
             <>

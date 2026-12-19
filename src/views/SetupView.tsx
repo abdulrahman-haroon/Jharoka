@@ -16,6 +16,7 @@ import { ProviderTag } from "../components/Agents";
 import { GithubCard } from "../components/GithubCard";
 import { HistoryCard } from "../components/HistoryCard";
 import { AppearanceCard } from "../components/AppearanceCard";
+import { GroupsCard } from "../components/GroupsCard";
 import { PluginsCard } from "../components/PluginsCard";
 
 const HOW: Record<string, string> = {
@@ -171,6 +172,7 @@ export function SetupView({ onGuide, initialTab = "general", status, setStatus, 
       </section>}
 
       {tab === "agents" && <PluginsCard />}
+      {tab === "agents" && <GroupsCard />}
 
       {tab === "general" && onGuide && (
         <section className="card">

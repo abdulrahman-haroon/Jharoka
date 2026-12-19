@@ -866,3 +866,28 @@ html, body, #root { height: 100%; overflow: hidden; }
 .mp-seg-btn { flex: 1 1 0; min-width: 0; height: 30px; padding: 0 2px; border: 0; border-radius: 8px; background: transparent; color: var(--sh-t2); font: 600 12px/16px var(--sh-font); user-select: none; }
 .mp-seg-btn:hover { background: var(--sh-hover); color: var(--sh-t1); }
 .mp-seg-on, .mp-seg-on:hover { background: var(--sh-accent); color: var(--sh-accent-ink); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3); }
+
+.gt { display: flex; flex-wrap: wrap; gap: 6px; flex: none; padding: 14px 24px 0; }
+.gt-tab { position: relative; display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 12px; border: 1px solid var(--sh-hair2); border-radius: 999px; background: transparent; color: var(--sh-t2); font: 600 13px/18px var(--sh-font); user-select: none; }
+.gt-tab:hover { background: var(--sh-hover); color: var(--sh-t1); }
+.gt-on, .gt-on:hover { background: color-mix(in srgb, var(--sh-accent) 16%, transparent); border-color: color-mix(in srgb, var(--sh-accent) 55%, transparent); color: var(--sh-t1); }
+.gt-dot { display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 50%; }
+.gt-count { color: var(--sh-t3); font-weight: 500; font-size: 12px; }
+.gt-flag { width: 7px; height: 7px; border-radius: 50%; }
+.gt-need { background: #f5a524; }
+.gt-work { background: var(--sh-accent); }
+.ck-rail .gt { padding: 0 0 8px; gap: 4px; }
+.ck-rail .gt-tab { height: 26px; padding: 0 9px; font-size: 12px; }
+.ck-grp { display: flex; align-items: center; gap: 7px; margin: 10px 4px 4px; font-size: 11px; line-height: 14px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--sh-t3); }
+.ck-grp-line { width: 22px; margin: 6px auto; border: 0; border-top: 1px solid var(--sh-hair2); }
+.grp-block { margin: 14px 0 0; }
+.grp-head { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+.grp-head .text-input { flex: 1; font-weight: 600; }
+.grp-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 0 4px 18px; }
+.grp-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.grp-row .text-input { width: 180px; }
+.grp-new { display: flex; gap: 8px; margin-top: 16px; }
+.grp-new .text-input { flex: 1; }
+.grp-toggle { flex: none; height: 30px; padding: 0 12px; font-size: 12px; }
+.grp-head .text-input, .grp-row .text-input { height: 32px; padding: 0 10px; }
+.grp-row .text-input { width: 170px; }

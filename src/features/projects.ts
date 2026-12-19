@@ -12,6 +12,7 @@ export type ProjectInfo = {
   sub: string;
   pending: number;
   last: number;
+  group: string;
 };
 
 const RANK: Record<Tone, number> = { need: 0, work: 1, done: 2, idle: 3 };
@@ -71,7 +72,7 @@ export function projectInfos(projects: Project[], tasks: AgentTask[], sessions: 
         tone = "done";
         sub = last ? `Done · ${since(new Date(last).toISOString(), now)} ago` : "Done";
       }
-      return { name: p.name, path: p.path, tone, sub, pending, last };
+      return { name: p.name, path: p.path, tone, sub, pending, last, group: p.group };
     })
     .sort((a, b) => RANK[a.tone] - RANK[b.tone] || b.last - a.last || a.name.localeCompare(b.name));
 }

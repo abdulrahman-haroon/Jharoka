@@ -23,13 +23,14 @@ pub struct Project {
     pub name: String,
     pub path: String,
     pub source: &'static str,
+    pub group: String,
 }
 
 pub fn merge_projects(added: Vec<folders::Folder>, recent: Vec<(String, String)>, found: Vec<folders::Folder>) -> Vec<Project> {
     let mut out: Vec<Project> = Vec::new();
     let mut take = |name: String, path: String, source: &'static str| {
         if !out.iter().any(|p| p.name == name) {
-            out.push(Project { name, path, source });
+            out.push(Project { name, path, source, group: String::new() });
         }
     };
     for f in added {
@@ -802,7 +803,11 @@ pub fn take_nav(state: TauriState<'_, AppState>) -> Option<Nav> {
 
 #[tauri::command]
 pub async fn workspace_projects(app: AppHandle) -> Result<Vec<Project>, String> {
-    blocking(app, |state| Ok(known_projects(state))).await
+    blocking(app, |state| {
+        let groups = crate::groups::load(&state.groups_path);
+        Ok(known_projects(state).into_iter().map(|p| Project { group: crate::groups::group_of(&groups, &p.name, Path::new(&p.path)), ..p }).collect())
+    })
+    .await
 }
 
 #[tauri::command]

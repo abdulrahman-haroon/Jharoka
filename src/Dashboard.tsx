@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { autoCheckEnabled, backgroundTasks, checkUpdate, claudePlugins, getSettings, hookStatus, takeNav, taskList, toggleWidget, useDashboard, voiceContext, workspaceProjects, type AgentTask, type BackgroundTask, type HookStatus, type Nav, type Project, type UpdateInfo, type VoiceSettings } from "./api";
+import { autoCheckEnabled, backgroundTasks, checkUpdate, claudePlugins, getSettings, hookStatus, takeNav, taskList, toggleWidget, useDashboard, voiceContext, workspaceProjects, projectGroups, type Groups, type AgentTask, type BackgroundTask, type HookStatus, type Nav, type Project, type UpdateInfo, type VoiceSettings } from "./api";
 import { ChartIcon, CheckIcon, InboxIcon, ReportIcon, CompareIcon, PrIcon, ListIcon, FolderIcon, GraphIcon, HomeIcon, PulseIcon, RefreshIcon, SlidersIcon, SparkIcon, PlugIcon, PlusIcon, SpinIcon, TerminalIcon } from "./components/Icons";
 import { SessionsView } from "./views/SessionsView";
 import { ProjectsView } from "./views/ProjectsView";
@@ -27,6 +27,7 @@ import { OrbitHome } from "./views/OrbitHome";
 import { CockpitView, type CockpitTarget } from "./views/CockpitView";
 import { NavDrawer } from "./components/NavDrawer";
 import { AddProjectDialog } from "./components/AddProjectDialog";
+import { buildGroups, useGroupPick } from "./features/groups";
 import { claudeFiveHour, limitLabel, projectInfos } from "./features/projects";
 import { hotkeyLabel, useVoiceView, type VoiceInfo } from "./features/voice";
 
@@ -81,7 +82,10 @@ export default function Dashboard() {
     setPage("cockpit");
   }, []);
 
-  const loadProjects = useCallback(() => { workspaceProjects().then(setProjects).catch(() => {}); }, []);
+  const [groupMap, setGroupMap] = useState<Groups>({ labels: {}, moves: {} });
+  const [group, setGroup] = useGroupPick();
+  const loadProjects = useCallback(() => { workspaceProjects().then(setProjects).catch(() => {}); projectGroups().then(setGroupMap).catch(() => {}); }, []);
+  useEffect(() => { window.addEventListener("agentpulse-groups", loadProjects); return () => window.removeEventListener("agentpulse-groups", loadProjects); }, [loadProjects]);
   useEffect(() => {
     loadProjects();
     const t = setInterval(loadProjects, 20000);
@@ -142,6 +146,8 @@ export default function Dashboard() {
   const sessions = data?.sessions ?? [];
   const seenModels = useMemo(() => [...sessions].sort((a, b) => b.last_active.localeCompare(a.last_active)).map((s) => s.model).filter(Boolean), [sessions]);
   const infos = useMemo(() => projectInfos(projects, agentTasks, sessions), [projects, agentTasks, sessions]);
+  const groups = useMemo(() => buildGroups(infos, groupMap), [infos, groupMap]);
+  const groupPick = groups.some((x) => x.key === group) ? group : "";
   const voiceProject = (page === "cockpit" ? cockpit.project : "") || [...agentTasks].reverse().find((x) => x.status === "idle")?.project || infos[0]?.name || null;
   const ownsMic = (page === "home" || page === "cockpit") && !openSessionId;
   useEffect(() => {
@@ -237,6 +243,9 @@ export default function Dashboard() {
           data={data}
           tasks={agentTasks}
           projects={infos}
+          groups={groups}
+          group={groupPick}
+          onGroup={setGroup}
           voice={voice}
           onProject={(name) => openCockpit(name)}
           onTask={(t) => openCockpit(t.project, { task: t.id })}
@@ -253,6 +262,9 @@ export default function Dashboard() {
           tasks={agentTasks}
           projects={infos}
           rawProjects={projects}
+          groups={groups}
+          group={groupPick}
+          onGroup={setGroup}
           voice={voice}
           onProject={(name) => openCockpit(name)}
           onAdd={(mode) => setAdding(mode)}

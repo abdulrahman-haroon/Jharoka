@@ -19,6 +19,7 @@ mod intent;
 mod library;
 mod limits;
 mod logs;
+mod groups;
 mod mutes;
 mod names;
 mod picker;
@@ -101,6 +102,7 @@ struct AppState {
     /// Muted / snoozed sessions and projects.
     mutes: Mutex<mutes::Mutes>,
     mutes_path: PathBuf,
+    groups_path: PathBuf,
     /// Saved conversation copies ("Keep history").
     saved_dir: PathBuf,
     /// Bake-offs the user started (one task, several agents, one git worktree each).
@@ -1448,6 +1450,27 @@ fn is_muted(state: &AppState, alert: &events::Alert) -> bool {
     state.mutes.lock().is_ok_and(|m| keys.iter().any(|k| mutes::active(&m, k, Timestamp::now())))
 }
 
+#[tauri::command]
+fn project_groups(state: TauriState<'_, AppState>) -> groups::Groups {
+    groups::load(&state.groups_path)
+}
+
+#[tauri::command]
+fn group_rename(state: TauriState<'_, AppState>, key: String, label: String) -> Result<groups::Groups, String> {
+    let mut g = groups::load(&state.groups_path);
+    groups::rename(&mut g, &key, &label)?;
+    write_atomic(&state.groups_path, &serde_json::to_string(&g).map_err(|e| e.to_string())?)?;
+    Ok(g)
+}
+
+#[tauri::command]
+fn group_move(state: TauriState<'_, AppState>, project: String, key: String) -> Result<groups::Groups, String> {
+    let mut g = groups::load(&state.groups_path);
+    groups::assign(&mut g, &project, &key)?;
+    write_atomic(&state.groups_path, &serde_json::to_string(&g).map_err(|e| e.to_string())?)?;
+    Ok(g)
+}
+
 /// Mutes (`minutes` 0 = until unmuted) or unmutes (`minutes` null) a session or project.
 #[tauri::command]
 fn set_mute(state: TauriState<'_, AppState>, key: String, minutes: Option<u32>) -> Result<(), String> {
@@ -2359,6 +2382,9 @@ pub fn run() {
             stop_session,
             mark_session_idle,
             github_accounts,
+            project_groups,
+            group_rename,
+            group_move,
             test_push,
             test_sound,
             set_sound,
@@ -2481,9 +2507,11 @@ pub fn run() {
             let widget_flag = data.join("widget-visible");
             let (voice_keys, voice_keys_rx) = std::sync::mpsc::channel::<bool>();
             let mutes_path = data.join("mutes.json");
+            let groups_path = data.join("groups.json");
             app.manage(AppState {
                 mutes: Mutex::new(mutes::load(&mutes_path)),
                 mutes_path,
+                groups_path,
                 claude_dir: logs::claude_dir(&home),
                 roots: logs::roots(&home),
                 cache: Mutex::new(logs::LogCache::default()),

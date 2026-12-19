@@ -1,5 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { GroupTabs } from "../components/GroupTabs";
 import { getSettings, projectBranch, saveSettings, sessionHistory, taskDismiss, taskReadAloud, taskSend, taskSetModel, taskStart, taskStop, workspaceForgetFolder, type Agent, type AgentTask, type Dashboard, type Project, type SessionRow } from "../api";
+import { groupColor, type GroupInfo } from "../features/groups";
 import { providerName } from "../components/Agents";
 import { PlusIcon, SearchIcon } from "../components/Icons";
 import { modelName } from "../features/models";
@@ -23,6 +25,9 @@ type Props = {
   tasks: AgentTask[];
   projects: ProjectInfo[];
   rawProjects: Project[];
+  groups: GroupInfo[];
+  group: string;
+  onGroup: (key: string) => void;
   voice: VoiceInfo;
   onProject: (name: string) => void;
   onAdd: (mode: "add" | "clone" | "roots") => void;
@@ -96,7 +101,7 @@ function RailRing({ tone }: { tone: Tone }) {
   );
 }
 
-export function CockpitView({ target, data, tasks, projects, rawProjects, voice, onProject, onAdd, onChange, onProjectsChange, onTitle }: Props) {
+export function CockpitView({ target, data, tasks, projects, rawProjects, groups, group, onGroup, voice, onProject, onAdd, onChange, onProjectsChange, onTitle }: Props) {
   const project = target.project || projects[0]?.name || "";
   const raw = rawProjects.find((p) => sameProject(p.name, project));
   const [sel, setSel] = useState<Selection>({ kind: "new" });
@@ -204,7 +209,9 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, voice,
     setRailOpen(next);
     writeStored(RAIL_KEY, next ? "open" : "closed");
   };
-  const shownProjects = railFilter.trim() ? projects.filter((p) => p.name.toLowerCase().includes(railFilter.trim().toLowerCase())) : projects;
+  const byGroup = (list: ProjectInfo[]) => groups.length < 2 ? list : groups.flatMap((g) => list.filter((p) => p.group === g.key));
+  const inGroup = group ? projects.filter((p) => p.group === group) : projects;
+  const shownProjects = byGroup(railFilter.trim() ? inGroup.filter((p) => p.name.toLowerCase().includes(railFilter.trim().toLowerCase())) : inGroup);
   const toggleInspector = () => {
     const next = !inspector;
     setInspector(next);
@@ -244,8 +251,11 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, voice,
             <input value={railFilter} onChange={(e) => setRailFilter(e.target.value)} placeholder="Find a project" aria-label="Find a project" />
           </label>
         )}
-        {shownProjects.map((p) => (
-          <button key={p.name} type="button" className={`ck-pj ${sameProject(p.name, project) ? "ck-pj-on" : ""}`} onClick={() => onProject(p.name)} aria-label={`${p.name}: ${p.sub}`} aria-current={sameProject(p.name, project) ? "true" : undefined} title={`${p.name} · ${p.sub}`}>
+        {railOpen && <GroupTabs groups={groups} value={group} total={projects.length} onChange={onGroup} />}
+        {shownProjects.map((p, i) => (
+          <Fragment key={p.name}>
+          {groups.length > 1 && (i === 0 || shownProjects[i - 1].group !== p.group) && (railOpen ? <p className="ck-grp"><i className="gt-dot" style={{ background: groupColor(p.group) }} aria-hidden="true" />{groups.find((g) => g.key === p.group)?.label}</p> : <hr className="ck-grp-line" />)}
+          <button type="button" className={`ck-pj ${sameProject(p.name, project) ? "ck-pj-on" : ""}`} onClick={() => onProject(p.name)} aria-label={`${p.name}: ${p.sub}`} aria-current={sameProject(p.name, project) ? "true" : undefined} title={`${p.name} · ${p.sub}`}>
             <span className="ck-pj-disc">
               {initials(p.name)}
               {p.tone !== "idle" && <RailRing tone={p.tone} />}
@@ -258,6 +268,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, voice,
               </span>
             )}
           </button>
+          </Fragment>
         ))}
         {railOpen && shownProjects.length === 0 && <p className="sh-s sh-t3 ck-rail-none">No project matches.</p>}
         <button type="button" className="ck-pj ck-pj-add" onClick={() => onAdd("add")} aria-label="Add or clone a project" title="Add or clone a project">
