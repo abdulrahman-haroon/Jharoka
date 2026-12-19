@@ -2516,6 +2516,7 @@ pub fn run() {
             assistant::voice_pick,
             assistant::voice_submit_text,
             assistant::voice_pause,
+            assistant::voice_focusable,
             assistant::voice_draft,
             assistant::voice_set_draft,
             assistant::voice_surface,

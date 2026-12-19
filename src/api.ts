@@ -466,6 +466,7 @@ export const voiceCompose = (on: boolean) => invoke("voice_compose", { on });
 export const voiceSticky = (on: boolean) => invoke("voice_sticky", { on });
 export const voiceSession = () => invoke<VoiceSession | null>("voice_session");
 export const voiceNewSession = () => invoke("voice_new_session");
+export const voiceFocusable = (on: boolean) => invoke("voice_focusable", { on });
 export const voiceDraft = () => invoke<string>("voice_draft");
 export const voiceSetDraft = (text: string) => invoke("voice_set_draft", { text });
 export const voiceSurface = (on: boolean) => invoke("voice_surface", { on });

@@ -880,6 +880,15 @@ fn follow_of(state: &AppState) -> Option<Follow> {
     Some(Follow { task: task.id, project, state: label, line, asks, reply })
 }
 
+/// The card only takes the keyboard while its message box is on screen, so showing it never pulls
+/// typing away from the program in front.
+#[tauri::command]
+pub fn voice_focusable(app: AppHandle, on: bool) {
+    if let Some(overlay) = app.get_webview_window("voice") {
+        let _ = overlay.set_focusable(on);
+    }
+}
+
 #[tauri::command]
 pub fn voice_draft(state: TauriState<'_, AppState>) -> String {
     state.draft.lock().map(|d| d.clone()).unwrap_or_default()

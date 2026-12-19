@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { getSettings, openMicrophoneSettings, voiceFollow, voiceFollowClear, voiceFollowAllowAll, voiceFollowDecide, type Follow, voiceClear, voiceHold, voiceConfirm, voiceOverlayHeight, voicePick, voiceState, voicePics, voicePause, voiceSubmitText, voiceCompose, voiceSticky, voiceSession, voiceNewSession, voiceKeep, type Pic, type VoiceSession, type VoiceView } from "./api";
+import { getSettings, openMicrophoneSettings, voiceFollow, voiceFollowClear, voiceFollowAllowAll, voiceFollowDecide, type Follow, voiceClear, voiceHold, voiceConfirm, voiceOverlayHeight, voicePick, voiceState, voicePics, voicePause, voiceSubmitText, voiceCompose, voiceSticky, voiceSession, voiceNewSession, voiceKeep, voiceFocusable, type Pic, type VoiceSession, type VoiceView } from "./api";
 import { describeIntent, intentQuestion } from "./components/VoiceCard";
 import { AlertIcon, CheckIcon, CloseIcon, MicIcon } from "./components/Icons";
 import { VoicePics } from "./components/VoicePics";
@@ -42,6 +42,7 @@ export default function VoiceOverlay() {
   const editAfter = useRef(false);
   const body = useRef<HTMLDivElement>(null);
   content.current = message.trim() !== "" || pics.length > 0;
+  const composerOpen = !follow && (!view || view.phase === "idle") && engaged.current;
   const phase = view?.phase ?? "idle";
   const seq = view?.seq ?? 0;
   const confirming = phase === "ready" && !!view?.confirm;
@@ -85,6 +86,7 @@ export default function VoiceOverlay() {
 
   useEffect(() => { voiceSticky(!!session).catch(() => {}); }, [!!session]);
   useEffect(() => { dismissed.current = false; }, [message, pics.length]);
+  useEffect(() => { voiceFocusable(composerOpen || draft !== null).catch(() => {}); }, [composerOpen, draft !== null]);
   useEffect(() => { voiceCompose(message.trim() !== "" || dictating).catch(() => {}); }, [message.trim() !== "", dictating]);
 
   useEffect(() => {
@@ -206,7 +208,7 @@ export default function VoiceOverlay() {
             <span className="vcard-mic vcard-mic-live" aria-hidden="true"><MicIcon size={11} /></span>
             <Level level={view.level} bars={6} className="vcard-wave" />
             <span className="vcard-grow" />
-            {view.partial && !view.question && <button type="button" className="vcard-btn" title="Stop listening and correct the words" disabled={busy} onClick={() => { editAfter.current = true; done(); }}>Edit</button>}
+            {view.partial && !view.question && <button type="button" className="vcard-btn" title="Stop listening and move the words into the message box to edit" disabled={busy} onClick={() => { setDictating(true); done(); }}>Edit</button>}
             <button type="button" className="vcard-btn" title="Stop listening and type or paste instead" onClick={back}>Type</button>
             <button type="button" className="vcard-btn" onClick={dismiss}>Cancel</button>
             <button type="button" className="vcard-btn vcard-pri" disabled={busy} onClick={done}>Done</button>

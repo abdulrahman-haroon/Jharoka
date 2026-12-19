@@ -44,6 +44,7 @@ fn main() {
         "voice_new_session",
         "voice_pic_preview",
         "voice_pause",
+        "voice_focusable",
         "voice_draft",
         "voice_set_draft",
         "voice_surface",
