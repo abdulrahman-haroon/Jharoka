@@ -9,11 +9,14 @@ import { ApprovalsSettingsCard } from "../components/ApprovalsSettingsCard";
 import { SoundCard } from "../components/SoundCard";
 import { AlertsCard } from "../components/AlertsCard";
 import { ShortcutsCard } from "../components/ShortcutsCard";
+import { VoiceCard } from "../components/VoiceCard";
+import { SpeakCard } from "../components/SpeakCard";
 import { PlanLimitsCard } from "../components/PlanLimitsCard";
 import { ProviderTag } from "../components/Agents";
 import { GithubCard } from "../components/GithubCard";
 import { HistoryCard } from "../components/HistoryCard";
 import { AppearanceCard } from "../components/AppearanceCard";
+import { PluginsCard } from "../components/PluginsCard";
 
 const HOW: Record<string, string> = {
   claude: "Hooks + session logs: exact live states, approvals, cost, sub-agents. Status line: your real plan usage (5-hour and weekly limits).",
@@ -31,9 +34,10 @@ const WHAT: Record<string, string> = {
   StatusLine: "plan limits (5-hour, weekly); your own status line still shows",
 };
 
-type Tab = "general" | "agents" | "notifications" | "approvals" | "limits" | "privacy";
+type Tab = "general" | "voice" | "agents" | "notifications" | "approvals" | "limits" | "privacy";
 const TABS: [Tab, string, string][] = [
   ["general", "General", "Appearance and startup"],
+  ["voice", "Voice", "Talk to Jharoka and hear replies"],
   ["agents", "Agents and hooks", "Connect your coding agents"],
   ["notifications", "Notifications", "Sound, alerts and your phone"],
   ["approvals", "Approvals", "Answer permission prompts here"],
@@ -41,9 +45,9 @@ const TABS: [Tab, string, string][] = [
   ["privacy", "Privacy and history", "What is stored, what is not"],
 ];
 
-type Props = { initialTab?: Tab; status: HookStatus | null; setStatus: (s: HookStatus) => void; recheck: () => void; sources: Source[] };
+type Props = { onGuide?: () => void; initialTab?: Tab; status: HookStatus | null; setStatus: (s: HookStatus) => void; recheck: () => void; sources: Source[] };
 
-export function SetupView({ initialTab = "general", status, setStatus, recheck, sources }: Props) {
+export function SetupView({ onGuide, initialTab = "general", status, setStatus, recheck, sources }: Props) {
   const [tab, setTab] = useState<Tab>(initialTab);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -166,8 +170,21 @@ export function SetupView({ initialTab = "general", status, setStatus, recheck, 
         {error && <p className="reply-error" role="alert">{error}</p>}
       </section>}
 
+      {tab === "agents" && <PluginsCard />}
+
+      {tab === "general" && onGuide && (
+        <section className="card">
+          <div className="card-head">
+            <h2 className="card-title">Setup guide</h2>
+            <button type="button" className="ghost" onClick={onGuide}>Open the guide</button>
+          </div>
+          <p className="muted">A short walk through connecting your agents, notifications and voice. Run it again any time.</p>
+        </section>
+      )}
       {tab === "general" && <AppearanceCard />}
       {tab === "general" && <ShortcutsCard />}
+      {settings && tab === "voice" && <VoiceCard voice={settings.voice} save={(voice) => savePart({ voice })} />}
+      {settings && tab === "voice" && <SpeakCard speak={settings.speak} save={(speak) => savePart({ speak })} />}
 
       {tab === "general" && <section className="card">
         <div className="card-head">

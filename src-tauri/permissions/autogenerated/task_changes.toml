@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-task-changes"
+description = "Enables the task_changes command without any pre-configured scope."
+commands.allow = ["task_changes"]
+
+[[permission]]
+identifier = "deny-task-changes"
+description = "Denies the task_changes command without any pre-configured scope."
+commands.deny = ["task_changes"]

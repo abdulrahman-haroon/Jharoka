@@ -9,7 +9,7 @@ use serde_json::Value;
 use std::collections::HashSet;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const MAX_MESSAGE_CHARS: usize = 20_000;
 
@@ -120,6 +120,85 @@ pub fn read(files: &[(PathBuf, Provider)]) -> Vec<Message> {
         }
     }
     out.sort_by(|a, b| a.at.cmp(&b.at)); // RFC 3339 in one format per agent; stable for ties
+    out
+}
+
+const MAX_STEPS_PER_REPLY: usize = 60;
+
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct Entry {
+    pub role: String,
+    pub text: String,
+    pub at: String,
+    pub steps: Vec<String>,
+}
+
+fn claude_steps(line: &str) -> Vec<String> {
+    if !line.contains("\"tool_use\"") || !line.contains("\"assistant\"") {
+        return Vec::new();
+    }
+    let Ok(v) = serde_json::from_str::<Value>(line) else { return Vec::new() };
+    if v["type"] != "assistant" || ["isMeta", "isSidechain"].iter().any(|k| v[k].as_bool() == Some(true)) {
+        return Vec::new();
+    }
+    v["message"]["content"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|b| b["type"] == "tool_use")
+        .map(|b| crate::workspace::describe_tool(b["name"].as_str().unwrap_or("tool"), &b["input"]))
+        .collect()
+}
+
+/// The conversation with what the agent did in between: for Claude, each tool call as one short
+/// line (tool name and the first line of its command or path, never file contents or results).
+pub fn read_thread(files: &[(PathBuf, Provider)]) -> Vec<Entry> {
+    thread_of(files, false)
+}
+
+/// What one sub-agent did: its task, its messages and its tool calls (its log is all side-chain).
+pub fn read_agent_thread(path: &Path) -> Vec<Entry> {
+    thread_of(&[(path.to_path_buf(), Provider::Claude)], true)
+}
+
+fn thread_of(files: &[(PathBuf, Provider)], sidechain: bool) -> Vec<Entry> {
+    let mut seen = HashSet::new();
+    let mut raw: Vec<Entry> = Vec::new();
+    for (path, provider) in files {
+        let Ok(file) = File::open(path) else { continue };
+        for bytes in BufReader::new(file).split(b'\n').map_while(Result::ok) {
+            let Ok(line) = std::str::from_utf8(&bytes) else { continue };
+            let line = line.trim_end();
+            let flipped;
+            let line = if sidechain && line.contains("\"isSidechain\":true") {
+                flipped = line.replace("\"isSidechain\":true", "\"isSidechain\":false");
+                flipped.as_str()
+            } else {
+                line
+            };
+            let steps = if *provider == Provider::Claude { claude_steps(line) } else { Vec::new() };
+            let (role, text, at) = match parse(line, *provider) {
+                Some((role, text, at)) => (role.to_string(), text, at),
+                None if !steps.is_empty() => ("agent".to_string(), String::new(), serde_json::from_str::<Value>(line).ok().and_then(|v| v["timestamp"].as_str().map(String::from)).unwrap_or_default()),
+                None => continue,
+            };
+            let entry = Entry { role, text, at, steps };
+            if seen.insert((entry.role.clone(), entry.text.clone(), entry.at.clone(), entry.steps.clone())) {
+                raw.push(entry);
+            }
+        }
+    }
+    raw.sort_by(|a, b| a.at.cmp(&b.at));
+    let mut out: Vec<Entry> = Vec::new();
+    for entry in raw {
+        match out.last_mut() {
+            Some(last) if last.role == "agent" && entry.role == "agent" && entry.text.is_empty() => {
+                let room = MAX_STEPS_PER_REPLY.saturating_sub(last.steps.len());
+                last.steps.extend(entry.steps.into_iter().take(room));
+            }
+            _ => out.push(entry),
+        }
+    }
     out
 }
 
@@ -239,6 +318,71 @@ mod tests {
         let epoch = Timestamp::UNIX_EPOCH;
         assert!(changed_files(std::slice::from_ref(&p), Some((epoch, Timestamp::now()))).is_empty());
         std::fs::remove_file(&p).unwrap();
+    }
+
+    fn log(name: &str, lines: &[&str]) -> PathBuf {
+        let p = std::env::temp_dir().join(format!("jharoka-thread-{name}-{}.jsonl", std::process::id()));
+        std::fs::write(&p, lines.join("\n")).unwrap();
+        p
+    }
+
+    #[test]
+    fn the_thread_shows_what_the_agent_did_between_its_messages() {
+        let p = log(
+            "steps",
+            &[
+                r#"{"type":"user","timestamp":"2026-12-18T10:00:00Z","message":{"content":"fix it"}}"#,
+                r#"{"type":"assistant","timestamp":"2026-12-18T10:00:01Z","message":{"content":[{"type":"text","text":"Looking."}]}}"#,
+                r#"{"type":"assistant","timestamp":"2026-12-18T10:00:02Z","message":{"content":[{"type":"tool_use","id":"a","name":"Bash","input":{"command":"cargo test --lib\nsecond line"}}]}}"#,
+                r#"{"type":"user","timestamp":"2026-12-18T10:00:03Z","message":{"content":[{"type":"tool_result","tool_use_id":"a","content":"SECRET OUTPUT"}]}}"#,
+                r#"{"type":"assistant","timestamp":"2026-12-18T10:00:04Z","message":{"content":[{"type":"tool_use","id":"b","name":"Write","input":{"file_path":"src/a.rs","content":"SECRET BODY"}}]}}"#,
+                r#"{"type":"assistant","timestamp":"2026-12-18T10:00:05Z","message":{"content":[{"type":"text","text":"Done."}]}}"#,
+            ],
+        );
+        let thread = read_thread(&[(p.clone(), Provider::Claude)]);
+        let shown: Vec<(&str, &str, Vec<&str>)> = thread.iter().map(|e| (e.role.as_str(), e.text.as_str(), e.steps.iter().map(String::as_str).collect())).collect();
+        assert_eq!(shown, vec![("you", "fix it", vec![]), ("agent", "Looking.", vec!["Bash: cargo test --lib", "Write: src/a.rs"]), ("agent", "Done.", vec![])]);
+        let everything = format!("{thread:?}");
+        assert!(!everything.contains("SECRET"));
+        std::fs::remove_file(p).unwrap();
+    }
+
+    #[test]
+    fn steps_from_sub_agents_and_repeated_files_are_not_doubled() {
+        let call = r#"{"type":"assistant","timestamp":"2026-12-18T10:00:02Z","message":{"content":[{"type":"tool_use","id":"a","name":"Read","input":{"file_path":"x.rs"}}]}}"#;
+        let side = r#"{"type":"assistant","isSidechain":true,"timestamp":"2026-12-18T10:00:03Z","message":{"content":[{"type":"tool_use","id":"s","name":"Bash","input":{"command":"hidden"}}]}}"#;
+        let (one, two) = (log("dup-a", &[call, side]), log("dup-b", &[call]));
+        let thread = read_thread(&[(one.clone(), Provider::Claude), (two.clone(), Provider::Claude)]);
+        assert_eq!(thread.len(), 1);
+        assert_eq!(thread[0].steps, ["Read: x.rs"]);
+        std::fs::remove_file(one).unwrap();
+        std::fs::remove_file(two).unwrap();
+    }
+
+    #[test]
+    fn a_sub_agent_thread_shows_its_task_and_steps() {
+        let p = log(
+            "agent",
+            &[
+                r#"{"type":"user","isSidechain":true,"timestamp":"2026-12-18T10:00:00Z","message":{"content":"design a logo"}}"#,
+                r#"{"type":"assistant","isSidechain":true,"timestamp":"2026-12-18T10:00:01Z","message":{"content":[{"type":"tool_use","id":"a","name":"Bash","input":{"command":"node make.mjs"}}]}}"#,
+                r#"{"type":"assistant","isSidechain":true,"timestamp":"2026-12-18T10:00:02Z","message":{"content":[{"type":"text","text":"Done."}]}}"#,
+            ],
+        );
+        let thread = read_agent_thread(&p);
+        assert_eq!(thread.len(), 3);
+        assert_eq!((thread[0].role.as_str(), thread[0].text.as_str()), ("you", "design a logo"));
+        assert_eq!(thread[1].steps, ["Bash: node make.mjs"]);
+        assert!(read_thread(&[(p.clone(), Provider::Claude)]).is_empty());
+        std::fs::remove_file(p).unwrap();
+    }
+
+    #[test]
+    fn other_agents_keep_their_plain_conversation() {
+        let p = log("codex", &[r#"{"type":"event_msg","timestamp":"2026-12-18T10:00:00Z","payload":{"type":"user_message","message":"hi"}}"#]);
+        let thread = read_thread(&[(p.clone(), Provider::Codex)]);
+        assert_eq!((thread.len(), thread[0].steps.len()), (1, 0));
+        std::fs::remove_file(p).unwrap();
     }
 
     #[test]

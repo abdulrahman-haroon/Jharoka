@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { bakeoffFinish, bakeoffList, bakeoffOpen, bakeoffStart, type Bakeoff, type BakeRun, type Dashboard, type StartAgent } from "../api";
+import { bakeoffFinish, bakeoffList, bakeoffOpen, bakeoffStart, workspaceProjects, type Bakeoff, type BakeRun, type Nav, type StartAgent } from "../api";
 import { CheckIcon } from "../components/Icons";
 import { InfoTip } from "../components/InfoTip";
 import { creditAmount, duration, money } from "../format";
@@ -65,10 +65,16 @@ function Card({ b, reload }: { b: Bakeoff; reload: () => void }) {
 }
 
 /** One task, two or three agents, each in its own git worktree: see which does it best, keep that one. */
-export function CompareView({ data }: { data: Dashboard | null }) {
-  const projects = [...new Set((data?.sessions ?? []).filter((s) => s.project).map((s) => s.project))];
+export function CompareView({ prefill }: { prefill: Nav | null }) {
+  const [projects, setProjects] = useState<string[]>([]);
   const [project, setProject] = useState("");
   const [task, setTask] = useState("");
+  useEffect(() => { workspaceProjects().then((list) => setProjects(list.map((p) => p.name))).catch(() => {}); }, []);
+  useEffect(() => {
+    if (prefill?.page !== "compare") return;
+    if (prefill.project) setProject(prefill.project);
+    if (prefill.prompt) setTask(prefill.prompt);
+  }, [prefill]);
   const [agents, setAgents] = useState<StartAgent[]>(["claude", "codex"]);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);

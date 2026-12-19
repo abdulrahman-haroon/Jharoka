@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-workspace-clone"
+description = "Enables the workspace_clone command without any pre-configured scope."
+commands.allow = ["workspace_clone"]
+
+[[permission]]
+identifier = "deny-workspace-clone"
+description = "Denies the workspace_clone command without any pre-configured scope."
+commands.deny = ["workspace_clone"]

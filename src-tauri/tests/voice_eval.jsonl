@@ -1,0 +1,22 @@
+{"said":"Ask Claude to open the project of Budget Tracker and add more graphs to the dashboard page","projects":["BudgetTrackerSystem","ExpenseTrackerSystem","AgentPulse"],"intent":"run","project":"BudgetTrackerSystem"}
+{"said":"In expense tracker fix the login bug","projects":["BudgetTrackerSystem","ExpenseTrackerSystem","AgentPulse"],"intent":"run","project":"ExpenseTrackerSystem"}
+{"said":"Okay so what I want you to do is to first ask Claude to open the project of Budget Tracker I believe that's called and I think in the dashboard page I want to add some more graphs","projects":["BudgetTrackerSystem","AgentPulse","web-portal"],"intent":"run","project":"BudgetTrackerSystem"}
+{"said":"Open agent pulse","projects":["BudgetTrackerSystem","AgentPulse","web-portal"],"intent":"open","project":"AgentPulse"}
+{"said":"Ask Claude in web portal to write a readme","projects":["BudgetTrackerSystem","AgentPulse","web-portal"],"intent":"run","project":"web-portal"}
+{"said":"New chat in web portal write a readme","projects":["BudgetTrackerSystem","AgentPulse","web-portal"],"intent":"run","project":"web-portal"}
+{"said":"Fix the failing test","projects":["BudgetTrackerSystem","AgentPulse","web-portal"],"intent":"unknown"}
+{"said":"Make the charts bigger in the tracker system","projects":["BudgetTrackerSystem","ExpenseTrackerSystem"],"intent":"unknown"}
+{"said":"What's running?","projects":["AgentPulse"],"intent":"status"}
+{"said":"Stop agent pulse","projects":["AgentPulse","web-portal"],"intent":"stop","project":"AgentPulse"}
+{"said":"Yes","projects":["AgentPulse"],"intent":"confirm"}
+{"said":"Never mind","projects":["AgentPulse"],"intent":"cancel"}
+{"said":"Clone octocat slash hello world","projects":["AgentPulse"],"intent":"clone"}
+{"said":"Compare agents in agent pulse, refactor the parser","projects":["AgentPulse","web-portal"],"intent":"compare","project":"AgentPulse"}
+{"said":"Good morning how are you today","projects":["AgentPulse","web-portal","BudgetTrackerSystem"],"intent":"unknown"}
+{"said":"Open that window for me","projects":["AgentPulse"],"intent":"recall"}
+{"said":"Show me the response","projects":["AgentPulse"],"intent":"recall"}
+{"said":"What did it say","projects":["AgentPulse"],"intent":"recall"}
+{"said":"Read the reply from agent pulse","projects":["AgentPulse","web-portal"],"intent":"recall"}
+{"said":"Open it in VS Code","projects":["AgentPulse"],"intent":"launch"}
+{"said":"Open agent pulse in Visual Studio","projects":["AgentPulse","web-portal"],"intent":"launch","project":"AgentPulse"}
+{"said":"Show me the changes you made","projects":["AgentPulse"],"intent":"recall"}

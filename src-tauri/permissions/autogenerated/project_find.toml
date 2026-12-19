@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-project-find"
+description = "Enables the project_find command without any pre-configured scope."
+commands.allow = ["project_find"]
+
+[[permission]]
+identifier = "deny-project-find"
+description = "Denies the project_find command without any pre-configured scope."
+commands.deny = ["project_find"]

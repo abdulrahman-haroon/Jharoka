@@ -39,6 +39,107 @@ impl Default for PushSettings {
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
+pub struct VoiceSettings {
+    /// Off by default. When on, holding the hotkey records from the microphone until it is released.
+    pub enabled: bool,
+    pub hotkey: String,
+    pub model: String,
+    /// "hold": record while the key is down. "toggle": one press starts, the next press stops.
+    pub mode: String,
+    /// Off by default. Unclear sentences go to Claude (the user's own plan) to work out the command.
+    pub smart: bool,
+    /// Off by default. A spoken task for a project starts at once, or goes to that project's open chat, with no card to confirm.
+    pub auto_start: bool,
+    /// Off by default. In toggle mode the recording ends by itself after three seconds of silence; otherwise only the talk key or the Done button ends it.
+    pub auto_end: bool,
+    /// Off by default. After Jharoka asks a spoken question the microphone opens briefly for the answer.
+    pub follow_up: bool,
+    /// Which Claude model understands loose sentences and answers questions: "haiku" (cheapest) or "sonnet".
+    pub assistant_model: String,
+    /// Which agent understands loose sentences and answers questions: "claude", "copilot" or "codex".
+    pub assistant: String,
+    /// The model for Copilot or Codex as that tool names it; empty uses the tool's own default.
+    pub assistant_model_other: String,
+}
+
+impl Default for VoiceSettings {
+    fn default() -> Self {
+        Self { enabled: false, hotkey: "Ctrl+Shift+Alt+Space".into(), model: "fast".into(), mode: "hold".into(), smart: false, auto_start: false, auto_end: false, follow_up: false, assistant_model: "haiku".into(), assistant: "claude".into(), assistant_model_other: String::new() }
+    }
+}
+
+pub fn validate_voice(v: &VoiceSettings) -> Result<(), String> {
+    if !matches!(v.model.as_str(), "fast" | "accurate") {
+        return Err("Unknown speech model.".into());
+    }
+    if !["hold", "toggle"].contains(&v.mode.as_str()) {
+        return Err("The talk key works by holding it or by pressing it to start and stop.".into());
+    }
+    if !matches!(v.assistant_model.as_str(), "haiku" | "sonnet") {
+        return Err("The assistant model is haiku or sonnet.".into());
+    }
+    if !matches!(v.assistant.as_str(), "claude" | "copilot" | "codex") {
+        return Err("The assistant is Claude, Copilot or Codex.".into());
+    }
+    if v.assistant_model_other.len() > 40 || !v.assistant_model_other.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '-')) {
+        return Err("That model name has characters a model name does not use.".into());
+    }
+    let parts: Vec<&str> = v.hotkey.split('+').collect();
+    let modifiers = parts.iter().take(parts.len().saturating_sub(1)).filter(|p| matches!(p.to_ascii_lowercase().as_str(), "ctrl" | "control" | "alt" | "shift" | "super" | "win" | "cmd")).count();
+    if v.hotkey.len() > 40 || modifiers == 0 || modifiers + 1 != parts.len() || v.hotkey.parse::<tauri_plugin_global_shortcut::Shortcut>().is_err() {
+        return Err("The talk key needs at least one modifier (Ctrl, Alt or Shift) and one key, for example Ctrl+Shift+Alt+Space.".into());
+    }
+    Ok(())
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct SpeakSettings {
+    /// Off by default. Short spoken lines when an agent finishes or needs you, and answers to voice commands.
+    pub enabled: bool,
+    /// "windows" (the voices Windows ships) or "piper" (a downloaded natural voice).
+    pub engine: String,
+    pub voice: String,
+    pub piper_voice: String,
+    pub rate: i32,
+    /// 0 to 100.
+    pub volume: i32,
+    pub on_done: bool,
+    pub on_needs_you: bool,
+    pub replies: bool,
+}
+
+impl Default for SpeakSettings {
+    fn default() -> Self {
+        Self { enabled: false, engine: "windows".into(), voice: String::new(), piper_voice: "amy".into(), rate: 0, volume: 60, on_done: true, on_needs_you: true, replies: true }
+    }
+}
+
+impl SpeakSettings {
+    pub fn wanted(&self, kind: crate::events::AlertKind) -> bool {
+        self.enabled && match kind {
+            crate::events::AlertKind::Done => self.on_done,
+            crate::events::AlertKind::NeedsYou => self.on_needs_you,
+            crate::events::AlertKind::Notice => false,
+        }
+    }
+}
+
+pub fn validate_speak(s: &SpeakSettings) -> Result<(), String> {
+    if !(-10..=10).contains(&s.rate) {
+        return Err("Speaking speed must be between -10 and 10.".into());
+    }
+    if !["windows", "piper"].contains(&s.engine.as_str()) || crate::piper::voice(&s.piper_voice).is_none() {
+        return Err("Unknown voice engine.".into());
+    }
+    if s.voice.len() > 80 || !s.voice.chars().all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '.' | '(' | ')' | '_' | ',')) {
+        return Err("Unknown voice.".into());
+    }
+    Ok(())
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
 pub struct ApprovalSettings {
     /// Off by default. When on, Claude Code's permission prompts appear here first.
     pub enabled: bool,
@@ -189,6 +290,8 @@ pub struct Settings {
     pub sound: SoundSettings,
     pub limits: LimitSettings,
     pub github: GithubSettings,
+    pub voice: VoiceSettings,
+    pub speak: SpeakSettings,
 }
 
 pub fn validate_push(p: &PushSettings) -> Result<(), String> {
@@ -220,6 +323,8 @@ pub fn validate(s: &Settings) -> Result<(), String> {
     if s.push.enabled {
         validate_push(&s.push)?;
     }
+    validate_voice(&s.voice)?;
+    validate_speak(&s.speak)?;
     if !(15..=MAX_APPROVAL_WAIT).contains(&s.approvals.wait_seconds) {
         return Err(format!("Approval wait must be between 15 and {MAX_APPROVAL_WAIT} seconds."));
     }
@@ -263,6 +368,37 @@ mod tests {
 
     fn push(server: &str, topic: &str) -> PushSettings {
         PushSettings { enabled: true, server: server.into(), topic: topic.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn the_talk_key_needs_a_modifier_and_a_key() {
+        let voice = |hotkey: &str, model: &str| VoiceSettings { enabled: true, hotkey: hotkey.into(), model: model.into(), mode: "hold".into(), smart: false, auto_start: false, auto_end: false, follow_up: false, assistant_model: "haiku".into(), assistant: "claude".into(), assistant_model_other: String::new() };
+        for ok in ["Ctrl+Shift+Alt+Space", "Ctrl+Alt+V", "Alt+F9", "Shift+Ctrl+K"] {
+            assert!(validate_voice(&voice(ok, "fast")).is_ok(), "{ok}");
+        }
+        for bad in ["", "Space", "V", "Ctrl", "Ctrl+", "Ctrl+Shift", "Ctrl++V", "Ctrl+Nonsense", "Ctrl+Alt+V+B", &"Ctrl+".repeat(20)] {
+            assert!(validate_voice(&voice(bad, "fast")).is_err(), "{bad}");
+        }
+        assert!(validate_voice(&voice("Ctrl+Alt+V", "huge")).is_err());
+        assert!(validate_voice(&VoiceSettings::default()).is_ok());
+        assert!(validate_voice(&VoiceSettings { mode: "toggle".into(), ..Default::default() }).is_ok());
+        assert!(validate_voice(&VoiceSettings { mode: "always".into(), ..Default::default() }).is_err());
+    }
+
+    #[test]
+    fn spoken_replies_are_off_until_asked_for_and_validated() {
+        let mut speak = SpeakSettings::default();
+        assert!(!speak.wanted(crate::events::AlertKind::Done));
+        speak.enabled = true;
+        assert!(speak.wanted(crate::events::AlertKind::Done) && speak.wanted(crate::events::AlertKind::NeedsYou));
+        assert!(!speak.wanted(crate::events::AlertKind::Notice));
+        speak.on_done = false;
+        assert!(!speak.wanted(crate::events::AlertKind::Done));
+        assert!(validate_speak(&SpeakSettings { voice: "Microsoft Zira Desktop".into(), rate: 3, ..Default::default() }).is_ok());
+        assert!(validate_speak(&SpeakSettings { engine: "piper".into(), piper_voice: "ryan".into(), ..Default::default() }).is_ok());
+        for bad in [SpeakSettings { rate: 11, ..Default::default() }, SpeakSettings { rate: -11, ..Default::default() }, SpeakSettings { voice: "x;rm".into(), ..Default::default() }, SpeakSettings { voice: "v".repeat(81), ..Default::default() }, SpeakSettings { engine: "cloud".into(), ..Default::default() }, SpeakSettings { piper_voice: "../x".into(), ..Default::default() }] {
+            assert!(validate_speak(&bad).is_err());
+        }
     }
 
     #[test]

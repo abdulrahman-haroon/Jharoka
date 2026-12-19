@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-task-decide"
+description = "Enables the task_decide command without any pre-configured scope."
+commands.allow = ["task_decide"]
+
+[[permission]]
+identifier = "deny-task-decide"
+description = "Denies the task_decide command without any pre-configured scope."
+commands.deny = ["task_decide"]

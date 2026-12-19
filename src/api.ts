@@ -130,6 +130,9 @@ export type Marks = { name: string; note: string; tags: string[]; pinned: boolea
 export type Message = { role: "you" | "agent"; text: string; at: string };
 export const sessionHistory = () => invoke<SessionRow[]>("session_history");
 export const lastReply = (id: string) => invoke<string>("last_reply", { id });
+export type ThreadMessage = Message & { steps: string[] };
+export const readSessionThread = (id: string) => invoke<{ messages: ThreadMessage[]; hidden: number }>("read_session_thread", { id });
+export const readAgentThread = (session: string, agent: string) => invoke<{ messages: ThreadMessage[]; hidden: number }>("read_agent_thread", { session, agent });
 export const readSession = (id: string) => invoke<{ messages: Message[]; hidden: number }>("read_session", { id });
 export const searchConversations = (query: string) => invoke<{ id: string; snippet: string }[]>("search_conversations", { query });
 export const handoff = (id: string) => invoke<string>("handoff", { id });
@@ -269,7 +272,13 @@ export type AlertSettings = {
   quiet_allow_needs_you: boolean;
 };
 export type GithubSettings = { enabled: boolean; all_accounts: boolean };
-export type Settings = { github: GithubSettings; alerts: AlertSettings; push: PushSettings; approvals: ApprovalSettings; sound: SoundSettings; limits: LimitSettings; history: HistorySettings };
+export type VoiceSettings = { enabled: boolean; hotkey: string; model: string; mode: "hold" | "toggle"; smart: boolean; auto_start: boolean; auto_end: boolean; follow_up: boolean; assistant_model: "haiku" | "sonnet"; assistant: "claude" | "copilot" | "codex"; assistant_model_other: string };
+export type SpeakSettings = { enabled: boolean; engine: "windows" | "piper"; voice: string; piper_voice: "amy" | "ryan" | "jenny" | "alba" | "alan" | "northern"; rate: number; volume: number; on_done: boolean; on_needs_you: boolean; replies: boolean };
+export type TtsStatus = { supported: boolean; engine: boolean; voices: { id: string; label: string; installed: boolean }[]; installing: { what: string; done: number; total: number } | null; error: string };
+export const ttsStatus = () => invoke<TtsStatus>("tts_status");
+export const ttsInstall = (voice: string) => invoke("tts_install", { voice });
+export const ttsRemove = () => invoke("tts_remove");
+export type Settings = { github: GithubSettings; alerts: AlertSettings; push: PushSettings; approvals: ApprovalSettings; sound: SoundSettings; limits: LimitSettings; history: HistorySettings; voice: VoiceSettings; speak: SpeakSettings };
 export const decidePermission = (requestId: string, allow: boolean, reason: string) =>
   invoke("decide_permission", { requestId, allow, reason });
 export const getSettings = () => invoke<Settings>("get_settings");
@@ -330,3 +339,148 @@ export const stopSession = (id: string) => invoke("stop_session", { id });
 export const markSessionIdle = (id: string) => invoke("mark_session_idle", { id });
 export const forkSession = (id: string) => invoke("fork_session", { id });
 export const continueSession = (id: string, agent: StartAgent, summary: string, next: string) => invoke<string>("continue_session", { id, agent, summary, next });
+
+export type TaskStatus = "working" | "waiting" | "idle" | "error" | "stopped";
+export type TaskItem = { kind: "you" | "agent" | "tool" | "note"; text: string };
+export type QuestionOption = { label: string; description: string };
+export type Question = { question: string; header: string; multi_select: boolean; options: QuestionOption[] };
+export type TaskRequest = { request_id: string; tool: string; summary: string; detail: string; destructive: boolean; voice_ok: boolean; kind: "permission" | "question"; questions: Question[] };
+export type Todo = { content: string; status: "pending" | "in_progress" | "completed"; active_form: string };
+export type AgentTask = {
+  effort: string;
+  id: string;
+  project: string;
+  status: TaskStatus;
+  session_id: string | null;
+  items: TaskItem[];
+  pending: TaskRequest[];
+  files: string[];
+  cost_usd: number | null;
+  error: string;
+  started: string;
+  model: string;
+  commands: string[];
+  todos: Todo[];
+  details: TaskDetails;
+  context_tokens: number;
+  context_pct: number | null;
+};
+export type TaskDetails = {
+  version: string;
+  permission_mode: string;
+  output_style: string;
+  plugins: string[];
+  mcp: { name: string; status: string }[];
+  agents: string[];
+  tools: number;
+  skills: number;
+};
+export type Attachment = { name: string; data: string };
+export const taskStart = (project: string, prompt: string, resume: string | null, images: Attachment[] = [], model: string | null = null, effort: string | null = null) => invoke<string>("task_start", { project, prompt, resume, images, model, effort });
+export const taskSetModel = (id: string, model: string) => invoke("task_set_model", { id, model });
+export type ProjectFolder = { name: string; path: string };
+export type Project = { name: string; path: string; source: "added" | "recent" | "found" };
+export type Nav = { page: string; project: string; prompt: string; task: string; session: string };
+export const workspaceProjects = () => invoke<Project[]>("workspace_projects");
+export const workspaceRoots = () => invoke<string[]>("workspace_roots");
+export const workspaceAddRoot = () => invoke<string | null>("workspace_add_root");
+export const workspaceRemoveRoot = (path: string) => invoke("workspace_remove_root", { path });
+export const takeNav = () => invoke<Nav | null>("take_nav");
+export const workspaceFolders = () => invoke<ProjectFolder[]>("workspace_folders");
+export const workspaceAddFolder = () => invoke<ProjectFolder | null>("workspace_add_folder");
+export const workspaceClone = (repo: string) => invoke<ProjectFolder | null>("workspace_clone", { repo });
+export const workspaceForgetFolder = (name: string) => invoke("workspace_forget_folder", { name });
+export const taskList = () => invoke<AgentTask[]>("task_list");
+export const taskSend = (id: string, message: string, images: Attachment[] = []) => invoke("task_send", { id, message, images });
+export const taskAnswer = (id: string, requestId: string, answers: Record<string, string>) => invoke("task_answer", { id, requestId, answers });
+export const taskAllowAll = (id: string) => invoke("task_allow_all", { id });
+export const voiceFollowAllowAll = () => invoke("voice_follow_allow_all");
+export const taskDecide = (id: string, requestId: string, allow: boolean) => invoke("task_decide", { id, requestId, allow });
+export const taskStop = (id: string) => invoke("task_stop", { id });
+export const taskDismiss = (id: string) => invoke("task_dismiss", { id });
+
+export type VoiceModel = { id: string; label: string; installed: boolean };
+export type VoiceStatus = {
+  supported: boolean;
+  engine: boolean;
+  models: VoiceModel[];
+  installing: { what: string; done: number; total: number } | null;
+  error: string;
+  hotkey_active: boolean;
+};
+export type Intent =
+  | { kind: "run"; project: string; prompt: string }
+  | { kind: "open"; project: string }
+  | { kind: "clone"; repo: string }
+  | { kind: "stop"; project: string }
+  | { kind: "compare"; project: string; prompt: string }
+  | { kind: "confirm" }
+  | { kind: "cancel" }
+  | { kind: "status" }
+  | { kind: "recall"; what: string; project: string | null }
+  | { kind: "launch"; tool: string; project: string | null }
+  | { kind: "open_app"; name: string }
+  | { kind: "explore"; what: string; project: string | null; query: string }
+  | { kind: "unknown"; text: string };
+export type VoiceView = {
+  phase: "idle" | "listening" | "working" | "ready" | "done" | "failed";
+  transcript: string;
+  intent: Intent | null;
+  confirm: boolean;
+  choices: string[];
+  outcome: string;
+  busy: string;
+  error: string;
+  fix: string;
+  toggle: boolean;
+  level: number;
+  took_ms: number | null;
+  seq: number;
+  quiet: boolean;
+  dictate: boolean;
+  suggest: string;
+  partial: string;
+  hold: boolean;
+  note: string;
+  picks: { id: string; label: string; detail: string }[];
+  question: string;
+};
+export const voicePick = (id: string) => invoke("voice_pick", { id });
+export const voiceContext = (project: string | null, local: boolean) => invoke("voice_context", { project, local });
+export const voiceDictation = (on: boolean) => invoke("voice_dictation", { on });
+export const voiceStatus = () => invoke<VoiceStatus>("voice_status");
+export const voiceInstall = (model: string) => invoke("voice_install", { model });
+export const voiceRemove = () => invoke("voice_remove");
+export const voiceState = () => invoke<VoiceView>("voice_state");
+export const voiceHold = (down: boolean) => invoke("voice_hold", { down });
+export const voiceClear = () => invoke("voice_clear");
+export type FollowAsk = { request_id: string; summary: string; detail: string; destructive: boolean; voice_ok: boolean; question: boolean };
+export type Follow = { task: string; project: string; state: "working" | "waiting" | "done" | "error"; line: string; asks: FollowAsk[]; reply: string };
+export const voiceFollow = () => invoke<Follow | null>("voice_follow");
+export const voiceFollowDecide = (requestId: string, allow: boolean) => invoke("voice_follow_decide", { requestId, allow });
+export const voiceFollowClear = () => invoke("voice_follow_clear");
+export const openMicrophoneSettings = () => invoke("open_microphone_settings");
+export type FileEntry = { name: string; dir: boolean; size: number };
+export type FileView = { path: string; text: string; truncated: boolean; binary: boolean; image: { media_type: string; data: string } | null };
+export const projectTree = (project: string, path: string) => invoke<FileEntry[]>("project_tree", { project, path });
+export type FileHit = { path: string; dir: boolean };
+export const projectFind = (project: string, query: string) => invoke<FileHit[]>("project_find", { project, query });
+export const projectFile = (project: string, path: string) => invoke<FileView>("project_file", { project, path });
+export const projectBranch = (project: string) => invoke<string | null>("project_branch", { project });
+export const taskChanges = (id: string) => invoke<Changes>("task_changes", { id });
+export const ttsVoices = () => invoke<string[]>("tts_voices");
+export const ttsTest = (speak: SpeakSettings) => invoke("tts_test", { speak });
+export const ttsStop = () => invoke("tts_stop");
+export const taskReadAloud = (id: string) => invoke("task_read_aloud", { id });
+export const voiceSubmitText = (text: string) => invoke("voice_submit_text", { text });
+export const voiceConfirm = (project: string | null) => invoke("voice_confirm", { project });
+export const voiceOverlayHeight = (height: number) => invoke("voice_overlay_height", { height });
+
+export type Plugin = { id: string; name: string; marketplace: string; version: string; description: string; enabled: boolean; skills: number; commands: number; agents: number; hooks: boolean; mcp: boolean };
+export type AgentCli = { id: "claude" | "codex" | "copilot"; label: string; installed: boolean; install_url: string };
+export const claudePlugins = () => invoke<Plugin[]>("claude_plugins");
+export const agentClis = () => invoke<AgentCli[]>("agent_clis");
+export type AvailablePlugin = { id: string; name: string; marketplace: string; description: string; category: string; installed: boolean };
+export const pluginsAvailable = () => invoke<AvailablePlugin[]>("plugins_available");
+export const pluginSetEnabled = (id: string, on: boolean) => invoke<string>("plugin_set_enabled", { id, on });
+export const pluginInstall = (id: string) => invoke<string>("plugin_install", { id });

@@ -3,6 +3,25 @@ import { Logo } from "./Logo";
 
 const STEPS = ["Reading your Claude Code sessions", "Reading Copilot and Codex sessions", "Counting tokens and cost", "Working out what needs you"];
 
+export function BootScreen() {
+  const [elapsed, setElapsed] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => setElapsed((n) => n + 1), 1000);
+    return () => clearInterval(t);
+  }, []);
+  const step = Math.min(STEPS.length - 1, Math.floor(elapsed / 2));
+  return (
+    <div className="bootscreen" role="status" aria-live="polite">
+      <div className="bootscreen-mark">
+        <span className="bootscreen-ring" aria-hidden="true" />
+        <Logo size={72} />
+      </div>
+      <strong className="bootscreen-step">{STEPS[step]}…</strong>
+      <span className="bootscreen-hint">The first start reads your whole history, which can take a few seconds. After that it is instant.{elapsed >= 3 ? ` ${elapsed}s` : ""}</span>
+    </div>
+  );
+}
+
 export function PageSkeleton() {
   const [elapsed, setElapsed] = useState(0);
   useEffect(() => {

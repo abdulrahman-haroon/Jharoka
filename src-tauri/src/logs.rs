@@ -610,6 +610,10 @@ impl LogCache {
         self.files.keys().filter(|p| claude_subagent(p).is_some_and(|(_, parent)| parent == session)).cloned().collect()
     }
 
+    pub fn subagent_file(&self, session: &str, agent: &str) -> Option<PathBuf> {
+        self.files.keys().find(|p| claude_subagent(p).is_some_and(|(id, parent)| id == agent && parent == session)).cloned()
+    }
+
     pub fn agents(&self) -> Vec<&SubAgent> {
         self.files.values().flat_map(|f| f.data.agents.values()).collect()
     }

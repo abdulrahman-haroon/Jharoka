@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-voice-follow-clear"
+description = "Enables the voice_follow_clear command without any pre-configured scope."
+commands.allow = ["voice_follow_clear"]
+
+[[permission]]
+identifier = "deny-voice-follow-clear"
+description = "Denies the voice_follow_clear command without any pre-configured scope."
+commands.deny = ["voice_follow_clear"]

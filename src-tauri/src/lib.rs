@@ -1,26 +1,45 @@
 mod actions;
 mod alerts;
+mod assistant;
+mod audio;
 mod bakeoff;
 mod blueprint;
+mod browse;
 mod codex;
+mod context;
 mod copilot;
+mod download;
 mod events;
+mod explore;
+mod folders;
 mod github;
 mod hooks;
+mod images;
+mod intent;
 mod library;
 mod limits;
 mod logs;
 mod mutes;
+mod names;
+mod picker;
+mod plugins;
+mod piper;
+mod policy;
 mod pricing;
 mod projectfiles;
 mod push;
 mod recap;
 mod scan;
 mod settings;
+mod smart;
 mod sound;
+mod speech;
 mod starter;
 mod stats;
 mod transcript;
+mod tts;
+mod voice;
+mod workspace;
 
 use events::{AlertKind, LiveStore, State};
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
@@ -41,6 +60,20 @@ struct AppState {
     cache: Mutex<logs::LogCache>,
     live: LiveStore,
     replies: actions::Replies,
+    tasks: workspace::Tasks,
+    memory: Mutex<context::Memory>,
+    speech: speech::Speech,
+    tts: tts::Tts,
+    piper: piper::Piper,
+    voice: voice::Voice,
+    voice_keys: std::sync::mpsc::Sender<bool>,
+    voice_key: Mutex<Option<String>>,
+    folders: Mutex<Vec<folders::Folder>>,
+    folders_path: PathBuf,
+    follow: Mutex<Option<String>>,
+    project_roots: Mutex<Vec<String>>,
+    project_roots_path: PathBuf,
+    nav: Mutex<Option<assistant::Nav>>,
     /// Session states from the latest dashboard, so actions can refuse to touch running sessions.
     states: Mutex<HashMap<String, &'static str>>,
     /// Installed copy of the hook script that settings.json points at.
@@ -110,9 +143,10 @@ fn get_settings(state: TauriState<'_, AppState>) -> Result<settings::Settings, S
 }
 
 #[tauri::command]
-fn save_settings(state: TauriState<'_, AppState>, settings: settings::Settings) -> Result<settings::Settings, String> {
+fn save_settings(app: AppHandle, state: TauriState<'_, AppState>, settings: settings::Settings) -> Result<settings::Settings, String> {
     settings::save(&state.settings_path, &settings)?;
     *state.settings.lock().map_err(|e| e.to_string())? = settings.clone();
+    apply_voice_hotkey(&app)?;
     Ok(settings)
 }
 
@@ -419,6 +453,11 @@ fn on_alert(app: &AppHandle, alert: &events::Alert) {
     }
     // Already looking at the dashboard? Then it's seen, no badge.
     let looking = app.get_webview_window("main").is_some_and(|w| w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false));
+    if alert.kind == AlertKind::Done && !alert.session.is_empty() {
+        if let Ok(mut memory) = app.state::<AppState>().memory.lock() {
+            memory.record(&alert.project, &alert.session, Timestamp::now());
+        }
+    }
     if alert.kind == AlertKind::Done && !alert.session.is_empty() && !looking {
         if let Ok(mut u) = app.state::<AppState>().unchecked.lock() {
             u.insert(alert.session.clone());
@@ -433,6 +472,17 @@ fn on_alert(app: &AppHandle, alert: &events::Alert) {
     }
     if s.sound.wanted(alert.kind) {
         sound::play(alert.kind);
+    }
+    if s.speak.wanted(alert.kind) {
+        let state = app.state::<AppState>();
+        let result = (alert.kind == AlertKind::Done && !alert.session.is_empty())
+            .then(|| state.tasks.list().into_iter().find(|t| t.status == workspace::Status::Idle && t.session_id.as_deref() == Some(alert.session.as_str())))
+            .flatten()
+            .and_then(|t| state.tasks.reply_text(&t.id).ok().flatten().map(|text| tts::result_line(&t.project, &text, t.files.len())));
+        let repeat_ask = alert.kind == AlertKind::NeedsYou && !state.tts.may_ask_aloud();
+        if let Some(line) = result.or_else(|| tts::alert_line(alert)).filter(|_| !repeat_ask) {
+            state.tts.speak(&line, &s.speak, &state.piper);
+        }
     }
     if push::wanted(&s.push, alert) {
         let body = push::payload(&s.push, alert, &push_details(app, &alert.session, s.push.include_reply && alert.kind == AlertKind::Done));
@@ -800,6 +850,501 @@ fn dismiss_reply(state: TauriState<'_, AppState>, id: String) {
     state.replies.dismiss(&id);
 }
 
+const VOICE_MAX_HOLD: Duration = Duration::from_secs(audio::MAX_SECONDS as u64 + 2);
+
+fn ensure_voice_overlay(app: &AppHandle) -> Option<tauri::WebviewWindow> {
+    if let Some(existing) = app.get_webview_window("voice") {
+        return Some(existing);
+    }
+    tauri::WebviewWindowBuilder::new(app, "voice", tauri::WebviewUrl::App("index.html".into()))
+        .title("Jharoka voice")
+        .inner_size(440.0, 118.0)
+        .visible(false)
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .maximizable(false)
+        .minimizable(false)
+        .focused(false)
+        .focusable(false)
+        .build()
+        .map_err(|e| eprintln!("[agentpulse] voice indicator: {e}"))
+        .ok()
+}
+
+const VOICE_OVERLAY_WIDTH: f64 = 440.0;
+const VOICE_OVERLAY_HEIGHT: f64 = 118.0;
+
+fn place_voice_overlay(app: &AppHandle, height: f64) {
+    let Some(overlay) = app.get_webview_window("voice") else { return };
+    let Ok(Some(monitor)) = app.primary_monitor() else { return };
+    let scale = monitor.scale_factor();
+    let (origin, area) = (monitor.position(), monitor.size());
+    let (width, tall, margin) = ((VOICE_OVERLAY_WIDTH * scale) as i32, (height * scale) as i32, (96.0 * scale) as i32);
+    let _ = overlay.set_size(tauri::LogicalSize::new(VOICE_OVERLAY_WIDTH, height));
+    let _ = overlay.set_position(tauri::PhysicalPosition::new(origin.x + (area.width as i32 - width) / 2, origin.y + area.height as i32 - tall - margin));
+}
+
+pub(crate) fn show_voice_overlay(app: &AppHandle) {
+    let Some(overlay) = ensure_voice_overlay(app) else { return };
+    place_voice_overlay(app, VOICE_OVERLAY_HEIGHT);
+    let _ = overlay.show();
+}
+
+fn speak_view(app: &AppHandle, view: &voice::View) {
+    let state = app.state::<AppState>();
+    let Ok((speak, follow_up)) = state.settings.lock().map(|s| (s.speak.clone(), s.voice.follow_up && s.voice.enabled)) else { return };
+    if speak.enabled && speak.replies {
+        if let Some(line) = voice::spoken(view) {
+            state.tts.speak(&line, &speak, &state.piper);
+            if follow_up && view.phase == voice::Phase::Ready && view.confirm && !view.hold {
+                open_follow_up(app, view.seq);
+            }
+        }
+    }
+}
+
+/// After Jharoka asks a question out loud, the microphone opens once it has finished speaking,
+/// for one short answer. Never after a statement, at most twice in a row, and only when the
+/// question is still waiting.
+fn open_follow_up(app: &AppHandle, seq: u64) {
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        let state = handle.state::<AppState>();
+        std::thread::sleep(Duration::from_millis(300));
+        if !state.tts.wait_quiet(Duration::from_secs(20)) || state.voice.view().seq != seq || !state.voice.start_follow_up() {
+            return;
+        }
+        let focused = handle.get_webview_window("main").is_some_and(|w| w.is_focused().unwrap_or(false));
+        if state.voice.begin(true, focused, voice_live(&state), voice_auto_stop(&state)).is_ok() {
+            show_voice_overlay(&handle);
+        }
+    });
+}
+
+#[tauri::command]
+async fn tts_voices(app: AppHandle) -> Result<Vec<String>, String> {
+    blocking(app, |_| Ok(actions::installed_voices())).await
+}
+
+#[tauri::command]
+async fn tts_test(app: AppHandle, speak: settings::SpeakSettings) -> Result<(), String> {
+    settings::validate_speak(&speak)?;
+    blocking(app, move |state| state.tts.speak_checked("This is how Jharoka sounds.", &speak, &state.piper)).await
+}
+
+#[tauri::command]
+fn tts_status(state: TauriState<'_, AppState>) -> piper::Status {
+    state.piper.status()
+}
+
+#[tauri::command]
+async fn tts_install(state: TauriState<'_, AppState>, voice: String) -> Result<(), String> {
+    let piper = state.piper.clone();
+    piper.install(&voice).await
+}
+
+#[tauri::command]
+fn tts_remove(state: TauriState<'_, AppState>) -> Result<(), String> {
+    state.tts.stop();
+    state.piper.remove()
+}
+
+#[tauri::command]
+fn tts_stop(state: TauriState<'_, AppState>) {
+    state.tts.stop();
+}
+
+#[tauri::command]
+fn task_read_aloud(state: TauriState<'_, AppState>, id: String) -> Result<(), String> {
+    let text = state.tasks.reply_text(&id)?.ok_or("There is no reply to read yet.")?;
+    let speak = state.settings.lock().map_err(|e| e.to_string())?.speak.clone();
+    state.tts.speak(&tts::reply_excerpt(&text), &speak, &state.piper);
+    Ok(())
+}
+
+fn spawn_voice_worker(app: AppHandle, keys: std::sync::mpsc::Receiver<bool>) {
+    std::thread::spawn(move || {
+        let end = |state: &AppState| {
+            let (model, projects) = (state.settings.lock().map(|s| s.voice.model.clone()).unwrap_or_default(), assistant::project_names(state));
+            state.voice.set_recent(state.memory.lock().ok().and_then(|m| m.last(Timestamp::now()).map(|r| r.project.clone())));
+            state.voice.set_auto_start(state.settings.lock().is_ok_and(|s| s.voice.auto_start));
+            state.voice.end(state.speech.clone(), model, projects, assistant::callbacks(&app));
+        };
+        let (mut down, mut last) = (false, std::time::Instant::now());
+        loop {
+            let state = app.state::<AppState>();
+            match keys.recv_timeout(Duration::from_secs(1)) {
+                Ok(pressed) => {
+                    let repeat = pressed && down && last.elapsed() < Duration::from_secs(1);
+                    (down, last) = (pressed, std::time::Instant::now());
+                    if repeat {
+                        continue;
+                    }
+                    let toggle = state.settings.lock().is_ok_and(|s| s.voice.mode == "toggle");
+                    let listening = state.voice.listening_for().is_some();
+                    match (toggle, pressed, listening) {
+                        (false, true, _) | (true, true, false) => {
+                            state.tts.stop();
+                            state.voice.key_pressed();
+                            let focused = app.get_webview_window("main").is_some_and(|w| w.is_focused().unwrap_or(false));
+                            let live = voice_live(&state);
+                            let stop = if toggle { voice_auto_stop(&state) } else { None };
+                            let _ = state.voice.begin(toggle, focused, live, stop);
+                            show_voice_overlay(&app);
+                        }
+                        (false, false, _) | (true, true, true) => end(&state),
+                        (true, false, _) => {}
+                    }
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    if state.voice.listening_for().is_some_and(|held| held > VOICE_MAX_HOLD) {
+                        end(&state);
+                    }
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
+    });
+}
+
+fn apply_voice_hotkey(app: &AppHandle) -> Result<(), String> {
+    use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+    let state = app.state::<AppState>();
+    let wanted = state.settings.lock().map_err(|e| e.to_string())?.voice.clone();
+    let mut current = state.voice_key.lock().map_err(|e| e.to_string())?;
+    if let Some(old) = current.take() {
+        let _ = app.global_shortcut().unregister(old.as_str());
+    }
+    if !wanted.enabled {
+        state.voice.cancel();
+        return Ok(());
+    }
+    if [WIDGET_HOTKEY, JUMP_HOTKEY].iter().any(|k| k.eq_ignore_ascii_case(&wanted.hotkey)) {
+        return Err("That key combination is already used for another Jharoka shortcut.".into());
+    }
+    app.global_shortcut()
+        .on_shortcut(wanted.hotkey.as_str(), |app, _, event| {
+            let _ = app.state::<AppState>().voice_keys.send(event.state == ShortcutState::Pressed);
+        })
+        .map_err(|_| "Another program is already using that key combination.".to_string())?;
+    *current = Some(wanted.hotkey);
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        ensure_voice_overlay(&handle);
+    });
+    Ok(())
+}
+
+#[derive(serde::Serialize)]
+struct VoiceStatus {
+    #[serde(flatten)]
+    speech: speech::Status,
+    hotkey_active: bool,
+}
+
+#[tauri::command]
+fn voice_status(state: TauriState<'_, AppState>) -> VoiceStatus {
+    VoiceStatus { speech: state.speech.status(), hotkey_active: state.voice_key.lock().is_ok_and(|k| k.is_some()) }
+}
+
+/// Downloads the speech engine and the chosen model after the user clicks. Both are checked
+/// against checksums pinned in the app before they are used.
+#[tauri::command]
+async fn voice_install(state: TauriState<'_, AppState>, model: String) -> Result<(), String> {
+    let speech = state.speech.clone();
+    speech.install(&model).await
+}
+
+#[tauri::command]
+fn voice_remove(state: TauriState<'_, AppState>) -> Result<(), String> {
+    state.speech.remove_models()
+}
+
+#[tauri::command]
+fn voice_state(app: AppHandle) -> voice::View {
+    app.try_state::<AppState>().map_or_else(voice::idle, |state| state.voice.view())
+}
+
+/// The on-screen "hold to talk" button: the same path as the hotkey, so it can be tried without it.
+#[tauri::command]
+fn voice_hold(state: TauriState<'_, AppState>, down: bool) -> Result<(), String> {
+    if !state.settings.lock().is_ok_and(|s| s.voice.enabled) {
+        return Err("Turn voice input on in Settings first.".into());
+    }
+    state.voice_keys.send(down).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn open_microphone_settings() -> Result<(), String> {
+    actions::open_microphone_settings()
+}
+
+#[tauri::command]
+fn voice_context(state: TauriState<'_, AppState>, project: Option<String>, local: bool) {
+    state.voice.set_context(project, local);
+}
+
+#[tauri::command]
+fn voice_dictation(state: TauriState<'_, AppState>, on: bool) {
+    state.voice.set_dictation(on);
+}
+
+#[tauri::command]
+fn voice_clear(app: AppHandle) {
+    if let Some(state) = app.try_state::<AppState>() {
+        state.voice.cancel();
+        state.tts.stop();
+    }
+}
+
+fn notify_task_waiting(app: &AppHandle, project: &str, pending: &workspace::Pending) {
+    let detail: String = pending.detail.lines().next().unwrap_or("").chars().take(120).collect();
+    let by_voice = pending.voice_ok && app.state::<AppState>().follow.lock().is_ok_and(|f| f.as_deref() == Some(project));
+    let title = if pending.kind == "question" { format!("{project}: Claude has a question") } else if by_voice { format!("{project}: your OK is needed (say allow or deny)") } else { format!("{project}: your OK is needed") };
+    let alert = events::Alert {
+        kind: AlertKind::NeedsYou,
+        project: project.to_string(),
+        title,
+        body: format!("{}: {detail}", pending.summary),
+        session: String::new(),
+        took_secs: None,
+    };
+    on_alert(app, &alert);
+    if app.state::<AppState>().follow.lock().is_ok_and(|f| f.as_deref() == Some(project)) {
+        show_voice_overlay(app);
+        if by_voice {
+            open_answer(app, true);
+        }
+    }
+}
+
+/// The live preview of the words heard so far, or nothing when no speech model is installed.
+fn voice_live(state: &AppState) -> Option<voice::Live> {
+    let small = state.speech.has_model("preview");
+    (small || state.speech.has_model("fast")).then(|| {
+        let (speech, projects) = (state.speech.clone(), assistant::project_names(state));
+        Arc::new(move |samples: &[i16]| {
+            let text = speech.transcribe(if small { "preview" } else { "fast" }, samples, &projects).ok().map(|t| intent::clean_transcript(&t));
+            if !small {
+                std::thread::sleep(Duration::from_millis(600));
+            }
+            text
+        }) as voice::Live
+    })
+}
+
+/// Ends a recording by itself after a pause, only when the owner turned that on.
+fn voice_auto_stop(state: &AppState) -> Option<voice::Stop> {
+    state.settings.lock().is_ok_and(|s| s.voice.auto_end).then(|| {
+        let keys = state.voice_keys.clone();
+        Arc::new(move || {
+            let _ = keys.send(true);
+            let _ = keys.send(false);
+        }) as voice::Stop
+    })
+}
+
+/// After the "needs your OK" line has been spoken, the microphone opens once for "allow" or "deny".
+pub(crate) fn open_answer(app: &AppHandle, needs_speech: bool) {
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        let state = handle.state::<AppState>();
+        let Ok((speak, follow_up)) = state.settings.lock().map(|s| (s.speak.enabled, s.voice.follow_up && s.voice.enabled)) else { return };
+        if !follow_up || (needs_speech && !speak) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(700));
+        if !state.tts.wait_quiet(Duration::from_secs(20)) || !assistant::still_asked(&handle, needs_speech) || !state.voice.arm_answer() {
+            return;
+        }
+        let focused = handle.get_webview_window("main").is_some_and(|w| w.is_focused().unwrap_or(false));
+        if state.voice.begin(true, focused, voice_live(&state), voice_auto_stop(&state)).is_ok() {
+            show_voice_overlay(&handle);
+        }
+    });
+}
+
+/// Starts a Claude Code task in a project's folder. The UI sends the project name and the task;
+/// the folder comes from our log index, never from the UI.
+#[tauri::command]
+async fn task_start(app: AppHandle, project: String, prompt: String, resume: Option<String>, model: Option<String>, effort: Option<String>, images: Vec<images::Attachment>) -> Result<String, String> {
+    let handle = app.clone();
+    blocking(app, move |s| assistant::start_task(&handle, s, &project, &prompt, resume.as_deref().map(|r| (r, false)), model.as_deref().filter(|m| !m.is_empty()), effort.as_deref().filter(|e| !e.is_empty()), &images::check(images)?)).await
+}
+
+#[tauri::command]
+async fn task_set_model(app: AppHandle, id: String, model: String) -> Result<(), String> {
+    blocking(app, move |s| s.tasks.set_model(&id, &model)).await
+}
+
+fn pick_folder(app: &AppHandle, title: &str) -> Option<PathBuf> {
+    use tauri_plugin_dialog::DialogExt;
+    app.dialog().file().set_title(title).blocking_pick_folder().and_then(|p| p.into_path().ok())
+}
+
+fn remember_folder(state: &AppState, dir: PathBuf) -> Result<folders::Folder, String> {
+    let name = logs::project_name(&dir.to_string_lossy());
+    let same = |a: &str, b: &str| a.trim_end_matches(['/', '\\']).eq_ignore_ascii_case(b.trim_end_matches(['/', '\\']));
+    if logged_folder(state, &name)?.is_some_and(|known| !same(&known, &dir.to_string_lossy())) {
+        return Err(format!("A different project named {name} already exists."));
+    }
+    let mut list = state.folders.lock().map_err(|e| e.to_string())?;
+    let mut next = list.clone();
+    let added = folders::add(&mut next, dir)?;
+    folders::save(&state.folders_path, &next)?;
+    *list = next;
+    Ok(added)
+}
+
+#[tauri::command]
+fn workspace_folders(state: TauriState<'_, AppState>) -> Vec<folders::Folder> {
+    state.folders.lock().map(|f| f.clone()).unwrap_or_default()
+}
+
+/// Lets the user pick a project folder in the system dialog. Nothing is returned when they cancel.
+#[tauri::command]
+async fn workspace_add_folder(app: AppHandle) -> Result<Option<folders::Folder>, String> {
+    let handle = app.clone();
+    blocking(app, move |s| {
+        let Some(picked) = pick_folder(&handle, "Choose a project folder") else { return Ok(None) };
+        let dir = starter::existing_dir(&picked.to_string_lossy())?;
+        remember_folder(s, dir).map(Some)
+    })
+    .await
+}
+
+/// Clones a GitHub repository into a folder the user picks, then lists it as a project. Only
+/// https://github.com addresses are accepted; the address is rebuilt from validated parts.
+#[tauri::command]
+async fn workspace_clone(app: AppHandle, repo: String) -> Result<Option<folders::Folder>, String> {
+    let (url, name) = folders::parse_repo(&repo)?;
+    let handle = app.clone();
+    blocking(app, move |s| {
+        if project_folder(s, &name)?.is_some() {
+            return Err(format!("A project named {name} already exists."));
+        }
+        let Some(parent) = pick_folder(&handle, "Choose where to clone into") else { return Ok(None) };
+        let target = starter::existing_dir(&parent.to_string_lossy())?.join(&name);
+        if target.exists() {
+            return Err(format!("{} already exists.", target.display()));
+        }
+        actions::clone_repo(&url, &target)?;
+        remember_folder(s, starter::existing_dir(&target.to_string_lossy())?).map(Some)
+    })
+    .await
+}
+
+/// Takes a folder off the project list. The folder itself is never touched.
+#[tauri::command]
+fn workspace_forget_folder(state: TauriState<'_, AppState>, name: String) -> Result<(), String> {
+    let mut list = state.folders.lock().map_err(|e| e.to_string())?;
+    let mut next = list.clone();
+    if !folders::remove(&mut next, &name) {
+        return Err("That folder isn't on the list.".into());
+    }
+    folders::save(&state.folders_path, &next)?;
+    *list = next;
+    Ok(())
+}
+
+#[tauri::command]
+fn task_list(state: TauriState<'_, AppState>) -> Vec<workspace::Task> {
+    state.tasks.list()
+}
+
+#[tauri::command]
+async fn task_send(app: AppHandle, id: String, message: String, images: Vec<images::Attachment>) -> Result<(), String> {
+    blocking(app, move |s| s.tasks.send(&id, &message, &images::check(images)?)).await
+}
+
+/// Answers one permission request of a task. Only a request the task is waiting on can be answered.
+#[tauri::command]
+async fn task_decide(app: AppHandle, id: String, request_id: String, allow: bool) -> Result<(), String> {
+    blocking(app, move |s| {
+        s.tasks.decide(&id, &request_id, allow)?;
+        s.voice.cancel_answer();
+        s.tts.stop();
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+fn claude_plugins(state: TauriState<'_, AppState>) -> Vec<plugins::Plugin> {
+    plugins::list(&state.claude_dir)
+}
+
+#[tauri::command]
+fn plugins_available(state: TauriState<'_, AppState>) -> Vec<plugins::Available> {
+    plugins::available(&state.claude_dir)
+}
+
+#[tauri::command]
+async fn plugin_set_enabled(app: AppHandle, id: String, on: bool) -> Result<String, String> {
+    blocking(app, move |s| {
+        if !plugins::list(&s.claude_dir).iter().any(|p| p.id == id) {
+            return Err("That plugin isn't installed.".into());
+        }
+        actions::plugin_cli(if on { "enable" } else { "disable" }, &id)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn plugin_install(app: AppHandle, id: String) -> Result<String, String> {
+    blocking(app, move |s| {
+        if !plugins::available(&s.claude_dir).iter().any(|p| p.id == id && !p.installed) {
+            return Err("That plugin isn't offered by a marketplace Claude Code knows, or is already installed.".into());
+        }
+        actions::plugin_cli("install", &id)
+    })
+    .await
+}
+
+#[tauri::command]
+fn agent_clis() -> Vec<actions::AgentCli> {
+    actions::agent_clis()
+}
+
+#[tauri::command]
+async fn task_allow_all(app: AppHandle, id: String) -> Result<(), String> {
+    blocking(app, move |s| {
+        s.tasks.allow_all(&id)?;
+        s.voice.cancel_answer();
+        s.tts.stop();
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn task_answer(app: AppHandle, id: String, request_id: String, answers: HashMap<String, String>) -> Result<(), String> {
+    blocking(app, move |s| {
+        s.tasks.answer(&id, &request_id, &answers)?;
+        s.voice.cancel_answer();
+        s.tts.stop();
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn task_stop(app: AppHandle, id: String) -> Result<(), String> {
+    blocking(app, move |s| {
+        s.tasks.stop(&id)
+    })
+    .await
+}
+
+#[tauri::command]
+fn task_dismiss(state: TauriState<'_, AppState>, id: String) -> Result<(), String> {
+    state.tasks.dismiss(&id)
+}
+
 /// Everything the UI shows, computed from logs (cached, incremental) and live hook state.
 #[tauri::command]
 async fn dashboard(app: AppHandle) -> Result<stats::Dashboard, String> {
@@ -854,6 +1399,7 @@ fn build_dashboard(state: &AppState) -> Result<stats::Dashboard, String> {
     let muted = state.mutes.lock().map_err(|e| e.to_string())?;
     let stopped = state.stopped.lock().map_err(|e| e.to_string())?;
     let meta = cache.meta();
+    let in_app: HashSet<String> = state.tasks.list().into_iter().filter(|t| matches!(t.status, workspace::Status::Working | workspace::Status::Waiting)).filter_map(|t| t.session_id).collect();
     for v in &mut d.sessions {
         v.background = background.get(v.id.as_str()).copied().unwrap_or(0);
         let session = live.get(&v.id).filter(|_| v.entrypoint == "cli");
@@ -865,6 +1411,8 @@ fn build_dashboard(state: &AppState) -> Result<stats::Dashboard, String> {
         if busy && stopped_at.is_some_and(|at| v.last_active.parse::<Timestamp>().is_ok_and(|t| t <= at + jiff::SignedDuration::from_secs(5))) {
             v.closed = Some("stopped");
         } else if busy && (agent_alive == Some(false) || (agent_alive.is_none() && window_open == Some(false))) {
+            v.closed = Some("closed");
+        } else if busy && v.entrypoint == "sdk-cli" && !in_app.contains(&v.id) {
             v.closed = Some("closed");
         } else if busy && v.provider == logs::Provider::Claude && agent_alive.is_none() && window_open.is_none() && v.last_active.parse::<Timestamp>().is_ok_and(|t| stats::quiet_too_long(t, now.timestamp(), v.background)) {
             v.closed = Some("quiet");
@@ -961,6 +1509,10 @@ fn start_project(answers: starter::Answers, folder: String, agent: actions::Star
 }
 
 fn project_folder(state: &AppState, project: &str) -> Result<Option<String>, String> {
+    Ok(assistant::folder_of(state, project))
+}
+
+fn logged_folder(state: &AppState, project: &str) -> Result<Option<String>, String> {
     let cache = state.cache.lock().map_err(|e| e.to_string())?;
     Ok(cache
         .meta()
@@ -1251,6 +1803,39 @@ async fn read_session(app: AppHandle, id: String) -> Result<Transcript, String> 
         let hidden = messages.len().saturating_sub(MAX_SHOWN_MESSAGES);
         messages.drain(..hidden);
         Ok(Transcript { messages, hidden })
+    })
+    .await
+}
+
+#[derive(serde::Serialize)]
+struct Thread {
+    messages: Vec<transcript::Entry>,
+    hidden: usize,
+}
+
+/// The conversation with the agent's tool calls as one-line steps, for the project page's thread.
+#[tauri::command]
+async fn read_session_thread(app: AppHandle, id: String) -> Result<Thread, String> {
+    blocking(app, move |state| {
+        let mut messages = match session_files(state)?.get(&id) {
+            Some(files) => transcript::read_thread(files),
+            None => messages_of(state, None, &id).into_iter().map(|m| transcript::Entry { role: m.role, text: m.text, at: m.at, steps: Vec::new() }).collect(),
+        };
+        let hidden = messages.len().saturating_sub(MAX_SHOWN_MESSAGES);
+        messages.drain(..hidden);
+        Ok(Thread { messages, hidden })
+    })
+    .await
+}
+
+#[tauri::command]
+async fn read_agent_thread(app: AppHandle, session: String, agent: String) -> Result<Thread, String> {
+    blocking(app, move |state| {
+        let path = state.cache.lock().map_err(|e| e.to_string())?.subagent_file(&session, &agent).ok_or("That agent's log was not found")?;
+        let mut messages = transcript::read_agent_thread(&path);
+        let hidden = messages.len().saturating_sub(MAX_SHOWN_MESSAGES);
+        messages.drain(..hidden);
+        Ok(Thread { messages, hidden })
     })
     .await
 }
@@ -1550,37 +2135,45 @@ fn show_main(app: &AppHandle) {
     }
 }
 
-fn rect_cover(cx: f32, cy: f32, x0: f32, y0: f32, x1: f32, y1: f32, r: f32) -> f32 {
-    let (hx, hy) = ((x1 - x0) / 2.0, (y1 - y0) / 2.0);
-    let (qx, qy) = ((cx - (x0 + hx)).abs() - hx + r, (cy - (y0 + hy)).abs() - hy + r);
-    let sd = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - r;
-    (0.5 - sd).clamp(0.0, 1.0)
+const LENS_HALF_WIDTH: f32 = 13.0;
+const LENS_HALF_HEIGHT: f32 = 8.4;
+const LENS_STROKE: f32 = 2.6;
+const IRIS_RADIUS: f32 = 5.6;
+const IRIS_STROKE: f32 = 1.8;
+const CORE_RADIUS: f32 = 3.2;
+
+fn lens_cover(x: f32, y: f32) -> f32 {
+    let radius = (LENS_HALF_WIDTH.powi(2) + LENS_HALF_HEIGHT.powi(2)) / (2.0 * LENS_HALF_HEIGHT);
+    let offset = radius - LENS_HALF_HEIGHT;
+    let inside = (radius - (x - 16.0).hypot(y - 16.0 - offset)).min(radius - (x - 16.0).hypot(y - 16.0 + offset));
+    (inside + 0.5).clamp(0.0, 1.0) * (LENS_STROKE + 0.5 - inside).clamp(0.0, 1.0)
 }
 
 fn tray_icon(light: [u8; 3], badge: bool) -> Image<'static> {
     const N: usize = 32;
-    const BG: [u8; 3] = [0x15, 0x1a, 0x23];
-    const PAPER: [u8; 3] = [0xee, 0xf2, 0xf7];
-    const QUIET_PANE: [u8; 3] = [0x9a, 0x97, 0x90];
-    const DOT: [u8; 3] = [0x34, 0xd3, 0x99];
+    const BG: [f32; 3] = [11.0, 23.0, 23.0];
+    const LINE: [f32; 3] = [94.0, 234.0, 212.0];
+    const DOT: [f32; 3] = [52.0, 211.0, 153.0];
     const DOT_AT: (f32, f32) = (25.5, 6.5);
     let mut px = Vec::with_capacity(N * N * 4);
     for y in 0..N {
         for x in 0..N {
             let (cx, cy) = (x as f32 + 0.5, y as f32 + 0.5);
-            let tile = rect_cover(cx, cy, 0.0, 0.0, 32.0, 32.0, 8.0);
-            let window = rect_cover(cx, cy, 4.0, 8.0, 23.0, 24.0, 3.0).max(rect_cover(cx, cy, 3.0, 26.0, 29.0, 28.5, 1.2));
-            let status = rect_cover(cx, cy, 6.5, 10.5, 12.5, 21.5, 1.2);
-            let quiet = rect_cover(cx, cy, 14.5, 10.5, 20.5, 15.5, 1.2).max(rect_cover(cx, cy, 14.5, 16.5, 20.5, 21.5, 1.2));
+            let d_centre = (cx - 16.0).hypot(cy - 16.0);
+            let disc = (16.0 - d_centre).clamp(0.0, 1.0);
+            let lens = lens_cover(cx, cy);
+            let iris = (IRIS_STROKE / 2.0 + 0.5 - (d_centre - IRIS_RADIUS).abs()).clamp(0.0, 1.0) * (1.0 - lens);
+            let core = (CORE_RADIUS + 0.5 - d_centre).clamp(0.0, 1.0);
             let d = (cx - DOT_AT.0).hypot(cy - DOT_AT.1);
             let (dot, gap) = if badge { ((5.5 - d).clamp(0.0, 1.0), (7.5 - d).clamp(0.0, 1.0)) } else { (0.0, 0.0) };
             let c = |i: usize| {
-                let base = BG[i] as f32 * (1.0 - window) + PAPER[i] as f32 * window;
-                let base = base * (1.0 - quiet) + QUIET_PANE[i] as f32 * quiet;
-                let base = base * (1.0 - status) + light[i] as f32 * status;
-                (base * (1.0 - dot) + DOT[i] as f32 * dot) as u8
+                let mut v = BG[i];
+                v = v * (1.0 - lens) + LINE[i] * lens;
+                v = v * (1.0 - iris) + LINE[i] * iris;
+                v = v * (1.0 - core) + light[i] as f32 * core;
+                (v * (1.0 - dot) + DOT[i] * dot) as u8
             };
-            px.extend_from_slice(&[c(0), c(1), c(2), ((tile * (1.0 - gap)).max(dot) * 255.0) as u8]);
+            px.extend_from_slice(&[c(0), c(1), c(2), ((disc * (1.0 - gap)).max(dot) * 255.0) as u8]);
         }
     }
     Image::new_owned(px, N as u32, N as u32)
@@ -1702,7 +2295,10 @@ fn spawn_monitor(app: AppHandle) {
                         u.len()
                     })
                     .unwrap_or(0);
-                let look = tray_status(&live, &logs, &agents, unchecked);
+                let mut look = tray_status(&live, &logs, &agents, unchecked);
+                if app.state::<AppState>().voice.listening_for().is_some() {
+                    look.1 = format!("Microphone is on. {}", look.1);
+                }
                 let main = app.get_webview_window("main");
                 let visible = main.as_ref().is_some_and(|w| w.is_visible().unwrap_or(false));
                 let now_shown = (look, visible);
@@ -1732,6 +2328,7 @@ pub fn run() {
         // Must be first: a second launch just focuses the running instance.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(
@@ -1769,6 +2366,8 @@ pub fn run() {
             decide_permission,
             session_history,
             read_session,
+            read_session_thread,
+            read_agent_thread,
             last_reply,
             search_conversations,
             handoff,
@@ -1801,11 +2400,66 @@ pub fn run() {
             shortcuts,
             send_reply,
             cancel_reply,
-            dismiss_reply
+            dismiss_reply,
+            task_start,
+            task_list,
+            task_send,
+            task_decide,
+            task_allow_all,
+            claude_plugins,
+            plugins_available,
+            plugin_set_enabled,
+            plugin_install,
+            agent_clis,
+            task_answer,
+            task_set_model,
+            task_stop,
+            task_dismiss,
+            voice_status,
+            voice_install,
+            voice_remove,
+            voice_state,
+            voice_hold,
+            voice_context,
+            voice_dictation,
+            voice_clear,
+            assistant::voice_follow,
+            assistant::voice_follow_decide,
+            assistant::voice_follow_allow_all,
+            assistant::voice_follow_clear,
+            open_microphone_settings,
+            assistant::voice_confirm,
+            assistant::voice_pick,
+            assistant::voice_submit_text,
+            assistant::voice_overlay_height,
+            assistant::take_nav,
+            tts_voices,
+            tts_test,
+            tts_stop,
+            tts_status,
+            tts_install,
+            tts_remove,
+            task_read_aloud,
+            assistant::workspace_projects,
+            assistant::workspace_roots,
+            assistant::workspace_add_root,
+            assistant::workspace_remove_root,
+            assistant::project_tree,
+            assistant::project_find,
+            assistant::project_file,
+            assistant::task_changes,
+            assistant::project_branch,
+            workspace_folders,
+            workspace_add_folder,
+            workspace_clone,
+            workspace_forget_folder
         ])
         .setup(|app| {
             let home = app.path().home_dir()?;
-            let data = app.path().app_local_data_dir()?;
+            let data = match std::env::var_os("AGENTPULSE_DATA_DIR").filter(|_| cfg!(debug_assertions)) {
+                Some(dir) => PathBuf::from(dir),
+                None => app.path().app_local_data_dir()?,
+            };
             let live: LiveStore = Arc::new(Mutex::new(HashMap::new()));
             let approvals: events::Approvals = Arc::new(Mutex::new(HashMap::new()));
             // Answers left from a previous run have no hook waiting for them.
@@ -1825,6 +2479,7 @@ pub fn run() {
                 }
             }
             let widget_flag = data.join("widget-visible");
+            let (voice_keys, voice_keys_rx) = std::sync::mpsc::channel::<bool>();
             let mutes_path = data.join("mutes.json");
             app.manage(AppState {
                 mutes: Mutex::new(mutes::load(&mutes_path)),
@@ -1834,6 +2489,29 @@ pub fn run() {
                 cache: Mutex::new(logs::LogCache::default()),
                 live: live.clone(),
                 replies: actions::Replies::default(),
+                memory: Mutex::new(context::Memory::default()),
+                tasks: {
+                    let tasks = workspace::Tasks::default();
+                    let exited = live.clone();
+                    tasks.set_on_exit(Arc::new(move |session| {
+                        if let Ok(mut store) = exited.lock() {
+                            events::mark_exited(&mut store, session, Timestamp::now());
+                        }
+                    }));
+                    tasks
+                },
+                speech: speech::Speech::new(data.join("voice")),
+                tts: tts::Tts::default(),
+                piper: piper::Piper::new(data.join("tts")),
+                voice: voice::Voice::default(),
+                voice_keys,
+                voice_key: Mutex::new(None),
+                folders: Mutex::new(folders::load(&data.join("folders.json"))),
+                folders_path: data.join("folders.json"),
+                follow: Mutex::new(None),
+                project_roots: Mutex::new(folders::load_roots(&data.join("project-roots.json"))),
+                project_roots_path: data.join("project-roots.json"),
+                nav: Mutex::new(None),
                 states: Mutex::new(HashMap::new()),
                 script_path,
                 claude_limits_path: data.join("claude-limits.json"),
@@ -1913,6 +2591,10 @@ pub fn run() {
 
             let events_file = data.join("events.jsonl");
             events::spawn_watcher(app.handle().clone(), events_file, live, approvals, on_alert);
+            spawn_voice_worker(app.handle().clone(), voice_keys_rx);
+            if let Err(e) = apply_voice_hotkey(app.handle()) {
+                eprintln!("[agentpulse] voice hotkey: {e}");
+            }
             spawn_monitor(app.handle().clone());
             spawn_github_refresher(app.handle().clone());
             spawn_keeper(app.handle().clone());
@@ -1936,8 +2618,13 @@ pub fn run() {
             }
             _ => {}
         })
-        .run(tauri::generate_context!())
-        .expect("error while running AgentPulse");
+        .build(tauri::generate_context!())
+        .expect("error while building AgentPulse")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                app.state::<AppState>().tasks.stop_all();
+            }
+        });
 }
 
 #[cfg(test)]
@@ -1945,24 +2632,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tray_icon_is_a_window_with_a_status_pane() {
+    fn tray_icon_is_a_round_lens_with_the_status_as_its_pupil() {
         let px = tray_icon(WORKING, false).rgba().to_vec();
         let at = |x: usize, y: usize| &px[(y * 32 + x) * 4..(y * 32 + x) * 4 + 4];
-        assert_eq!(at(0, 0)[3], 0); // rounded corner is transparent
-        assert_eq!(at(16, 2)[3], 255); // inside the square
-        assert_eq!(&at(9, 16)[..3], &WORKING); // the status pane
-        assert_eq!(&at(17, 13)[..3], &[0x9a, 0x97, 0x90]); // a quiet pane
-        assert_eq!(&at(16, 27)[..3], &[0xee, 0xf2, 0xf7]); // the ledge
-        assert_eq!(&at(25, 6)[..3], &[0x15, 0x1a, 0x23]); // no badge: plain tile there
+        assert_eq!(at(0, 0)[3], 0);
+        assert_eq!(at(16, 2)[3], 255);
+        assert_eq!(&at(16, 16)[..3], &WORKING);
+        let line = (0..32).flat_map(|y| (0..32).map(move |x| (x, y))).filter(|&(x, y)| matches!(at(x, y), [r, g, b, 255] if (*r as i32 - 94).abs() < 12 && (*g as i32 - 234).abs() < 12 && (*b as i32 - 212).abs() < 12)).count();
+        assert!(line > 40, "the lens and iris are drawn: {line}");
+        assert_eq!(&at(25, 6)[..3], &[11, 23, 23]);
+    }
+
+    #[test]
+    fn each_status_colours_only_the_core() {
+        for light in [QUIET, WORKING, NEEDS_YOU] {
+            let px = tray_icon(light, false).rgba().to_vec();
+            assert_eq!(&px[(16 * 32 + 16) * 4..(16 * 32 + 16) * 4 + 3], &light);
+        }
+        assert_ne!(tray_icon(QUIET, false).rgba(), tray_icon(NEEDS_YOU, false).rgba());
     }
 
     #[test]
     fn unchecked_badge_is_a_green_dot_cut_into_the_corner() {
         let px = tray_icon(QUIET, true).rgba().to_vec();
         let at = |x: usize, y: usize| &px[(y * 32 + x) * 4..(y * 32 + x) * 4 + 4];
-        assert_eq!(at(25, 6), &[0x34, 0xd3, 0x99, 255]); // the dot
-        assert_eq!(at(19, 6)[3], 0); // transparent gap between dot and tile
-        assert_eq!(&at(9, 16)[..3], &QUIET); // the status pane is untouched
+        assert_eq!(at(25, 6), &[0x34, 0xd3, 0x99, 255]);
+        assert_eq!(at(19, 6)[3], 0);
+        assert_eq!(&at(16, 16)[..3], &QUIET);
     }
 
     #[test]

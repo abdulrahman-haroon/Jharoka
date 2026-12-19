@@ -31,9 +31,9 @@ export function HomeView({ data, onNavigate, onOpenSession }: { data: Dashboard;
     <div className="home">
       <section className="card home-status">
         <div className="home-status-copy">
-          <span className="home-eyebrow"><PulseIcon size={14} /> Your workspace</span>
+          <span className="home-eyebrow"><PulseIcon size={14} /> Your agents</span>
           <h2>{needs ? `${needs} ${needs === 1 ? "session needs" : "sessions need"} your attention` : data.working ? `${data.working} ${data.working === 1 ? "session is" : "sessions are"} working` : "Everything is quiet"}</h2>
-          <p>Keep an eye on your agents and pick up where you left off.</p>
+          <p>Every agent on this computer, not only the ones started here.</p>
           <button type="button" className="primary" onClick={() => onNavigate("live")}>Open live view <span aria-hidden="true">→</span></button>
         </div>
         <div className="home-metrics">

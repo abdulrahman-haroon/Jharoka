@@ -4,10 +4,27 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Jharoka</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="stylesheet" href="/splash.css" />
   </head>
 
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div class="splash" role="status" aria-label="Jharoka is starting">
+        <div class="splash-mark">
+          <span class="splash-ring"></span>
+          <svg viewBox="0 0 512 512" aria-hidden="true">
+            <defs>
+              <radialGradient id="sd" cx="256" cy="120" r="420" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#143532" /><stop offset="0.55" stop-color="#0b1717" /><stop offset="1" stop-color="#060a0b" /></radialGradient>
+              <linearGradient id="sg" x1="0" y1="96" x2="0" y2="416" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#b4fbef" /><stop offset="0.5" stop-color="#5eead4" /><stop offset="1" stop-color="#22c3ae" /></linearGradient>
+            </defs>
+            <circle cx="256" cy="256" r="244" fill="url(#sd)" />
+            <g transform="translate(256 256) scale(1.04) translate(-256 -256)" fill="none" stroke="url(#sg)" stroke-width="40" stroke-linecap="round" stroke-linejoin="round"><path d="M84 256 A192.55 192.55 0 0 1 428 256 A192.55 192.55 0 0 1 84 256 Z" /><path d="M256 204 V308 M204 232 V280 M308 232 V280" /></g>
+          </svg>
+        </div>
+        <p class="splash-name">Jharoka</p>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

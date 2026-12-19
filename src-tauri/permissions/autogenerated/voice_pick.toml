@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-voice-pick"
+description = "Enables the voice_pick command without any pre-configured scope."
+commands.allow = ["voice_pick"]
+
+[[permission]]
+identifier = "deny-voice-pick"
+description = "Denies the voice_pick command without any pre-configured scope."
+commands.deny = ["voice_pick"]

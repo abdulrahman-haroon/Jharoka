@@ -47,7 +47,7 @@ jobs:
         run: npm run build
 
       - name: Graph layout and forecast tests
-        run: node scripts/test-graph-layout.mjs && node scripts/test-forecast.mjs && node scripts/test-blueprint-layout.mjs && node scripts/test-analytics.mjs && node scripts/test-github-stats.mjs
+        run: node scripts/test-graph-layout.mjs && node scripts/test-forecast.mjs && node scripts/test-blueprint-layout.mjs && node scripts/test-analytics.mjs && node scripts/test-github-stats.mjs && node scripts/test-markdown.mjs
 
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch
         with:
@@ -60,9 +60,8 @@ jobs:
       - name: Rust tests
         run: cargo test --manifest-path src-tauri/Cargo.toml
 
-      - uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e # v2.90.10
-        with:
-          tool: cargo-audit
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked --force
 
       - name: Audit Rust dependencies
         run: cargo audit --file src-tauri/Cargo.lock
