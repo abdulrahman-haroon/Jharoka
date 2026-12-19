@@ -49,28 +49,82 @@ fn resolve(path: &Path) -> Option<PathBuf> {
     }
 }
 
+const DELETING: [&str; 10] = ["rm", "rmdir", "rd", "del", "erase", "unlink", "shred", "remove-item", "ri", "format"];
+const SHELLS: [&str; 7] = ["bash", "sh", "zsh", "pwsh", "powershell", "cmd", "eval"];
+const PREFIXES: [&str; 8] = ["sudo", "xargs", "time", "command", "exec", "nohup", "env", "nice"];
+
+/// The commands of a shell line, one list of lowercase words each. Heredoc bodies and quoted text are
+/// data (a script being written, a message) and are left out, except after a shell that would run
+/// them (`bash -c "..."`).
+fn segments(command: &str) -> Vec<Vec<String>> {
+    let mut kept = String::new();
+    let mut end: Option<String> = None;
+    for line in command.lines() {
+        if let Some(delim) = &end {
+            if line.trim() == delim {
+                end = None;
+            }
+            continue;
+        }
+        kept.push_str(line);
+        kept.push('\n');
+        if let Some(i) = line.find("<<") {
+            let rest = line[i + 2..].trim_start_matches('-').trim_start();
+            let delim: String = rest.trim_start_matches(['\'', '"']).chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+            if !delim.is_empty() {
+                end = Some(delim);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    let (mut text, mut quoted, mut quote) = (String::new(), String::new(), None::<char>);
+    let flush = |text: &mut String, quoted: &mut String, out: &mut Vec<Vec<String>>| {
+        let mut words: Vec<String> = text.split_whitespace().map(|w| w.trim_matches(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/' | '\\' | '=' | ':' | '+'))).to_ascii_lowercase()).filter(|w| !w.is_empty()).collect();
+        while words.first().is_some_and(|w| w.contains('=') || PREFIXES.contains(&w.as_str())) {
+            words.remove(0);
+        }
+        if let Some(head) = words.first_mut() {
+            *head = head.rsplit(['/', '\\']).next().unwrap_or("").trim_end_matches(".exe").to_string();
+            if SHELLS.contains(&head.as_str()) {
+                words.extend(quoted.to_ascii_lowercase().split(|c: char| !(c.is_ascii_alphanumeric() || c == '-')).filter(|w| !w.is_empty()).map(String::from));
+            }
+            out.push(std::mem::take(&mut words));
+        }
+        text.clear();
+        quoted.clear();
+    };
+    for c in kept.chars() {
+        match quote {
+            Some(q) if c == q => quote = None,
+            Some(_) => quoted.push(c),
+            None if c == '\'' || c == '"' => quote = Some(c),
+            None if matches!(c, ';' | '|' | '&' | '\n' | '(' | ')' | '`') => flush(&mut text, &mut quoted, &mut out),
+            None => text.push(c),
+        }
+    }
+    flush(&mut text, &mut quoted, &mut out);
+    out
+}
+
+fn deleting(words: &[String]) -> bool {
+    let has = |w: &str| words.iter().any(|x| x == w);
+    words.first().is_some_and(|h| DELETING.contains(&h.as_str())) || words.iter().skip(1).any(|w| DELETING.contains(&w.as_str())) && words.first().is_some_and(|h| SHELLS.contains(&h.as_str()))
+        || (has("find") && has("-delete"))
+        || (has("git") && has("clean"))
+        || (has("git") && has("reset") && has("--hard"))
+}
+
 pub fn looks_destructive(command: &str) -> bool {
-    const WORDS: [&str; 10] = ["rm", "rmdir", "rd", "del", "erase", "unlink", "shred", "remove-item", "ri", "format"];
-    let lower = command.to_ascii_lowercase();
-    let words: Vec<&str> = lower.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-')).map(|w| w.trim_matches('-')).filter(|w| !w.is_empty()).collect();
-    words.iter().any(|w| WORDS.contains(w))
-        || words.windows(2).any(|w| w[0] == "git" && matches!(w[1], "clean" | "push"))
-        || words.windows(3).any(|w| w[0] == "git" && w[1] == "reset" && w[2] == "hard")
+    segments(command).iter().any(|w| deleting(w) || (w.first().is_some_and(|h| h == "git") && w.iter().any(|x| x == "push")))
 }
 
 /// What "Allow all in this chat" still stops for: deleting, `git clean`, `git reset --hard` and a
 /// forced or deleting `git push`. A plain push goes through.
 pub fn blocks_allow_all(command: &str) -> bool {
-    if !looks_destructive(command) {
-        return false;
-    }
-    let lower = command.to_ascii_lowercase();
-    let words: Vec<&str> = lower.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-')).map(|w| w.trim_matches('-')).filter(|w| !w.is_empty()).collect();
-    const DELETING: [&str; 10] = ["rm", "rmdir", "rd", "del", "erase", "unlink", "shred", "remove-item", "ri", "format"];
-    let deleting = words.iter().any(|w| DELETING.contains(w)) || words.windows(2).any(|w| w[0] == "git" && w[1] == "clean") || words.windows(3).any(|w| w[0] == "git" && w[1] == "reset" && w[2] == "hard");
-    let forced_push = words.windows(2).any(|w| w[0] == "git" && w[1] == "push")
-        && lower.split_whitespace().any(|t| t.starts_with("--force") || t == "-f" || t == "--delete" || t.starts_with(':') || t.starts_with('+'));
-    deleting || forced_push
+    segments(command).iter().any(|w| {
+        let forced_push = w.first().is_some_and(|h| h == "git") && w.iter().any(|x| x == "push") && w.iter().any(|t| t.starts_with("--force") || t == "-f" || t == "--delete" || t.starts_with(':') || t.starts_with('+'));
+        deleting(w) || forced_push
+    })
 }
 
 /// Whether a spoken "allow" may approve this command. Stricter than the click: nothing that
@@ -89,6 +143,22 @@ pub fn safe_for_voice(command: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn words_inside_a_script_being_written_or_a_message_are_not_commands() {
+        let script = "cd /repo && cat > \"$TEMP/fix.py\" <<'EOF'\nimport os\ndef f(x):\n    del x\n    return 'a {}'.format(1)\nEOF\npython \"$TEMP/fix.py\"";
+        assert!(!looks_destructive(script) && !blocks_allow_all(script));
+        assert!(!blocks_allow_all("echo \"rm -rf is dangerous\" > notes.txt"));
+        assert!(!blocks_allow_all("python - <<'EOF'\nopen('a','w').write('rm -rf x')\nEOF"));
+    }
+
+    #[test]
+    fn real_deleting_is_still_caught_anywhere_in_the_line() {
+        for bad in ["rm -rf build", "cd x && rm -rf y", "ls | xargs rm", "sudo rm -r /tmp/x", "find . -name '*.o' -delete", "bash -c \"rm -rf y\"", "pwsh -Command \"Remove-Item -Recurse x\"", "git clean -fd", "cd a; git reset --hard HEAD~1", "echo hi\ndel /s file.txt"] {
+            assert!(blocks_allow_all(bad) && looks_destructive(bad), "{bad}");
+        }
+        assert!(!blocks_allow_all("git push origin main") && looks_destructive("git push origin main"));
+    }
+
     use super::*;
     use serde_json::json;
 
