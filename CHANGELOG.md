@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.10.1
+
+- **Open in an editor:** The Cockpit detects supported installed editors and opens the selected project in one of them. Copilot conversations remain read-only in Jharoka.
+- **Chat dictation:** Words spoken in an open Cockpit composer stay in that conversation alongside its attachments instead of going to the floating voice card.
+- **Existing voice chats:** Follow-ups in an open voice chat continue the same conversation, even when it is large.
+- **Copilot sessions:** Sessions with an unknown location are labeled "another app" rather than "terminal."
+
 ## 0.10.0
 
 - **Project groups:** Projects are sorted by the GitHub account in their git remote (your SSH profile names, such as personal and work). Home and the Cockpit list can show one group at a time, and Settings has a Project groups tab to rename groups and move projects.
