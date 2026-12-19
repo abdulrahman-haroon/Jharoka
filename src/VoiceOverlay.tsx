@@ -1,9 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { openMicrophoneSettings, voiceClear, voiceConfirm, voiceOverlayHeight, voicePick, voiceState, type VoiceView } from "./api";
+import { getSettings, openMicrophoneSettings, voiceClear, voiceConfirm, voiceOverlayHeight, voicePick, voiceState, type VoiceView } from "./api";
 import { describeIntent, intentQuestion } from "./components/VoiceCard";
 import { AlertIcon, CheckIcon, CloseIcon, MicIcon } from "./components/Icons";
-import { Level } from "./features/voice";
+import { Level, hotkeyLabel } from "./features/voice";
 
 const INFO_MS = 8000;
 const CONFIRM_MS = 45000;
@@ -24,12 +24,15 @@ export default function VoiceOverlay() {
   const [other, setOther] = useState(false);
   const [choice, setChoice] = useState("");
   const [busy, setBusy] = useState(false);
+  const [talk, setTalk] = useState("");
   const root = useRef<HTMLDivElement>(null);
   const sent = useRef(0);
   const phase = view?.phase ?? "idle";
   const seq = view?.seq ?? 0;
   const confirming = phase === "ready" && !!view?.confirm;
   const unknown = view?.intent?.kind === "unknown";
+
+  useEffect(() => { getSettings().then((s) => setTalk(`${s.voice.mode === "toggle" ? "Press" : "Hold"} ${hotkeyLabel(s.voice.hotkey)}`)).catch(() => {}); }, [phase]);
 
   useEffect(() => {
     const tick = () => voiceState().then(setView).catch(() => {});
@@ -171,7 +174,7 @@ export default function VoiceOverlay() {
         </div>
         {(confirming || failed) && (
           <footer className="vcard-foot">
-            {confirming && <span className="vcard-dim">{view.hold ? "Sending in a moment. Say “cancel” to stop" : unknown && !guessed ? "Pick a project, or say “cancel”" : "Or say “yes” / “cancel”"}</span>}
+            {confirming && <span className="vcard-dim">{view.hold ? `Sending in a moment. ${talk || "Press the talk key"} and say “cancel” to stop.` : unknown && !guessed ? "Pick a project, or say “cancel”" : `${talk || "Press the talk key"}, then say “yes” or “cancel”. Or click Start.`}</span>}
             <span className="vcard-grow" />
             {failed && view.fix.includes("Privacy") && <button type="button" className="vcard-btn" onClick={() => openMicrophoneSettings().catch((e) => setError(String(e)))}>Open microphone settings</button>}
             <button type="button" className="vcard-btn" onClick={dismiss}>{confirming ? "Cancel" : "Dismiss"}</button>
