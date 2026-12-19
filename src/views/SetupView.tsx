@@ -35,11 +35,12 @@ const WHAT: Record<string, string> = {
   StatusLine: "plan limits (5-hour, weekly); your own status line still shows",
 };
 
-type Tab = "general" | "voice" | "agents" | "notifications" | "approvals" | "limits" | "privacy";
+type Tab = "general" | "voice" | "agents" | "notifications" | "approvals" | "limits" | "privacy" | "groups";
 const TABS: [Tab, string, string][] = [
   ["general", "General", "Appearance and startup"],
   ["voice", "Voice", "Talk to Jharoka and hear replies"],
   ["agents", "Agents and hooks", "Connect your coding agents"],
+  ["groups", "Project groups", "Sort projects by GitHub account"],
   ["notifications", "Notifications", "Sound, alerts and your phone"],
   ["approvals", "Approvals", "Answer permission prompts here"],
   ["limits", "Plan limits", "Usage bars and estimates"],
@@ -172,7 +173,7 @@ export function SetupView({ onGuide, initialTab = "general", status, setStatus, 
       </section>}
 
       {tab === "agents" && <PluginsCard />}
-      {tab === "agents" && <GroupsCard />}
+      {tab === "groups" && <GroupsCard />}
 
       {tab === "general" && onGuide && (
         <section className="card">

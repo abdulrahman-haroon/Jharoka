@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { GroupTabs } from "../components/GroupTabs";
+import { GroupPicker } from "../components/GroupTabs";
 import { getSettings, projectBranch, saveSettings, sessionHistory, taskDismiss, taskReadAloud, taskSend, taskSetModel, taskStart, taskStop, workspaceForgetFolder, type Agent, type AgentTask, type Dashboard, type Project, type SessionRow } from "../api";
 import { groupColor, type GroupInfo } from "../features/groups";
 import { providerName } from "../components/Agents";
@@ -246,12 +246,14 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path d={railOpen ? "M15 6l-6 6 6 6" : "M9 6l6 6-6 6"} /></svg>
         </button>
         {railOpen && (
-          <label className="ck-rail-filter">
-            <SearchIcon size={13} />
-            <input value={railFilter} onChange={(e) => setRailFilter(e.target.value)} placeholder="Find a project" aria-label="Find a project" />
-          </label>
+          <div className="ck-rail-find">
+            <label className="ck-rail-filter">
+              <SearchIcon size={13} />
+              <input value={railFilter} onChange={(e) => setRailFilter(e.target.value)} placeholder="Find a project" aria-label="Find a project" />
+            </label>
+            <GroupPicker groups={groups} value={group} total={projects.length} onChange={onGroup} />
+          </div>
         )}
-        {railOpen && <GroupTabs groups={groups} value={group} total={projects.length} onChange={onGroup} />}
         {shownProjects.map((p, i) => (
           <Fragment key={p.name}>
           {groups.length > 1 && (i === 0 || shownProjects[i - 1].group !== p.group) && (railOpen ? <p className="ck-grp"><i className="gt-dot" style={{ background: groupColor(p.group) }} aria-hidden="true" />{groups.find((g) => g.key === p.group)?.label}</p> : <hr className="ck-grp-line" />)}
