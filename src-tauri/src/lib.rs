@@ -832,7 +832,15 @@ async fn continue_after_limit(app: AppHandle, id: String) -> Result<(), String> 
 /// agent (widget row click, Codex/Copilot cards). The folder comes from our log index, never from the UI.
 #[tauri::command]
 async fn focus_session(app: AppHandle, id: String) -> Result<(), String> {
-    blocking(app, move |s| focus(s, &id)).await
+    let handle = app.clone();
+    blocking(app, move |s| {
+        focus(s, &id)?;
+        if s.nav.lock().is_ok_and(|n| n.is_some()) {
+            show_main(&handle);
+        }
+        Ok(())
+    })
+    .await
 }
 
 /// Send a follow-up to a finished/idle session via Claude Code's headless mode.
@@ -1758,7 +1766,7 @@ fn jump_to_waiting(app: &AppHandle) {
         let Ok(d) = build_dashboard(&state) else { return };
         let unchecked: HashSet<String> = d.unchecked.iter().cloned().collect();
         if let Some(id) = stats::next_waiting(&d.sessions, &unchecked) {
-            if focus(&state, id).is_err() {
+            if focus(&state, id).is_err() || state.nav.lock().is_ok_and(|n| n.is_some()) {
                 show_main(&app);
             }
         }
@@ -1771,6 +1779,12 @@ fn focus(state: &AppState, id: &str) -> Result<(), String> {
     mark_checked(state, id);
     if m.entrypoint == copilot::VISUAL_STUDIO {
         return actions::focus_visual_studio(&m.cwd);
+    }
+    if m.entrypoint == "sdk-cli" {
+        // A chat Jharoka started itself lives in Jharoka: open it here, not in VS Code.
+        let task = state.tasks.list().into_iter().find(|t| t.session_id.as_deref() == Some(id)).map(|t| t.id).unwrap_or_default();
+        assistant::request_nav(state, assistant::Nav { page: "work".into(), project: logs::project_name(&m.cwd), task, session: id.to_string(), ..Default::default() });
+        return Ok(());
     }
     let terminal = state.live.lock().map_err(|e| e.to_string())?.get(id).and_then(|l| l.terminal);
     if let Some((window, pid)) = terminal.filter(|_| m.entrypoint == "cli") {
@@ -1797,7 +1811,8 @@ fn toast(app: &AppHandle, alert: &events::Alert) {
         .on_activated(move |_| {
             let (app, session) = (handle.clone(), session.clone());
             std::thread::spawn(move || {
-                if session.is_empty() || focus(&app.state::<AppState>(), &session).is_err() {
+                let state = app.state::<AppState>();
+                if session.is_empty() || focus(&state, &session).is_err() || state.nav.lock().is_ok_and(|n| n.is_some()) {
                     show_main(&app);
                 }
             });
