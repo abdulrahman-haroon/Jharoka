@@ -69,7 +69,7 @@ pub enum Step {
     Dismiss,
 }
 
-const MAX_TEXT_CHARS: usize = 4_000;
+const MAX_TEXT_CHARS: usize = 20_000;
 const MAX_FOLLOW_UPS: u8 = 2;
 const SILENCE_STEP: Duration = Duration::from_millis(60);
 const HOLD: Duration = Duration::from_secs(4);
@@ -562,7 +562,7 @@ impl Voice {
     pub fn submit_text(&self, text: &str, projects: Vec<String>, callbacks: Callbacks) -> Result<(), String> {
         let text = text.trim();
         if text.is_empty() || text.chars().count() > MAX_TEXT_CHARS {
-            return Err("Write between 1 and 4,000 characters.".into());
+            return Err("Write between 1 and 20,000 characters.".into());
         }
         let (seq, pending, context) = {
             let mut inner = self.lock();

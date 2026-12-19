@@ -7,7 +7,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 pub const TARGET_RATE: u32 = 16_000;
-pub const MAX_SECONDS: usize = 60;
+pub const MAX_SECONDS: usize = 300;
 const MIN_SAMPLES: usize = TARGET_RATE as usize * 3 / 10;
 const SPEECH_PEAK: i16 = 300;
 const TARGET_PEAK: f32 = 0.9;

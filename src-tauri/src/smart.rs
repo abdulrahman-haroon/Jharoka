@@ -114,12 +114,22 @@ pub fn interpret(app: &AppHandle, transcript: &str, names: &[String], ctx: &Ctx)
         return None;
     }
     let reply = actions::agent_oneshot(&agent, &model, SYSTEM, &build_input(transcript, names, ctx), TIMEOUT).ok()?;
-    let intent = parse_reply(&reply, names)?;
+    let intent = whole_dictation(parse_reply(&reply, names)?, transcript);
     remember(transcript, match &intent {
         Intent::Say { text } => text.clone(),
         other => format!("{other:?}").chars().take(160).collect(),
     });
     Some(intent)
+}
+
+/// The model only sees the start of a long dictation, so a task keeps every spoken word.
+fn whole_dictation(intent: Intent, transcript: &str) -> Intent {
+    let full = transcript.trim();
+    match intent {
+        Intent::Run { project, .. } if full.chars().count() > MAX_SENTENCE_CHARS => Intent::Run { project, prompt: full.to_string() },
+        Intent::Compare { project, .. } if full.chars().count() > MAX_SENTENCE_CHARS => Intent::Compare { project, prompt: full.to_string() },
+        other => other,
+    }
 }
 
 #[cfg(test)]
@@ -130,6 +140,15 @@ mod tests {
 
     fn names() -> Vec<String> {
         vec!["Jharoka".to_string(), "api-server".to_string()]
+    }
+
+    #[test]
+    fn a_long_dictation_is_sent_whole() {
+        let long = "word ".repeat(200);
+        let run = Intent::Run { project: "Jharoka".into(), prompt: "short".into() };
+        assert_eq!(whole_dictation(run.clone(), &long), Intent::Run { project: "Jharoka".into(), prompt: long.trim().into() });
+        assert_eq!(whole_dictation(run.clone(), "add a toggle"), run);
+        assert_eq!(whole_dictation(Intent::Status, &long), Intent::Status);
     }
 
     #[test]

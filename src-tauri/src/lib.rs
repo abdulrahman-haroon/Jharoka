@@ -852,6 +852,8 @@ fn dismiss_reply(state: TauriState<'_, AppState>, id: String) {
     state.replies.dismiss(&id);
 }
 
+/// The live words only follow the last 20 seconds, so a long dictation does not slow them down.
+const PREVIEW_WINDOW_SAMPLES: usize = 16_000 * 20;
 const VOICE_MAX_HOLD: Duration = Duration::from_secs(audio::MAX_SECONDS as u64 + 2);
 
 fn ensure_voice_overlay(app: &AppHandle) -> Option<tauri::WebviewWindow> {
@@ -1130,6 +1132,7 @@ fn voice_live(state: &AppState) -> Option<voice::Live> {
     (small || state.speech.has_model("fast")).then(|| {
         let (speech, projects) = (state.speech.clone(), assistant::project_names(state));
         Arc::new(move |samples: &[i16]| {
+            let samples = &samples[samples.len().saturating_sub(PREVIEW_WINDOW_SAMPLES)..];
             let text = speech.transcribe(if small { "preview" } else { "fast" }, samples, &projects).ok().map(|t| intent::clean_transcript(&t));
             if !small {
                 std::thread::sleep(Duration::from_millis(600));
