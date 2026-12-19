@@ -416,6 +416,7 @@ export type Intent =
   | { kind: "status" }
   | { kind: "recall"; what: string; project: string | null }
   | { kind: "launch"; tool: string; project: string | null }
+  | { kind: "explore"; what: string; project: string | null; query: string }
   | { kind: "unknown"; text: string };
 export type VoiceView = {
   phase: "idle" | "listening" | "working" | "ready" | "done" | "failed";
