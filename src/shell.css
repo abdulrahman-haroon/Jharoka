@@ -812,6 +812,7 @@ html, body, #root { height: 100%; overflow: hidden; }
 .pl-lead { margin: 10px 20px 0; font-size: 12px; line-height: 18px; color: var(--sh-t3); }
 .pl-search { display: flex; align-items: center; gap: 8px; margin: 12px 20px 0; padding: 0 12px; height: 34px; border: 1px solid var(--sh-hair2); border-radius: 10px; background: var(--sh-raise); color: var(--sh-t3); }
 .pl-search:focus-within { border-color: var(--sh-accent); color: var(--sh-accent); }
+.pl-search input:focus-visible { outline: none; box-shadow: none; }
 .pl-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--sh-t1); font: inherit; }
 .pl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; padding: 14px 20px; overflow-y: auto; min-height: 0; }
 .pl-card { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border: 1px solid var(--sh-hair2); border-radius: 12px; background: var(--sh-raise); transition: border-color 0.12s, transform 0.12s; }
