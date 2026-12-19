@@ -456,7 +456,7 @@ export const voiceStatus = () => invoke<VoiceStatus>("voice_status");
 export const voiceInstall = (model: string) => invoke("voice_install", { model });
 export const voiceRemove = () => invoke("voice_remove");
 export const voiceState = () => invoke<VoiceView>("voice_state");
-export type Pic = { name: string; kind: "image" | "screen" };
+export type Pic = { name: string; kind: "image" | "screen" | "file" };
 export const voicePics = () => invoke<Pic[]>("voice_pics");
 export const voiceAttach = (images: { name: string; data: string }[]) => invoke<Pic[]>("voice_attach", { images });
 export const voiceAttachClipboard = () => invoke<Pic[]>("voice_attach_clipboard");

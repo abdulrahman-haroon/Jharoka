@@ -20,9 +20,9 @@ export function VoicePics({ pics, onPics, onError, compact }: Props) {
         </div>
       )}
       <div className="vpics-add">
-        <span className="vcard-dim">{compact ? "Add" : "Add a picture"}</span>
+        <span className="vcard-dim">{compact ? "Add" : "Add pictures or files"}</span>
         <button type="button" className="vcard-chip" disabled={busy} title="Use the image you copied" onClick={() => run(voiceAttachClipboard())}>Paste</button>
-        <button type="button" className="vcard-chip" disabled={busy} title="Choose an image file" onClick={() => run(voiceAttachFile())}>Choose file</button>
+        <button type="button" className="vcard-chip" disabled={busy} title="Choose files: pictures, PDF, Word or text" onClick={() => run(voiceAttachFile())}>Choose files</button>
         <button type="button" className="vcard-chip" disabled={busy} title="Take a picture of the window in front, without this card" onClick={() => run(voiceAttachScreen(false))}>Screenshot</button>
       </div>
     </div>

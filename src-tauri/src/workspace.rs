@@ -139,17 +139,33 @@ fn user_line(text: &str, images: &[Image]) -> String {
         return json!({ "type": "user", "message": { "role": "user", "content": text } }).to_string();
     }
     let mut content = vec![json!({ "type": "text", "text": text })];
-    content.extend(images.iter().map(|i| json!({ "type": "image", "source": { "type": "base64", "media_type": i.media_type, "data": i.data } })));
+    content.extend(images.iter().map(|i| json!({ "type": if i.media_type == "application/pdf" { "document" } else { "image" }, "source": { "type": "base64", "media_type": i.media_type, "data": i.data } })));
     json!({ "type": "user", "message": { "role": "user", "content": content } }).to_string()
 }
 
+/// The message as the chat shows it: attached text files appear as their name, not their contents.
 fn shown_text(text: &str, images: &[Image]) -> String {
-    match images.len() {
-        0 => text.to_string(),
-        1 => format!("{text}\n[1 image attached]"),
-        n => format!("{text}\n[{n} images attached]"),
+    let (mut out, mut rest) = (String::new(), text);
+    while let Some(i) = rest.find(FILE_OPEN) {
+        out.push_str(&rest[..i]);
+        let after = &rest[i + FILE_OPEN.len()..];
+        let (Some(q), Some(end)) = (after.find("\">"), after.find(FILE_CLOSE)) else { break };
+        out.push_str(&format!("[file: {}]", &after[..q]));
+        rest = &after[end + FILE_CLOSE.len()..];
+    }
+    out.push_str(rest);
+    let out = out.trim_end().to_string();
+    let pdfs = images.iter().filter(|i| i.media_type == "application/pdf").count();
+    match (images.len(), pdfs) {
+        (0, _) => out,
+        (1, 0) => format!("{out}\n[1 image attached]"),
+        (n, 0) => format!("{out}\n[{n} images attached]"),
+        (n, _) => format!("{out}\n[{n} attachments]"),
     }
 }
+
+pub const FILE_OPEN: &str = "<attached_file name=\"";
+pub const FILE_CLOSE: &str = "</attached_file>";
 
 fn allow_line(request_id: &str, input: &Value) -> String {
     json!({

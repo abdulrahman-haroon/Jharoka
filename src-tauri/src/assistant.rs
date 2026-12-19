@@ -220,6 +220,8 @@ fn recall(app: &AppHandle, state: &AppState, what: &str, project: Option<&str>) 
     }
 }
 
+const MAX_WAITING: usize = 10;
+
 fn sync_screen(state: &AppState) {
     state.voice.set_screen(state.pics.lock().is_ok_and(|p| p.iter().any(|x| x.kind == "screen")));
 }
@@ -238,11 +240,12 @@ fn pic_infos(state: &AppState) -> Vec<crate::images::PicInfo> {
 fn add_pic(state: &AppState, pic: crate::images::Pic) -> Result<Vec<crate::images::PicInfo>, String> {
     {
         let mut pics = state.pics.lock().map_err(|e| e.to_string())?;
-        if pics.len() >= crate::images::MAX_IMAGES {
-            return Err(format!("Attach at most {} pictures at a time.", crate::images::MAX_IMAGES));
+        if pics.len() >= MAX_WAITING {
+            return Err(format!("Attach at most {MAX_WAITING} files at a time."));
         }
-        if pics.iter().map(|p| p.image.data.len() / 4 * 3).sum::<usize>() + pic.image.data.len() / 4 * 3 > crate::images::MAX_TOTAL_BYTES {
-            return Err("The pictures together are larger than 12 MB.".into());
+        let size = |p: &crate::images::Pic| p.image.data.len() / 4 * 3 + p.text.as_ref().map_or(0, String::len);
+        if pics.iter().map(size).sum::<usize>() + size(&pic) > crate::images::MAX_DOC_BYTES {
+            return Err("The files together are larger than 32 MB.".into());
         }
         pics.push(pic);
     }
@@ -259,7 +262,7 @@ pub fn voice_pics(state: TauriState<'_, AppState>) -> Vec<crate::images::PicInfo
 pub fn voice_attach(state: TauriState<'_, AppState>, images: Vec<crate::images::Attachment>) -> Result<Vec<crate::images::PicInfo>, String> {
     for item in images {
         let bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, item.data.as_bytes()).map_err(|_| "That isn't a readable image.".to_string())?;
-        add_pic(&state, crate::images::pic_from_bytes(&item.name, "image", &bytes)?)?;
+        add_pic(&state, crate::images::doc_from_bytes(&item.name, &bytes)?)?;
     }
     Ok(pic_infos(&state))
 }
@@ -274,12 +277,15 @@ pub async fn voice_attach_file(app: AppHandle) -> Result<Vec<crate::images::PicI
     let handle = app.clone();
     blocking(app, move |state| {
         use tauri_plugin_dialog::DialogExt;
-        let Some(path) = handle.dialog().file().set_title("Choose a picture").add_filter("Pictures", &["png", "jpg", "jpeg", "gif", "webp"]).blocking_pick_file().and_then(|p| p.into_path().ok()) else { return Ok(pic_infos(state)) };
-        if std::fs::metadata(&path).map_or(true, |m| m.len() > crate::images::MAX_IMAGE_BYTES as u64) {
-            return Err("That picture is larger than 5 MB.".into());
+        let picked = handle.dialog().file().set_title("Choose files").add_filter("Pictures, PDF, Word and text", &["png", "jpg", "jpeg", "gif", "webp", "pdf", "docx", "txt", "md", "csv", "json", "yaml", "yml", "toml", "xml", "html", "log", "rs", "ts", "tsx", "js", "py", "cs", "sql"]).blocking_pick_files().unwrap_or_default();
+        for path in picked.into_iter().filter_map(|p| p.into_path().ok()) {
+            if std::fs::metadata(&path).map_or(true, |m| m.len() > crate::images::MAX_DOC_BYTES as u64) {
+                return Err("That file is larger than 32 MB.".into());
+            }
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "File".into());
+            add_pic(state, crate::images::doc_from_bytes(&name, &std::fs::read(&path).map_err(|e| e.to_string())?)?)?;
         }
-        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "Picture".into());
-        add_pic(state, crate::images::pic_from_bytes(&name, "image", &std::fs::read(&path).map_err(|e| e.to_string())?)?)
+        Ok(pic_infos(state))
     })
     .await
 }
@@ -333,7 +339,10 @@ pub fn run_intent(app: &AppHandle, intent: Intent) -> Result<String, String> {
             let candidates = session_candidates(&state, &project, preferred.as_deref().and_then(|p| p.strip_prefix("session:")));
             let pics: Vec<crate::images::Pic> = state.pics.lock().map(|mut p| std::mem::take(&mut *p)).unwrap_or_default();
             sync_screen(&state);
-            let images: Vec<Image> = pics.iter().map(|p| p.image.clone()).collect();
+            let images: Vec<Image> = pics.iter().filter(|p| p.text.is_none()).map(|p| p.image.clone()).collect();
+            let files: String = pics.iter().filter_map(|p| p.text.as_ref().map(|t| format!("\n\n{}{}\">\n{t}\n{}", workspace::FILE_OPEN, p.name.replace('"', "'"), workspace::FILE_CLOSE))).collect();
+            let prompt = format!("{prompt}{files}");
+            let prompt = prompt.as_str();
             let outcome = match pick_session(&project, &state.tasks.list(), &candidates, &prompt, preferred.as_deref()) {
                 Target::Task(id) => state.tasks.send(&id, &prompt, &images).map(|_| format!("Sent to the open chat in {project}.")),
                 Target::Queue(id) if images.is_empty() => state.tasks.queue(&id, &prompt).map(|_| format!("The chat in {project} is still working. I'll send it when it finishes.")),

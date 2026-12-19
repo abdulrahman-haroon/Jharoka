@@ -200,8 +200,8 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
     const t = setInterval(tick, 1500);
     return () => clearInterval(t);
   }, []);
-  const pasted = (e: React.ClipboardEvent) => {
-    const files = [...e.clipboardData.files].filter((f) => f.type.startsWith("image/"));
+  const take = (list: FileList, e: React.SyntheticEvent) => {
+    const files = [...list];
     if (files.length === 0) return;
     e.preventDefault();
     Promise.all(files.map((f) => new Promise<{ name: string; data: string }>((ok, no) => {
@@ -420,7 +420,7 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
             {phase === "failed" && view && <span className="sh-error-t">{view.error}</span>}
             {phase === "idle" && <span className="sh-s sh-t3">{hotkey ? `${voice.settings?.mode === "toggle" ? "Press" : "Hold"} ${hotkey} anywhere and speak, or type below` : "Type what you want, or turn on voice in Settings"}</span>}
           </div>
-          <form className="orbit-bar" onSubmit={(e) => { e.preventDefault(); submit(); }}>
+          <form className="orbit-bar" onDragOver={(e) => e.preventDefault()} onDrop={(e) => take(e.dataTransfer.files, e)} onSubmit={(e) => { e.preventDefault(); submit(); }}>
             <input
               ref={input}
               value={text}
@@ -428,7 +428,7 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
               placeholder={`Ask Claude in ${target} to …`}
               aria-label="Tell Jharoka what to do"
              
-              onPaste={pasted}
+              onPaste={(e) => take(e.clipboardData.files, e)}
               spellCheck
             />
             <MicButton voice={voice} onError={setError} />
