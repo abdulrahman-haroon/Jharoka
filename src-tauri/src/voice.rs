@@ -74,6 +74,8 @@ const SILENCE_STEP: Duration = Duration::from_millis(60);
 const HOLD: Duration = Duration::from_secs(4);
 const PREVIEW_EVERY: Duration = Duration::from_millis(300);
 const PREVIEW_MIN_SAMPLES: usize = 12_000;
+/// While the last moments are silent there is nothing new to hear, and the engine only invents words.
+const PREVIEW_TAIL_SAMPLES: usize = 12_000;
 
 pub type Refine = Arc<dyn Fn(&str, &[String]) -> Option<Intent> + Send + Sync>;
 pub type Execute = Arc<dyn Fn(Intent) + Send + Sync>;
@@ -326,7 +328,8 @@ impl Voice {
                         _ => return,
                     }
                 };
-                if samples.len() < PREVIEW_MIN_SAMPLES || !audio::has_speech(&samples) {
+                let tail = &samples[samples.len().saturating_sub(PREVIEW_TAIL_SAMPLES)..];
+                if samples.len() < PREVIEW_MIN_SAMPLES || !audio::has_speech(&samples) || !audio::has_speech(tail) {
                     continue;
                 }
                 let text = live(&samples);
@@ -334,7 +337,8 @@ impl Voice {
                 if inner.view.seq != seq || inner.view.phase != Phase::Listening {
                     return;
                 }
-                if let Some(text) = text.filter(|t| !t.is_empty()) {
+                let kept = inner.view.partial.chars().count();
+                if let Some(text) = text.filter(|t| !t.is_empty() && (kept < 20 || t.chars().count() * 2 >= kept)) {
                     inner.view.partial = text;
                 }
             }
@@ -619,6 +623,14 @@ impl Voice {
         let mut inner = self.lock();
         inner.context.project = project;
         inner.context.local = local;
+    }
+
+    /// Stops the countdown of a held task so its words can be edited; the confirm card stays.
+    pub fn pause_hold(&self) {
+        let mut inner = self.lock();
+        if inner.view.phase == Phase::Ready {
+            inner.view.hold = false;
+        }
     }
 
     pub fn set_screen(&self, on: bool) {

@@ -2469,6 +2469,7 @@ pub fn run() {
             assistant::voice_confirm,
             assistant::voice_pick,
             assistant::voice_submit_text,
+            assistant::voice_pause,
             assistant::voice_overlay_height,
             assistant::take_nav,
             tts_voices,

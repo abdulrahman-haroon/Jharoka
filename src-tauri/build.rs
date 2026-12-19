@@ -38,6 +38,7 @@ fn main() {
         "set_marks",
         "set_mute",
         "voice_pics",
+        "voice_pause",
         "voice_attach",
         "voice_attach_clipboard",
         "voice_attach_file",

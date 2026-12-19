@@ -8,6 +8,8 @@
     "allow-voice-clear",
     "allow-voice-hold",
     "allow-voice-pics",
+    "allow-voice-pause",
+    "allow-voice-submit-text",
     "allow-voice-attach-clipboard",
     "allow-voice-attach-file",
     "allow-voice-attach-screen",

@@ -910,6 +910,11 @@ pub async fn task_changes(app: AppHandle, id: String) -> Result<actions::Changes
 }
 
 #[tauri::command]
+pub fn voice_pause(state: TauriState<'_, AppState>) {
+    state.voice.pause_hold();
+}
+
+#[tauri::command]
 pub async fn voice_submit_text(app: AppHandle, text: String) -> Result<(), String> {
     let handle = app.clone();
     blocking(app, move |state| {

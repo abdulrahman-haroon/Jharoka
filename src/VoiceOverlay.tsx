@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { getSettings, openMicrophoneSettings, voiceFollow, voiceFollowClear, voiceFollowAllowAll, voiceFollowDecide, type Follow, voiceClear, voiceHold, voiceConfirm, voiceOverlayHeight, voicePick, voiceState, voicePics, type Pic, type VoiceView } from "./api";
+import { getSettings, openMicrophoneSettings, voiceFollow, voiceFollowClear, voiceFollowAllowAll, voiceFollowDecide, type Follow, voiceClear, voiceHold, voiceConfirm, voiceOverlayHeight, voicePick, voiceState, voicePics, voicePause, voiceSubmitText, type Pic, type VoiceView } from "./api";
 import { describeIntent, intentQuestion } from "./components/VoiceCard";
 import { AlertIcon, CheckIcon, CloseIcon, MicIcon } from "./components/Icons";
 import { VoicePics } from "./components/VoicePics";
@@ -29,6 +29,7 @@ export default function VoiceOverlay() {
   const [talk, setTalk] = useState("");
   const [follow, setFollow] = useState<Follow | null>(null);
   const [pics, setPics] = useState<Pic[]>([]);
+  const [draft, setDraft] = useState<string | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const sent = useRef(0);
   const phase = view?.phase ?? "idle";
@@ -45,19 +46,19 @@ export default function VoiceOverlay() {
     return () => clearInterval(t);
   }, []);
 
-  useEffect(() => { setError(""); setPick(view?.suggest || null); setMore(false); setOther(false); setBusy(false); setChoice(view?.picks[0]?.id ?? ""); }, [seq, phase]);
+  useEffect(() => { setError(""); setPick(view?.suggest || null); setMore(false); setOther(false); setBusy(false); setDraft(null); setChoice(view?.picks[0]?.id ?? ""); }, [seq, phase]);
 
   useEffect(() => {
     if (phase === "working") setSince(Date.now());
     if (phase === "idle") { if (!follow) hide(); return; }
     if (phase === "failed" || phase === "listening" || phase === "working") return;
-    if (follow) return;
+    if (follow || draft !== null) return;
     const t = setTimeout(() => {
       if (confirming) voiceClear().catch(() => {});
       hide();
     }, confirming ? CONFIRM_MS : INFO_MS);
     return () => clearTimeout(t);
-  }, [phase, seq, confirming, !!follow]);
+  }, [phase, seq, confirming, !!follow, draft !== null]);
 
   useEffect(() => {
     if (follow?.state !== "done") return;
@@ -142,7 +143,11 @@ export default function VoiceOverlay() {
   }
 
   if (view && phase === "listening" && !view.quiet) {
-    const done = () => { setBusy(true); voiceHold(true).then(() => voiceHold(false)).catch((e) => setError(String(e))); };
+    const done = () => {
+      setBusy(true);
+      if (draft !== null && draft.trim()) { const t = draft; setDraft(null); voiceClear().then(() => voiceSubmitText(t)).catch((e) => setError(String(e))); return; }
+      voiceHold(true).then(() => voiceHold(false)).catch((e) => setError(String(e)));
+    };
     return (
       <div className="vcard-root" ref={root}>
         <section className="vcard sh-glass vcard-asking" role="status" aria-live="polite">
@@ -153,7 +158,11 @@ export default function VoiceOverlay() {
           </header>
           <div className="vcard-body">
             {view.question && <p className="vcard-line">{view.question}</p>}
-            <p className={view.partial ? "vcard-quote" : "vcard-dim"}>{view.partial ? `“${view.partial}”` : view.question ? "Say your answer, then click Done." : "Go ahead, I'm listening. Click Done when you have finished."}</p>
+            {draft !== null ? (
+              <textarea className="vcard-live-edit" autoFocus rows={Math.min(8, Math.max(2, Math.ceil(draft.length / 48)))} value={draft} onChange={(e) => setDraft(e.target.value)} aria-label="Correct the words, then click Done" />
+            ) : (
+              <p className={view.partial ? "vcard-quote" : "vcard-dim"}>{view.partial ? `“${view.partial}”` : view.question ? "Say your answer, then click Done." : "Go ahead, I'm listening. Click Done when you have finished."}{view.partial && <button type="button" className="vcard-edit" title="Fix the words yourself; Done then uses your text" onClick={() => setDraft(view.partial)}>Edit</button>}</p>
+            )}
             <VoicePics pics={pics} onPics={setPics} onError={setError} compact />
             {error && <p className="vcard-err" role="alert">{error}</p>}
           </div>
@@ -214,7 +223,17 @@ export default function VoiceOverlay() {
         <div className="vcard-body">
           {phase === "ready" && (
             <>
-              <p className="vcard-quote">“{view.transcript}”</p>
+              {draft === null ? (
+                <p className="vcard-quote">“{view.transcript}”{confirming && <button type="button" className="vcard-edit" onClick={() => { voicePause().catch(() => {}); setDraft(view.transcript); }}>Edit</button>}</p>
+              ) : (
+                <div className="vcard-editbox">
+                  <textarea autoFocus rows={Math.min(8, Math.max(2, Math.ceil(draft.length / 48)))} value={draft} onChange={(e) => setDraft(e.target.value)} aria-label="Correct what I heard" />
+                  <div className="vcard-editbtns">
+                    <button type="button" className="vcard-btn" onClick={() => setDraft(null)}>Keep as heard</button>
+                    <button type="button" className="vcard-btn vcard-pri" disabled={!draft.trim()} onClick={() => { const t = draft; setDraft(null); voiceSubmitText(t).catch((e) => setError(String(e))); }}>Use this</button>
+                  </div>
+                </div>
+              )}
               <p className="vcard-ask">
                 {confirming ? <>{q.before}<b>{q.bold}</b>{q.after}</> : describeIntent(view.intent)}
               </p>

@@ -483,6 +483,7 @@ export const ttsVoices = () => invoke<string[]>("tts_voices");
 export const ttsTest = (speak: SpeakSettings) => invoke("tts_test", { speak });
 export const ttsStop = () => invoke("tts_stop");
 export const taskReadAloud = (id: string) => invoke("task_read_aloud", { id });
+export const voicePause = () => invoke("voice_pause");
 export const voiceSubmitText = (text: string) => invoke("voice_submit_text", { text });
 export const voiceConfirm = (project: string | null) => invoke("voice_confirm", { project });
 export const voiceOverlayHeight = (height: number) => invoke("voice_overlay_height", { height });

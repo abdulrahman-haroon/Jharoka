@@ -911,3 +911,10 @@ html, body, #root { height: 100%; overflow: hidden; }
 .vpics-chip button { display: inline-grid; place-items: center; width: 18px; height: 18px; border: 0; border-radius: 50%; background: transparent; color: inherit; }
 .vpics-chip button:hover { background: var(--sh-hover); }
 .vpics-add { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+
+.vcard-edit { margin-left: 10px; padding: 0 8px; height: 20px; border: 0; border-radius: 6px; background: var(--sh-hover); color: var(--sh-t2); font: 500 11px/20px var(--sh-font); vertical-align: middle; }
+.vcard-edit:hover { color: var(--sh-t1); }
+.vcard-editbox { display: flex; flex-direction: column; gap: 8px; }
+.vcard-editbox textarea { width: 100%; resize: vertical; padding: 8px 10px; border: 1px solid var(--sh-hair2); border-radius: 8px; background: var(--sh-raise); color: var(--sh-t1); font: 400 13px/18px var(--sh-font); }
+.vcard-editbtns { display: flex; justify-content: flex-end; gap: 8px; }
+.vcard-live-edit { width: 100%; resize: vertical; padding: 8px 10px; border: 1px solid var(--sh-hair2); border-radius: 8px; background: var(--sh-raise); color: var(--sh-t1); font: 400 13px/18px var(--sh-font); }
