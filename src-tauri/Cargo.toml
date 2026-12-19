@@ -31,9 +31,9 @@ reqwest = { version = "0.13", default-features = false, features = ["json"] }
 # Microphone capture while the push-to-talk key is held (WASAPI on Windows).
 cpal = "0.18"
 # Decodes attached images to check their type and size before they reach the agent.
-base64 = "0.22"
+base64 = "0.23"
 # Checks the speech engine and model downloads against pinned SHA-256 values before use.
-sha2 = "0.10"
+sha2 = "0.11"
 # Unpacks the speech engine archive (deflate only).
 zip = { version = "9", default-features = false, features = ["deflate"] }
 # Same rustls the updater uses; we install its `ring` provider before our own HTTPS calls.
