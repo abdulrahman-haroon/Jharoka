@@ -111,6 +111,8 @@ export function SpeakCard({ speak: s, save }: Props) {
             )}
             <label className="field-label" htmlFor="speak-rate">Speed</label>
             <input id="speak-rate" type="range" min={-5} max={5} step={1} value={s.rate} onChange={(e) => update({ rate: Number(e.target.value) })} />
+            <label className="field-label" htmlFor="speak-volume">Volume</label>
+            <input id="speak-volume" type="range" min={0} max={100} step={5} value={s.volume} onChange={(e) => update({ volume: Number(e.target.value) })} />
             <button type="button" className="ghost" disabled={s.engine === "piper" && !ready} onClick={() => ttsTest(s).catch((e) => setError(String(e)))}>Try it</button>
             <button type="button" className="link-btn" onClick={() => ttsStop().catch(() => {})}>Stop speaking</button>
           </div>

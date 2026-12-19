@@ -143,18 +143,22 @@ pub fn to_speech_samples(input: &[f32], rate: u32, channels: u16) -> Vec<i16> {
     samples.iter().map(|s| (s * scale * 32767.0).round().clamp(-32768.0, 32767.0) as i16).collect()
 }
 
-const CALIBRATE: Duration = Duration::from_millis(400);
-const ENDS_AFTER_SPEECH: Duration = Duration::from_millis(2200);
+const ENDS_AFTER_SPEECH: Duration = Duration::from_millis(3000);
 const ENDS_WITHOUT_SPEECH: Duration = Duration::from_secs(6);
-const MIN_SPEECH_LEVEL: f32 = 0.03;
+const MIN_SPEECH_LEVEL: f32 = 0.02;
+const MIN_KEEP_LEVEL: f32 = 0.012;
+const MAX_BACKGROUND: f32 = 0.02;
+const LOUDNESS_DECAY: f32 = 0.985;
 
-/// Decides when someone has finished talking, from the microphone level alone: the first moments
-/// set the background level, speech is clearly above it, and a pause after speech ends the turn.
+/// Decides when someone has finished talking, from the microphone level alone. The background is
+/// the quietest level seen (never above a quiet room, so talking from the first instant is not
+/// mistaken for noise); once speech began, "still talking" is judged against how loud the speaker
+/// has been, so soft words do not count as a pause. A long enough silence ends the turn.
 #[derive(Default)]
 pub struct Endpointer {
     elapsed: Duration,
-    background: f32,
-    samples: u32,
+    background: Option<f32>,
+    loudest: f32,
     heard: bool,
     quiet: Duration,
 }
@@ -162,12 +166,12 @@ pub struct Endpointer {
 impl Endpointer {
     pub fn feed(&mut self, level: f32, step: Duration) -> bool {
         self.elapsed += step;
-        if self.elapsed <= CALIBRATE {
-            self.background = (self.background * self.samples as f32 + level) / (self.samples + 1) as f32;
-            self.samples += 1;
-            return false;
-        }
-        if level > MIN_SPEECH_LEVEL.max(self.background * 2.5) {
+        let seen = self.background.map_or(level, |b| b.min(level));
+        self.background = Some(seen);
+        let floor = seen.min(MAX_BACKGROUND);
+        self.loudest = (self.loudest * LOUDNESS_DECAY).max(level);
+        let speaking = if self.heard { level > (floor * 2.0).max(MIN_KEEP_LEVEL).max(self.loudest * 0.1) } else { level > MIN_SPEECH_LEVEL.max(floor * 3.0) };
+        if speaking {
             self.heard = true;
             self.quiet = Duration::ZERO;
         } else {
@@ -283,8 +287,25 @@ mod endpoint_tests {
     fn a_pause_after_speech_ends_the_turn() {
         let mut levels = vec![0.01; 5];
         levels.extend(vec![0.3; 10]);
-        levels.extend(vec![0.01; 30]);
-        assert_eq!(run(&levels), Some(5 + 10 + 21));
+        levels.extend(vec![0.01; 40]);
+        assert_eq!(run(&levels), Some(5 + 10 + 29));
+    }
+
+    #[test]
+    fn talking_from_the_first_instant_and_softly_is_not_a_pause() {
+        let mut levels = vec![0.3; 3];
+        levels.extend(vec![0.06; 80]);
+        levels.extend([0.2, 0.05, 0.25].repeat(20));
+        assert_eq!(run(&levels), None);
+    }
+
+    #[test]
+    fn a_thinking_pause_of_two_seconds_does_not_end_the_turn() {
+        let mut levels = vec![0.01; 3];
+        levels.extend(vec![0.3; 15]);
+        levels.extend(vec![0.01; 20]);
+        levels.extend(vec![0.3; 10]);
+        assert_eq!(run(&levels), None);
     }
 
     #[test]

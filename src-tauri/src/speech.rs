@@ -26,7 +26,7 @@ pub struct Model {
     bytes: u64,
 }
 
-pub const MODELS: [Model; 2] = [
+pub const MODELS: [Model; 3] = [
     Model {
         id: "fast",
         label: "Fast (English, 181 MB)",
@@ -34,6 +34,14 @@ pub const MODELS: [Model; 2] = [
         url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.en-q5_1.bin",
         sha256: "bfdff4894dcb76bbf647d56263ea2a96645423f1669176f4844a1bf8e478ad30",
         bytes: 190_098_681,
+    },
+    Model {
+        id: "preview",
+        label: "Live words (English, 31 MB)",
+        file: "ggml-tiny.en-q5_1.bin",
+        url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en-q5_1.bin",
+        sha256: "c77c5766f1cef09b6b7d47f21b546cbddd4157886b3b5d6d4f709e91e66c7c2b",
+        bytes: 32_166_155,
     },
     Model {
         id: "accurate",
@@ -308,12 +316,12 @@ mod tests {
     #[test]
     fn pinned_sizes_are_exact_not_rounded() {
         assert_eq!(ENGINE_BYTES, 9_168_428);
-        assert_eq!((MODELS[0].bytes, MODELS[1].bytes), (190_098_681, 574_041_195));
+        assert_eq!((MODELS[0].bytes, MODELS[1].bytes, MODELS[2].bytes), (190_098_681, 32_166_155, 574_041_195));
     }
 
     #[test]
     fn pinned_values_look_like_sha256() {
-        for hash in [ENGINE_SHA256, MODELS[0].sha256, MODELS[1].sha256] {
+        for hash in [ENGINE_SHA256, MODELS[0].sha256, MODELS[1].sha256, MODELS[2].sha256] {
             assert_eq!(hash.len(), 64);
             assert!(hash.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
         }

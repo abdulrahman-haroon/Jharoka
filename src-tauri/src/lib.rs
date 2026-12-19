@@ -478,7 +478,8 @@ fn on_alert(app: &AppHandle, alert: &events::Alert) {
             .then(|| state.tasks.list().into_iter().find(|t| t.status == workspace::Status::Idle && t.session_id.as_deref() == Some(alert.session.as_str())))
             .flatten()
             .and_then(|t| state.tasks.reply_text(&t.id).ok().flatten().map(|text| tts::result_line(&t.project, &text, t.files.len())));
-        if let Some(line) = result.or_else(|| tts::alert_line(alert)) {
+        let repeat_ask = alert.kind == AlertKind::NeedsYou && !state.tts.may_ask_aloud();
+        if let Some(line) = result.or_else(|| tts::alert_line(alert)).filter(|_| !repeat_ask) {
             state.tts.speak(&line, &s.speak, &state.piper);
         }
     }
@@ -994,11 +995,18 @@ fn spawn_voice_worker(app: AppHandle, keys: std::sync::mpsc::Receiver<bool>) {
                             state.tts.stop();
                             state.voice.key_pressed();
                             let focused = app.get_webview_window("main").is_some_and(|w| w.is_focused().unwrap_or(false));
-                            let live: Option<voice::Live> = state.speech.has_model("fast").then(|| {
+                            let small = state.speech.has_model("preview");
+                            let live: Option<voice::Live> = (small || state.speech.has_model("fast")).then(|| {
                                 let (speech, projects) = (state.speech.clone(), assistant::project_names(&state));
-                                Arc::new(move |samples: &[i16]| speech.transcribe("fast", samples, &projects).ok().map(|t| intent::clean_transcript(&t))) as voice::Live
+                                Arc::new(move |samples: &[i16]| {
+                                    let text = speech.transcribe(if small { "preview" } else { "fast" }, samples, &projects).ok().map(|t| intent::clean_transcript(&t));
+                                    if !small {
+                                        std::thread::sleep(Duration::from_millis(600));
+                                    }
+                                    text
+                                }) as voice::Live
                             });
-                            let stop: Option<voice::Stop> = (toggle && state.settings.lock().is_ok_and(|s| s.voice.end_on_silence)).then(|| {
+                            let stop: Option<voice::Stop> = (toggle && state.settings.lock().is_ok_and(|s| s.voice.auto_end)).then(|| {
                                 let keys = state.voice_keys.clone();
                                 Arc::new(move || {
                                     let _ = keys.send(true);
@@ -1109,6 +1117,7 @@ fn voice_dictation(state: TauriState<'_, AppState>, on: bool) {
 fn voice_clear(app: AppHandle) {
     if let Some(state) = app.try_state::<AppState>() {
         state.voice.cancel();
+        state.tts.stop();
     }
 }
 
@@ -1128,22 +1137,22 @@ fn notify_task_waiting(app: &AppHandle, project: &str, pending: &workspace::Pend
     if app.state::<AppState>().follow.lock().is_ok_and(|f| f.as_deref() == Some(project)) {
         show_voice_overlay(app);
         if by_voice {
-            open_answer(app);
+            open_answer(app, true);
         }
     }
 }
 
 /// After the "needs your OK" line has been spoken, the microphone opens once for "allow" or "deny".
-fn open_answer(app: &AppHandle) {
+pub(crate) fn open_answer(app: &AppHandle, needs_speech: bool) {
     let handle = app.clone();
     std::thread::spawn(move || {
         let state = handle.state::<AppState>();
         let Ok((speak, follow_up)) = state.settings.lock().map(|s| (s.speak.enabled, s.voice.follow_up && s.voice.enabled)) else { return };
-        if !(speak && follow_up) {
+        if !follow_up || (needs_speech && !speak) {
             return;
         }
         std::thread::sleep(Duration::from_millis(700));
-        if !state.tts.wait_quiet(Duration::from_secs(20)) || !state.voice.arm_answer() {
+        if !state.tts.wait_quiet(Duration::from_secs(20)) || !assistant::still_asked(&handle, needs_speech) || !state.voice.arm_answer() {
             return;
         }
         let keys = state.voice_keys.clone();
@@ -1254,12 +1263,35 @@ async fn task_send(app: AppHandle, id: String, message: String, images: Vec<imag
 /// Answers one permission request of a task. Only a request the task is waiting on can be answered.
 #[tauri::command]
 async fn task_decide(app: AppHandle, id: String, request_id: String, allow: bool) -> Result<(), String> {
-    blocking(app, move |s| s.tasks.decide(&id, &request_id, allow)).await
+    blocking(app, move |s| {
+        s.tasks.decide(&id, &request_id, allow)?;
+        s.voice.cancel_answer();
+        s.tts.stop();
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn task_allow_all(app: AppHandle, id: String) -> Result<(), String> {
+    blocking(app, move |s| {
+        s.tasks.allow_all(&id)?;
+        s.voice.cancel_answer();
+        s.tts.stop();
+        Ok(())
+    })
+    .await
 }
 
 #[tauri::command]
 async fn task_answer(app: AppHandle, id: String, request_id: String, answers: HashMap<String, String>) -> Result<(), String> {
-    blocking(app, move |s| s.tasks.answer(&id, &request_id, &answers)).await
+    blocking(app, move |s| {
+        s.tasks.answer(&id, &request_id, &answers)?;
+        s.voice.cancel_answer();
+        s.tts.stop();
+        Ok(())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -2332,6 +2364,7 @@ pub fn run() {
             task_list,
             task_send,
             task_decide,
+            task_allow_all,
             task_answer,
             task_set_model,
             task_stop,
@@ -2346,6 +2379,7 @@ pub fn run() {
             voice_clear,
             assistant::voice_follow,
             assistant::voice_follow_decide,
+            assistant::voice_follow_allow_all,
             assistant::voice_follow_clear,
             open_microphone_settings,
             assistant::voice_confirm,

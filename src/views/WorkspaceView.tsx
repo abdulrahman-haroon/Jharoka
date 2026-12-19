@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  sessionHistory, taskChanges, taskDecide, taskDismiss, taskReadAloud, taskSend, taskStart, taskStop, workspaceAddFolder, workspaceAddRoot, workspaceClone, workspaceForgetFolder, workspaceProjects, workspaceRemoveRoot, workspaceRoots,
+  sessionHistory, taskAllowAll, taskChanges, taskDecide, taskDismiss, taskReadAloud, taskSend, taskStart, taskStop, workspaceAddFolder, workspaceAddRoot, workspaceClone, workspaceForgetFolder, workspaceProjects, workspaceRemoveRoot, workspaceRoots,
   type AgentTask, type Changes, type Nav, type Project, type SessionRow, type TaskRequest, type TaskStatus,
 } from "../api";
 import { AttachmentBar, useAttachments, useImageDrop } from "../components/Attachments";
@@ -33,6 +33,7 @@ function Request({ taskId, r, onError }: { taskId: string; r: TaskRequest; onErr
       <pre className="approval-summary">{r.detail}</pre>
       <div className="approval-actions work-actions">
         <button type="button" className="danger" disabled={busy} onClick={() => answer(false)}>Deny</button>
+        <button type="button" disabled={busy} title="Stops asking for this chat. Anything that can delete or overwrite files will still ask." onClick={() => { setBusy(true); taskAllowAll(taskId).catch((e) => onError(String(e))).finally(() => setBusy(false)); }}>Allow all in this chat</button>
         <button type="button" className="primary" disabled={busy} onClick={() => answer(true)}>Allow once</button>
       </div>
     </article>

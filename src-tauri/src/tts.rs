@@ -16,6 +16,26 @@ pub struct Tts {
     speaking: Arc<Mutex<Option<u32>>>,
     generation: Arc<AtomicU64>,
     synthesizing: Arc<AtomicBool>,
+    asked: Arc<Mutex<Option<std::time::Instant>>>,
+}
+
+const ASK_GAP: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Makes a wav file quieter in place. Only the plain 16-bit PCM wav Piper writes is touched.
+pub fn scale_wav(path: &std::path::Path, volume: i32) {
+    let volume = volume.clamp(0, 100);
+    if volume >= 100 {
+        return;
+    }
+    let Ok(mut bytes) = std::fs::read(path) else { return };
+    if bytes.len() <= 44 || &bytes[..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
+        return;
+    }
+    for pair in bytes[44..].chunks_exact_mut(2) {
+        let sample = i16::from_le_bytes([pair[0], pair[1]]);
+        pair.copy_from_slice(&((i32::from(sample) * volume / 100) as i16).to_le_bytes());
+    }
+    let _ = std::fs::write(path, bytes);
 }
 
 pub fn sanitize(text: &str) -> String {
@@ -113,6 +133,16 @@ impl Tts {
         }
     }
 
+    /// "Needs your OK" lines are said once a minute at most, however many requests come in.
+    pub fn may_ask_aloud(&self) -> bool {
+        let Ok(mut last) = self.asked.lock() else { return false };
+        if last.is_some_and(|at| at.elapsed() < ASK_GAP) {
+            return false;
+        }
+        *last = Some(std::time::Instant::now());
+        true
+    }
+
     pub fn stop(&self) {
         self.generation.fetch_add(1, Ordering::SeqCst);
         if let Some(pid) = self.speaking.lock().ok().and_then(|mut p| p.take()) {
@@ -127,12 +157,13 @@ impl Tts {
         }
         self.stop();
         if settings.engine != "piper" {
-            return actions::spawn_speech(&spoken, &settings.voice, settings.rate).map(|child| self.track(child, None));
+            return actions::spawn_speech(&spoken, &settings.voice, settings.rate, settings.volume).map(|child| self.track(child, None));
         }
         if !piper.ready(&settings.piper_voice) {
             return Err("That natural voice isn't downloaded yet. Download it first.".into());
         }
         let wav = piper.synthesize(&settings.piper_voice, &spoken, settings.rate)?;
+        scale_wav(&wav, settings.volume);
         let child = actions::play_wav(&wav).inspect_err(|_| {
             let _ = std::fs::remove_file(&wav);
         })?;
@@ -153,7 +184,10 @@ impl Tts {
             std::thread::spawn(move || {
                 let current = |tts: &Tts| tts.generation.load(Ordering::SeqCst) == generation;
                 match piper.synthesize(&settings.piper_voice, &spoken, settings.rate) {
-                    Ok(wav) if current(&tts) => tts.play(wav),
+                    Ok(wav) if current(&tts) => {
+                        scale_wav(&wav, settings.volume);
+                        tts.play(wav)
+                    }
                     Ok(wav) => {
                         let _ = std::fs::remove_file(wav);
                     }
@@ -168,7 +202,7 @@ impl Tts {
     }
 
     fn say_with_windows(&self, spoken: &str, settings: &SpeakSettings) {
-        if let Ok(child) = actions::spawn_speech(spoken, &settings.voice, settings.rate) {
+        if let Ok(child) = actions::spawn_speech(spoken, &settings.voice, settings.rate, settings.volume) {
             self.track(child, None);
         }
     }

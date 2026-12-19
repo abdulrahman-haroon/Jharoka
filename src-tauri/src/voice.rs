@@ -45,6 +45,8 @@ pub struct View {
     pub note: String,
     /// The chats to choose from when Jharoka could not decide; the first is recommended.
     pub picks: Vec<PickOption>,
+    /// While the microphone is open for an answer: the question Jharoka just asked.
+    pub question: String,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -71,7 +73,7 @@ const MAX_TEXT_CHARS: usize = 4_000;
 const MAX_FOLLOW_UPS: u8 = 2;
 const SILENCE_STEP: Duration = Duration::from_millis(60);
 const HOLD: Duration = Duration::from_secs(4);
-const PREVIEW_EVERY: Duration = Duration::from_millis(900);
+const PREVIEW_EVERY: Duration = Duration::from_millis(300);
 const PREVIEW_MIN_SAMPLES: usize = 12_000;
 
 pub type Refine = Arc<dyn Fn(&str, &[String]) -> Option<Intent> + Send + Sync>;
@@ -129,14 +131,18 @@ pub fn fix_for(error: &str) -> &'static str {
         "Open Settings, General, Voice input and download a speech model."
     } else if lower.contains("didn't catch") {
         "Speak a little closer to the microphone and keep the key held for the whole sentence."
+    } else if lower.contains("no permission request") {
+        "It may already have been answered with a click."
     } else if lower.contains("nothing is waiting") {
         "Say a command first, for example: ask Claude in a project to do something."
     } else if lower.contains("still working") {
         "Wait a moment for the last recording to finish."
+    } else if lower.contains("speech engine") || lower.contains("model") || lower.contains("whisper") {
+        "Delete the downloaded speech files in Settings and download them again. If it keeps failing, report it with this message."
     } else if lower.contains("project") || lower.contains("folder") || lower.contains("task") {
         "Check the project name, or add the folder in Workspace."
     } else {
-        "Delete the downloaded speech files in Settings and download them again. If it keeps failing, report it with this message."
+        "Try once more. If it keeps failing, report it with this message."
     }
 }
 
@@ -166,6 +172,7 @@ fn blank(seq: u64) -> View {
         hold: false,
         note: String::new(),
         picks: Vec::new(),
+        question: String::new(),
     }
 }
 
@@ -182,9 +189,9 @@ fn failed(seq: u64, error: String, took_ms: Option<u64>) -> View {
 
 pub fn needs_confirmation(intent: &Intent) -> bool {
     match intent {
-        Intent::Run { .. } | Intent::Clone { .. } | Intent::Stop { .. } | Intent::Compare { .. } => true,
+        Intent::Run { .. } | Intent::Clone { .. } | Intent::Stop { .. } | Intent::Compare { .. } | Intent::OpenApp { .. } => true,
         Intent::Unknown { text } => !text.is_empty(),
-        Intent::Open { .. } | Intent::Status | Intent::Recall { .. } | Intent::Launch { .. } | Intent::Explore { .. } | Intent::Confirm | Intent::Cancel => false,
+        Intent::Open { .. } | Intent::Status | Intent::Recall { .. } | Intent::Launch { .. } | Intent::Explore { .. } | Intent::Say { .. } | Intent::Confirm | Intent::Cancel => false,
     }
 }
 
@@ -194,6 +201,7 @@ pub fn spoken(view: &View) -> Option<String> {
         (Phase::Done, _) => Some(view.outcome.clone()),
         (Phase::Ready, Some(Intent::Run { project, .. })) if view.hold => Some(format!("Sending this to {project}. Say cancel to stop.")),
         (Phase::Ready, Some(Intent::Run { project, .. })) => Some(format!("Send this to {project}? Say yes to confirm.")),
+        (Phase::Ready, Some(Intent::OpenApp { name })) => Some(format!("Open {name}? Say yes to confirm.")),
         (Phase::Ready, Some(Intent::Clone { repo })) => Some(format!("Clone {repo}? Say yes to confirm.")),
         (Phase::Ready, Some(Intent::Stop { project })) => Some(format!("Stop the task in {project}? Say yes to confirm.")),
         (Phase::Ready, Some(Intent::Compare { project, .. })) => Some(format!("Compare agents in {project}? Say yes to confirm.")),
@@ -207,7 +215,7 @@ pub fn plan(intent: &Intent, pending: Option<&Intent>) -> Step {
     match intent {
         Intent::Confirm => pending.map_or(Step::Show, |p| Step::Execute(p.clone())),
         Intent::Cancel => if pending.is_some() { Step::Dismiss } else { Step::Show },
-        Intent::Open { .. } | Intent::Status | Intent::Recall { .. } | Intent::Launch { .. } | Intent::Explore { .. } => Step::Execute(intent.clone()),
+        Intent::Open { .. } | Intent::Status | Intent::Recall { .. } | Intent::Launch { .. } | Intent::Explore { .. } | Intent::Say { .. } => Step::Execute(intent.clone()),
         _ => Step::Show,
     }
 }
@@ -251,7 +259,8 @@ fn settled(seq: u64, outcome: Result<String, String>, projects: &[String], took_
         return (failed(seq, "I didn't catch anything. Hold the key, speak, then let go.".into(), Some(took_ms)), Step::Show);
     }
     let mut heard = intent::parse(&transcript, projects);
-    if matches!(heard, Intent::Unknown { .. })
+    let answer_words = matches!(heard, Intent::Confirm | Intent::Cancel);
+    if (matches!(heard, Intent::Unknown { .. }) || (!answer_words && pending.is_none()))
         && let Some(better) = refine(&transcript, projects)
     {
         heard = better;
@@ -352,7 +361,8 @@ impl Voice {
                 inner.since = Some(Instant::now());
                 inner.context.focused = focused;
                 let quiet = inner.context.local && focused;
-                inner.view = View { phase: Phase::Listening, toggle, quiet, ..blank(seq) };
+                let question = inner.saved.as_ref().filter(|v| v.phase == Phase::Done && v.outcome.trim_end().ends_with('?')).map(|v| v.outcome.clone()).unwrap_or_default();
+                inner.view = View { phase: Phase::Listening, toggle, quiet, question, ..blank(seq) };
                 drop(inner);
                 if let Some(live) = live {
                     self.preview(seq, live);
@@ -392,9 +402,12 @@ impl Voice {
             && let Ok(raw) = &outcome
         {
             let heard = intent::clean_transcript(raw);
-            if matches!(intent::parse(&heard, projects), Intent::Unknown { .. } | Intent::Confirm | Intent::Cancel)
-                && let Some(result) = (callbacks.answer)(&heard)
-            {
+            let answered = if matches!(intent::parse(&heard, projects), Intent::Unknown { .. } | Intent::Confirm | Intent::Cancel) {
+                (callbacks.answer)(&heard).or_else(|| crate::assistant::permission_words(&heard).map(|_| Err("No permission request is waiting, so there is nothing to allow or deny.".to_string())))
+            } else {
+                None
+            };
+            if let Some(result) = answered {
                 let view = {
                     let mut inner = self.lock();
                     let seq = inner.view.seq;
@@ -428,7 +441,8 @@ impl Voice {
             }
         }
         let earlier_suggestion = self.lock().view.suggest.clone();
-        let (mut view, mut step) = settled(seq, outcome, projects, started.elapsed().as_millis() as u64, &callbacks.refine, pending);
+        let refine: Refine = if context.dictate && context.focused { Arc::new(|_, _| None) } else { callbacks.refine.clone() };
+        let (mut view, mut step) = settled(seq, outcome, projects, started.elapsed().as_millis() as u64, &refine, pending);
         if matches!(view.intent, Some(Intent::Unknown { .. })) && view.phase == Phase::Ready {
             let text = match &view.intent {
                 Some(Intent::Unknown { text }) => text.clone(),
@@ -629,6 +643,17 @@ impl Voice {
         true
     }
 
+    /// A click answered what the open microphone was waiting to hear, so the microphone closes.
+    pub fn cancel_answer(&self) {
+        let mut inner = self.lock();
+        if inner.view.phase == Phase::Listening && inner.saved.is_some() {
+            inner.recorder = None;
+            inner.since = None;
+            inner.saved = None;
+            inner.view = blank(inner.view.seq);
+        }
+    }
+
     pub fn key_pressed(&self) {
         let mut inner = self.lock();
         inner.follow_ups = 0;
@@ -682,6 +707,25 @@ mod tests {
 
     fn quiet_callbacks() -> Callbacks {
         Callbacks { refine: keep(), execute: Arc::new(|_| {}), announce: Arc::new(|_| {}), answer: Arc::new(|_| None), pick: Arc::new(|_, _| None) }
+    }
+
+    #[test]
+    fn an_allow_with_nothing_waiting_is_explained_and_never_becomes_a_task() {
+        let voice = Voice::default();
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let seen = sent.clone();
+        let callbacks = Callbacks { execute: Arc::new(move |i| seen.lock().unwrap().push(i)), ..quiet_callbacks() };
+        voice.submit_text("allow", names(), callbacks).unwrap();
+        for _ in 0..100 {
+            std::thread::sleep(Duration::from_millis(20));
+            if voice.view().phase != Phase::Working {
+                break;
+            }
+        }
+        let view = voice.view();
+        assert_eq!(view.phase, Phase::Failed);
+        assert!(view.fix.contains("click"), "{}", view.fix);
+        assert!(sent.lock().unwrap().is_empty());
     }
 
     #[test]
@@ -909,12 +953,17 @@ mod tests {
     }
 
     #[test]
-    fn the_smarter_parser_only_replaces_unknown_sentences() {
+    fn the_smarter_parser_sees_every_sentence_first_except_yes_and_no() {
         let better: Refine = Arc::new(|_, _| Some(Intent::Status));
         let (_, step) = settled(1, Ok("the weather is nice".into()), &names(), 10, &better, None);
         assert_eq!(step, Step::Execute(Intent::Status));
-        let (view, _) = settled(1, Ok("Ask Claude in Jharoka to fix it".into()), &names(), 10, &better, None);
-        assert!(matches!(view.intent, Some(Intent::Run { .. })));
+        let (_, step) = settled(1, Ok("Ask Claude in Jharoka to fix it".into()), &names(), 10, &better, None);
+        assert_eq!(step, Step::Execute(Intent::Status));
+        let waiting = Intent::Run { project: "Jharoka".into(), prompt: "x".into() };
+        let (_, step) = settled(1, Ok("yes".into()), &names(), 10, &better, Some(&waiting));
+        assert_eq!(step, Step::Execute(waiting.clone()));
+        let (_, step) = settled(1, Ok("Ask Claude in Jharoka to fix it".into()), &names(), 10, &keep(), None);
+        assert!(matches!(step, Step::Show));
     }
 
     #[test]
@@ -1019,6 +1068,8 @@ mod tests {
             assert!(failed(1, error.into(), None).fix.len() > 20, "{error}");
         }
         assert!(fix_for("No microphone was found.").contains("Privacy"));
+        assert!(!fix_for("The latest chat is running in a terminal.").contains("speech files"));
+        assert!(fix_for("The speech engine failed.").contains("speech files"));
     }
 
     #[test]

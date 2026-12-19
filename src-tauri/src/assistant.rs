@@ -223,6 +223,9 @@ pub fn run_intent(app: &AppHandle, intent: Intent) -> Result<String, String> {
     let state = app.state::<AppState>();
     match intent {
         Intent::Run { project, prompt } => {
+            if cfg!(debug_assertions) && std::env::var_os("AGENTPULSE_VOICE_DRYRUN").is_some() {
+                return Ok(dry_run(&state, &project, &prompt));
+            }
             if let Some((id, agent)) = other_agent(&state, &project, &prompt) {
                 crate::focus(&state, &id)?;
                 return Ok(format!("{project} uses {agent}, which Jharoka can't send to yet, so I opened it. Say “ask Claude in {project} to…” to use Claude there."));
@@ -233,9 +236,14 @@ pub fn run_intent(app: &AppHandle, intent: Intent) -> Result<String, String> {
             let outcome = match pick_session(&project, &state.tasks.list(), &candidates, &prompt, preferred.as_deref()) {
                 Target::Task(id) => state.tasks.send(&id, &prompt, &[]).map(|_| format!("Sent to the open chat in {project}.")),
                 Target::Queue(id) => state.tasks.queue(&id, &prompt).map(|_| format!("The chat in {project} is still working. I'll send it when it finishes.")),
-                Target::Waiting => Err(format!("The chat in {project} is waiting for your answer first.")),
+                Target::Waiting => {
+                    if let Ok(mut f) = state.follow.lock() {
+                        *f = Some(project.clone());
+                    }
+                    Err(format!("{project} is waiting for your OK on something first. Answer that, then say this again."))
+                }
                 Target::Resume { session, fork } => start_task(app, &state, &project, &prompt, Some((&session, fork)), None, &[]).map(|_| format!("Continued the latest chat in {project}{}.", if fork { " as a copy" } else { "" })),
-                Target::Busy { place } => Err(format!("The latest chat in {project} is running in {place}, so it can't take a message from here. Say open it to switch to it.")),
+                Target::Busy { place } => start_task(app, &state, &project, &prompt, None, None, &[]).map(|_| format!("Started a new chat in {project}: the latest one is busy in {place}.")),
                 Target::New => start_task(app, &state, &project, &prompt, None, None, &[]).map(|_| format!("Started a task in {project}.")),
             }?;
             if background {
@@ -278,17 +286,26 @@ pub fn run_intent(app: &AppHandle, intent: Intent) -> Result<String, String> {
         Intent::Recall { what, project } => recall(app, &state, &what, project.as_deref()),
         Intent::Launch { tool, project } => launch(&state, &tool, project.as_deref()),
         Intent::Explore { what, project, query } => explore(&state, &what, project.as_deref(), &query),
+        Intent::OpenApp { name } => {
+            let (shown, path) = actions::find_app(&name).ok_or_else(|| format!("I can't find a program called {name} in the Start Menu."))?;
+            actions::open_app(&path).map(|_| format!("Opening {shown}."))
+        }
+        Intent::Say { text } => Ok(text),
         Intent::Unknown { .. } | Intent::Confirm | Intent::Cancel => Err("That isn't something I can do yet.".into()),
     }
 }
 
 fn finish(app: &AppHandle, result: Result<String, String>) {
     let state = app.state::<AppState>();
+    let asked = matches!(&result, Ok(text) if text.trim_end().ends_with('?')) && crate::smart::awaiting_answer();
     match result {
         Ok(outcome) => state.voice.finish_ok(outcome),
         Err(error) => state.voice.finish_err(error),
     }
     crate::speak_view(app, &state.voice.view());
+    if asked {
+        crate::open_answer(app, false);
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -362,6 +379,14 @@ fn other_agent(state: &AppState, project: &str, prompt: &str) -> Option<(String,
     let rows = crate::all_sessions(state).ok()?;
     let newest = rows.iter().filter(|r| !r.saved && r.project.eq_ignore_ascii_case(project)).max_by(|a, b| a.last_active.cmp(&b.last_active))?;
     routes_elsewhere(prompt, newest.provider).then(|| (newest.id.clone(), newest.provider.label()))
+}
+
+fn dry_run(state: &AppState, project: &str, prompt: &str) -> String {
+    let preferred = state.voice.take_chosen(project);
+    let candidates = session_candidates(state, project, preferred.as_deref().and_then(|p| p.strip_prefix("session:")));
+    let elsewhere = other_agent(state, project, prompt).map(|(_, agent)| agent);
+    let target = pick_session(project, &state.tasks.list(), &candidates, prompt, preferred.as_deref());
+    format!("[dry run] project={project} chosen={preferred:?} other_agent={elsewhere:?} candidates={candidates:?} target={target:?}")
 }
 
 fn place(entrypoint: &str) -> String {
@@ -438,6 +463,14 @@ pub fn permission_words(heard: &str) -> Option<bool> {
         return Some(false);
     }
     (has(&["allow", "approve", "approved"]) || said.join(" ").contains("go ahead") || said.join(" ") == "run it").then_some(true)
+}
+
+/// Whether something is still waiting for the answer the open microphone is listening for.
+pub fn still_asked(app: &AppHandle, permission: bool) -> bool {
+    if !permission {
+        return crate::smart::awaiting_answer();
+    }
+    app.state::<AppState>().tasks.list().iter().any(|t| t.status == Status::Waiting && !t.pending.is_empty())
 }
 
 fn decide_by_voice(state: &AppState, allow: bool) -> Option<Result<String, String>> {
@@ -677,11 +710,24 @@ pub fn voice_follow(state: TauriState<'_, AppState>) -> Option<Follow> {
 #[tauri::command]
 pub fn voice_follow_decide(state: TauriState<'_, AppState>, request_id: String, allow: bool) -> Result<(), String> {
     let task = follow_of(&state).ok_or("Nothing is being followed.")?;
-    state.tasks.decide(&task.task, &request_id, allow)
+    state.tasks.decide(&task.task, &request_id, allow)?;
+    state.voice.cancel_answer();
+    state.tts.stop();
+    Ok(())
+}
+
+#[tauri::command]
+pub fn voice_follow_allow_all(state: TauriState<'_, AppState>) -> Result<(), String> {
+    let task = follow_of(&state).ok_or("Nothing is being followed.")?;
+    state.tasks.allow_all(&task.task)?;
+    state.voice.cancel_answer();
+    state.tts.stop();
+    Ok(())
 }
 
 #[tauri::command]
 pub fn voice_follow_clear(state: TauriState<'_, AppState>) {
+    state.tts.stop();
     if let Ok(mut f) = state.follow.lock() {
         *f = None;
     }
@@ -735,7 +781,7 @@ pub async fn voice_submit_text(app: AppHandle, text: String) -> Result<(), Strin
 
 #[tauri::command]
 pub fn voice_overlay_height(app: AppHandle, height: f64) {
-    crate::place_voice_overlay(&app, height.clamp(100.0, 360.0));
+    crate::place_voice_overlay(&app, height.clamp(100.0, 620.0));
 }
 
 #[tauri::command]
@@ -826,6 +872,8 @@ mod tests {
                 Intent::Recall { project, .. } => ("recall", project.as_deref()),
                 Intent::Launch { project, .. } => ("launch", project.as_deref()),
                 Intent::Explore { project, .. } => ("explore", project.as_deref()),
+                Intent::Say { .. } => ("say", None),
+                Intent::OpenApp { .. } => ("open_app", None),
                 Intent::Confirm => ("confirm", None),
                 Intent::Cancel => ("cancel", None),
                 Intent::Unknown { .. } => ("unknown", None),

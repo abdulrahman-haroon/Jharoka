@@ -28,6 +28,7 @@
     "allow-test-push",
     "allow-test-sound",
     "allow-decide-permission",
+    "allow-task-allow-all",
     "allow-session-history",
     "allow-read-session",
     "allow-read-session-thread",

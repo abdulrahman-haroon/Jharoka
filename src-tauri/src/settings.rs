@@ -50,24 +50,29 @@ pub struct VoiceSettings {
     pub smart: bool,
     /// Off by default. A spoken task for a project starts at once, or goes to that project's open chat, with no card to confirm.
     pub auto_start: bool,
-    /// In toggle mode the recording ends by itself after a pause in speech.
-    pub end_on_silence: bool,
+    /// Off by default. In toggle mode the recording ends by itself after three seconds of silence; otherwise only the talk key or the Done button ends it.
+    pub auto_end: bool,
     /// Off by default. After Jharoka asks a spoken question the microphone opens briefly for the answer.
     pub follow_up: bool,
+    /// Which Claude model understands loose sentences and answers questions: "haiku" (cheapest) or "sonnet".
+    pub assistant_model: String,
 }
 
 impl Default for VoiceSettings {
     fn default() -> Self {
-        Self { enabled: false, hotkey: "Ctrl+Shift+Alt+Space".into(), model: "fast".into(), mode: "hold".into(), smart: false, auto_start: false, end_on_silence: true, follow_up: false }
+        Self { enabled: false, hotkey: "Ctrl+Shift+Alt+Space".into(), model: "fast".into(), mode: "hold".into(), smart: false, auto_start: false, auto_end: false, follow_up: false, assistant_model: "haiku".into() }
     }
 }
 
 pub fn validate_voice(v: &VoiceSettings) -> Result<(), String> {
-    if crate::speech::model(&v.model).is_none() {
+    if !matches!(v.model.as_str(), "fast" | "accurate") {
         return Err("Unknown speech model.".into());
     }
     if !["hold", "toggle"].contains(&v.mode.as_str()) {
         return Err("The talk key works by holding it or by pressing it to start and stop.".into());
+    }
+    if !matches!(v.assistant_model.as_str(), "haiku" | "sonnet") {
+        return Err("The assistant model is haiku or sonnet.".into());
     }
     let parts: Vec<&str> = v.hotkey.split('+').collect();
     let modifiers = parts.iter().take(parts.len().saturating_sub(1)).filter(|p| matches!(p.to_ascii_lowercase().as_str(), "ctrl" | "control" | "alt" | "shift" | "super" | "win" | "cmd")).count();
@@ -87,6 +92,8 @@ pub struct SpeakSettings {
     pub voice: String,
     pub piper_voice: String,
     pub rate: i32,
+    /// 0 to 100.
+    pub volume: i32,
     pub on_done: bool,
     pub on_needs_you: bool,
     pub replies: bool,
@@ -94,7 +101,7 @@ pub struct SpeakSettings {
 
 impl Default for SpeakSettings {
     fn default() -> Self {
-        Self { enabled: false, engine: "windows".into(), voice: String::new(), piper_voice: "amy".into(), rate: 0, on_done: true, on_needs_you: true, replies: true }
+        Self { enabled: false, engine: "windows".into(), voice: String::new(), piper_voice: "amy".into(), rate: 0, volume: 60, on_done: true, on_needs_you: true, replies: true }
     }
 }
 
@@ -355,7 +362,7 @@ mod tests {
 
     #[test]
     fn the_talk_key_needs_a_modifier_and_a_key() {
-        let voice = |hotkey: &str, model: &str| VoiceSettings { enabled: true, hotkey: hotkey.into(), model: model.into(), mode: "hold".into(), smart: false, auto_start: false, end_on_silence: true, follow_up: false };
+        let voice = |hotkey: &str, model: &str| VoiceSettings { enabled: true, hotkey: hotkey.into(), model: model.into(), mode: "hold".into(), smart: false, auto_start: false, auto_end: false, follow_up: false, assistant_model: "haiku".into() };
         for ok in ["Ctrl+Shift+Alt+Space", "Ctrl+Alt+V", "Alt+F9", "Shift+Ctrl+K"] {
             assert!(validate_voice(&voice(ok, "fast")).is_ok(), "{ok}");
         }

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-task-allow-all"
+description = "Enables the task_allow_all command without any pre-configured scope."
+commands.allow = ["task_allow_all"]
+
+[[permission]]
+identifier = "deny-task-allow-all"
+description = "Denies the task_allow_all command without any pre-configured scope."
+commands.deny = ["task_allow_all"]

@@ -23,6 +23,8 @@ pub enum Intent {
     Recall { what: String, project: Option<String> },
     Launch { tool: String, project: Option<String> },
     Explore { what: String, project: Option<String>, query: String },
+    OpenApp { name: String },
+    Say { text: String },
     Unknown { text: String },
 }
 

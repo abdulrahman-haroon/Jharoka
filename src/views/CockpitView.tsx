@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { projectBranch, sessionHistory, taskDismiss, taskReadAloud, taskSend, taskSetModel, taskStart, taskStop, workspaceForgetFolder, type Agent, type AgentTask, type Dashboard, type Project, type SessionRow } from "../api";
+import { getSettings, projectBranch, saveSettings, sessionHistory, taskDismiss, taskReadAloud, taskSend, taskSetModel, taskStart, taskStop, workspaceForgetFolder, type Agent, type AgentTask, type Dashboard, type Project, type SessionRow } from "../api";
 import { providerName } from "../components/Agents";
 import { PlusIcon, SearchIcon } from "../components/Icons";
 import { MODEL_CHOICES, modelName } from "../features/models";
@@ -160,6 +160,8 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, voice,
   useEffect(() => setOpenAgent(null), [selKey, project]);
   const task = sel.kind === "task" ? tasks.find((t) => t.id === sel.id) ?? null : null;
   const row = sel.kind === "session" ? history.find((s) => s.id === sel.id) ?? null : null;
+  const [approvalsOn, setApprovalsOn] = useState(true);
+  useEffect(() => { getSettings().then((s) => setApprovalsOn(s.approvals.enabled)).catch(() => {}); }, []);
   const liveSession = data?.sessions.find((s) => s.id === (task?.session_id ?? (sel.kind === "session" ? sel.id : undefined))) ?? null;
   const runningElsewhere = sel.kind === "session" && !!liveSession && isBusy(liveSession);
   const sessionProvider = row?.provider ?? liveSession?.provider ?? null;
@@ -384,6 +386,13 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, voice,
               onStop={() => run(taskStop(task.id))}
               onReadAloud={task.items.some((i) => i.kind === "agent") ? () => run(taskReadAloud(task.id)) : undefined}
               onSend={(text, images) => (task.status === "idle" ? taskSend(task.id, text, images).then(onChange) : startTask(task.project, text, task.session_id, images))} />
+          )}
+          {sel.kind === "session" && runningElsewhere && liveSession?.state === "needs_you" && (
+            <div className="ck-readonly sh-s sh-t3">
+              <p>Claude is waiting for your answer in {where(liveSession.entrypoint)}. Its Allow / Deny prompt is shown there, so Jharoka can't answer it from here.</p>
+              <p>{approvalsOn ? "Approvals are on, so new permission requests from terminal chats appear in Jharoka first. This one was already waiting in the terminal before that, or it is a question rather than a permission." : "Turn on approvals and the permission requests from terminal chats will appear in Jharoka first, with Allow and Deny."}</p>
+              {!approvalsOn && <button type="button" className="sh-btn" onClick={() => { getSettings().then((s) => saveSettings({ ...s, approvals: { ...s.approvals, enabled: true } })).then((s) => setApprovalsOn(s.approvals.enabled)).catch((e) => setError(String(e))); }}>Turn on approvals</button>}
+            </div>
           )}
           {sel.kind === "session" && runningElsewhere && liveSession && <p className="ck-readonly sh-s sh-t3">This conversation is running in {where(liveSession.entrypoint)} right now, so Jharoka shows it live and can't send to it. You can continue it here once it finishes.</p>}
           {row && !runningElsewhere && (resumable

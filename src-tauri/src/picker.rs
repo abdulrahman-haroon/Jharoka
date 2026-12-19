@@ -63,7 +63,7 @@ pub fn terms(text: &str, ignore: &[String]) -> Vec<String> {
     let mut out = Vec::new();
     let mut word = String::new();
     let mut previous: Option<char> = None;
-    let mut flush = |word: &mut String, out: &mut Vec<String>| {
+    let flush = |word: &mut String, out: &mut Vec<String>| {
         if word.len() > 1 && !STOP.contains(&word.as_str()) && !ignore.iter().any(|i| i == word) {
             out.push(stem(word));
         }

@@ -121,6 +121,7 @@ pub struct Task {
     seen: HashSet<String>,
     #[serde(skip)]
     stopped_by_user: bool,
+    pub allow_all: bool,
 }
 
 #[derive(Default, Debug, PartialEq)]
@@ -252,6 +253,7 @@ impl Task {
             shown_root: folder.to_path_buf(),
             seen: HashSet::new(),
             stopped_by_user: false,
+            allow_all: false,
         })
     }
 
@@ -426,6 +428,11 @@ impl Task {
             }
             Verdict::Ask => {
                 let pending = pending_for(request_id, tool, input);
+                if self.allow_all && !pending.destructive {
+                    self.note_change(tool, input);
+                    out.replies.push(allow_line(request_id, input));
+                    return;
+                }
                 self.pending.push(pending.clone());
                 self.status = Status::Waiting;
                 out.asked = Some(pending);
@@ -470,6 +477,15 @@ impl Task {
         let mut updated = pending.input.clone();
         updated["answers"] = json!(answers);
         Ok(allow_line(request_id, &updated))
+    }
+
+    /// The owner clicked "Allow all in this chat": from now on every request this chat makes is
+    /// allowed, except ones that can delete or overwrite, which still wait. Returns the replies
+    /// for the requests already waiting.
+    pub fn enable_allow_all(&mut self) -> Vec<String> {
+        self.allow_all = true;
+        let waiting: Vec<String> = self.pending.iter().filter(|p| p.kind == "permission" && !p.destructive).map(|p| p.request_id.clone()).collect();
+        waiting.iter().filter_map(|id| self.decide(id, true).ok()).collect()
     }
 
     pub fn decide(&mut self, request_id: &str, allow: bool) -> Result<String, String> {
@@ -652,6 +668,11 @@ impl Tasks {
         write_line(&stdin, &line)
     }
 
+    pub fn allow_all(&self, id: &str) -> Result<(), String> {
+        let (lines, stdin) = self.with(id, |e| (e.task.enable_allow_all(), e.stdin.clone()))?;
+        lines.iter().try_for_each(|line| write_line(&stdin, line))
+    }
+
     pub fn reply_text(&self, id: &str) -> Result<Option<String>, String> {
         self.with(id, |e| e.task.items.iter().rev().find(|i| i.kind == "agent").map(|i| i.text.clone()))
     }
@@ -750,6 +771,25 @@ mod tests {
         assert!(out.asked.is_none());
         assert_eq!(t.status, Status::Working);
         assert_eq!(t.files, vec![format!("src{}a.rs", std::path::MAIN_SEPARATOR)]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn allow_all_for_a_chat_lets_commands_through_but_not_deletions() {
+        let dir = sandbox("allowall");
+        let mut t = task(&dir);
+        let first = t.apply_line(&request("r1", "Bash", json!({ "command": "git diff --stat" })));
+        assert!(first.replies.is_empty());
+        let lines = t.enable_allow_all();
+        assert_eq!(lines.len(), 1);
+        assert_eq!(behavior(&lines[0]), "allow");
+        assert_eq!(t.status, Status::Working);
+        let next = t.apply_line(&request("r2", "Bash", json!({ "command": "python - <<'EOF'\nprint(1)\nEOF" })));
+        assert_eq!(behavior(&next.replies[0]), "allow");
+        assert!(next.asked.is_none());
+        let risky = t.apply_line(&request("r3", "Bash", json!({ "command": "rm -rf build" })));
+        assert!(risky.replies.is_empty());
+        assert!(risky.asked.is_some());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

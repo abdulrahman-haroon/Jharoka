@@ -6,8 +6,10 @@
   "permissions": [
     "allow-voice-state",
     "allow-voice-clear",
+    "allow-voice-hold",
     "allow-voice-follow",
     "allow-voice-follow-decide",
+    "allow-voice-follow-allow-all",
     "allow-voice-follow-clear",
     "allow-voice-confirm",
     "allow-voice-overlay-height",

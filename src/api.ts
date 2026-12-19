@@ -272,8 +272,8 @@ export type AlertSettings = {
   quiet_allow_needs_you: boolean;
 };
 export type GithubSettings = { enabled: boolean; all_accounts: boolean };
-export type VoiceSettings = { enabled: boolean; hotkey: string; model: string; mode: "hold" | "toggle"; smart: boolean; auto_start: boolean; end_on_silence: boolean; follow_up: boolean };
-export type SpeakSettings = { enabled: boolean; engine: "windows" | "piper"; voice: string; piper_voice: "amy" | "ryan" | "jenny" | "alba" | "alan" | "northern"; rate: number; on_done: boolean; on_needs_you: boolean; replies: boolean };
+export type VoiceSettings = { enabled: boolean; hotkey: string; model: string; mode: "hold" | "toggle"; smart: boolean; auto_start: boolean; auto_end: boolean; follow_up: boolean; assistant_model: "haiku" | "sonnet" };
+export type SpeakSettings = { enabled: boolean; engine: "windows" | "piper"; voice: string; piper_voice: "amy" | "ryan" | "jenny" | "alba" | "alan" | "northern"; rate: number; volume: number; on_done: boolean; on_needs_you: boolean; replies: boolean };
 export type TtsStatus = { supported: boolean; engine: boolean; voices: { id: string; label: string; installed: boolean }[]; installing: { what: string; done: number; total: number } | null; error: string };
 export const ttsStatus = () => invoke<TtsStatus>("tts_status");
 export const ttsInstall = (voice: string) => invoke("tts_install", { voice });
@@ -392,6 +392,8 @@ export const workspaceForgetFolder = (name: string) => invoke("workspace_forget_
 export const taskList = () => invoke<AgentTask[]>("task_list");
 export const taskSend = (id: string, message: string, images: Attachment[] = []) => invoke("task_send", { id, message, images });
 export const taskAnswer = (id: string, requestId: string, answers: Record<string, string>) => invoke("task_answer", { id, requestId, answers });
+export const taskAllowAll = (id: string) => invoke("task_allow_all", { id });
+export const voiceFollowAllowAll = () => invoke("voice_follow_allow_all");
 export const taskDecide = (id: string, requestId: string, allow: boolean) => invoke("task_decide", { id, requestId, allow });
 export const taskStop = (id: string) => invoke("task_stop", { id });
 export const taskDismiss = (id: string) => invoke("task_dismiss", { id });
@@ -416,6 +418,7 @@ export type Intent =
   | { kind: "status" }
   | { kind: "recall"; what: string; project: string | null }
   | { kind: "launch"; tool: string; project: string | null }
+  | { kind: "open_app"; name: string }
   | { kind: "explore"; what: string; project: string | null; query: string }
   | { kind: "unknown"; text: string };
 export type VoiceView = {
@@ -439,6 +442,7 @@ export type VoiceView = {
   hold: boolean;
   note: string;
   picks: { id: string; label: string; detail: string }[];
+  question: string;
 };
 export const voicePick = (id: string) => invoke("voice_pick", { id });
 export const voiceContext = (project: string | null, local: boolean) => invoke("voice_context", { project, local });

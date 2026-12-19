@@ -534,7 +534,7 @@ select.sh-input { padding-right: 6px; }
 .files-image img { display: block; width: 100%; max-width: 100%; max-height: 420px; object-fit: contain; align-self: flex-start; border-radius: 6px; border: 1px solid var(--border); background: var(--card-2); }
 
 .is-voice #root { position: fixed; inset: 0; }
-.vcard-root { position: fixed; left: 12px; right: 12px; bottom: 12px; display: flex; justify-content: center; color: var(--sh-t1); font: 400 13px/20px var(--sh-font); -webkit-font-smoothing: antialiased; }
+.vcard-root { position: fixed; left: 12px; right: 12px; bottom: 12px; display: flex; justify-content: center; color: var(--sh-t1); font: 400 12px/18px var(--sh-font); -webkit-font-smoothing: antialiased; }
 .vcard-empty { display: none; }
 .vcard { width: 100%; overflow: hidden; animation: sh-rise 0.16s ease both; }
 .vcard-head { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 8px 0 16px; border-bottom: 1px solid var(--sh-hair); font-size: 12px; line-height: 16px; color: var(--sh-t3); }
@@ -544,9 +544,9 @@ select.sh-input { padding-right: 6px; }
 .vcard-grow { flex: 1; }
 .vcard-x { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--sh-t3); }
 .vcard-x:hover { background: var(--sh-raise); color: var(--sh-t1); }
-.vcard-body { padding: 16px; }
+.vcard-body { padding: 14px 16px; max-height: 320px; overflow-y: auto; }
 .vcard-body p { margin: 0; }
-.vcard-quote { font-size: 16px; line-height: 24px; color: var(--sh-t1); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.vcard-quote { font-size: 13px; line-height: 20px; color: var(--sh-t1); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
 .vcard-ask { margin-top: 12px !important; color: var(--sh-t2); overflow-wrap: anywhere; }
 .vcard-ask b { font-weight: 600; color: var(--sh-t1); }
 .vcard-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 12px; max-height: 112px; overflow-y: auto; }
@@ -561,7 +561,7 @@ select.sh-input { padding-right: 6px; }
 .vcard-fix { margin: 8px 0 0 26px !important; font-size: 12px; line-height: 16px; color: var(--sh-t2); overflow-wrap: anywhere; }
 .vcard-err { margin-top: 8px !important; font-size: 12px; line-height: 16px; color: var(--sh-danger); }
 .vcard-dim { font-size: 12px; line-height: 16px; color: var(--sh-t3); }
-.vcard-foot { display: flex; align-items: center; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--sh-hair); }
+.vcard-foot { flex: none; flex-wrap: wrap; display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--sh-hair); }
 .vcard-btn { display: inline-flex; align-items: center; height: 28px; padding: 0 12px; border: 1px solid var(--sh-hair2); border-radius: 6px; background: transparent; color: var(--sh-t1); font: 600 12px/16px var(--sh-font); white-space: nowrap; }
 .vcard-btn:hover:not(:disabled) { background: var(--sh-raise); }
 .vcard-pri { background: var(--sh-accent); border-color: var(--sh-accent); color: var(--sh-accent-ink); }
@@ -573,6 +573,9 @@ select.sh-input { padding-right: 6px; }
 .vcard-pill > span:last-child { overflow: hidden; text-overflow: ellipsis; }
 .vcard-mic { display: grid; place-items: center; flex: none; width: 20px; height: 20px; border-radius: 50%; background: var(--sh-accent); color: var(--sh-accent-ink); box-shadow: 0 0 0 3px color-mix(in srgb, var(--sh-accent) 18%, transparent); }
 .vcard-wave { height: 14px; }
+.vcard-orb-live { animation: orb-breathe 1.4s ease-in-out infinite; box-shadow: 0 0 0 0 color-mix(in srgb, var(--sh-accent) 40%, transparent); }
+.vcard-mic-live { animation: orb-breathe 1.2s ease-in-out infinite; }
+.vcard-asking .vcard-line { font-size: 13px; line-height: 20px; }
 .vcard-wave i { height: 14px; }
 .vcard-spin { width: 14px; height: 14px; flex: none; border-radius: 50%; border: 2px solid var(--sh-hair2); border-top-color: var(--sh-accent); animation: spin 0.9s linear infinite; }
 
@@ -735,4 +738,4 @@ html, body, #root { height: 100%; overflow: hidden; }
 .vcard-note { margin: 4px 0 0; }
 
 .vcard-follow .vcard-line { display: flex; align-items: center; gap: 8px; }
-.vcard-cmd { margin: 8px 0 0; padding: 8px 10px; max-height: 96px; overflow: auto; border-radius: 6px; background: var(--sh-raise); color: var(--sh-t1); font: 400 12px/18px var(--sh-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.vcard-cmd { margin: 8px 0 0; padding: 8px 10px; max-height: 120px; overflow: auto; border-radius: 6px; background: var(--sh-raise); color: var(--sh-t1); font: 400 11px/16px var(--sh-mono); white-space: pre-wrap; overflow-wrap: anywhere; }

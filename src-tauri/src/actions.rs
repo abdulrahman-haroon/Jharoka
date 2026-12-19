@@ -199,9 +199,7 @@ const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
 
 /// The first line vswhere prints, when it points at devenv.exe.
 pub fn parse_vswhere(output: &str) -> Option<PathBuf> {
-    let line = output.lines().map(str::trim).find(|l| !l.is_empty())?;
-    let path = PathBuf::from(line);
-    path.file_name().is_some_and(|n| n.eq_ignore_ascii_case("devenv.exe")).then_some(path)
+    output.lines().map(str::trim).map(PathBuf::from).find(|p| p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("devenv.exe")))
 }
 
 fn find_devenv() -> Option<PathBuf> {
@@ -209,7 +207,7 @@ fn find_devenv() -> Option<PathBuf> {
     FOUND
         .get_or_init(|| {
             let vswhere = Path::new(&std::env::var_os("ProgramFiles(x86)")?).join("Microsoft Visual Studio").join("Installer").join("vswhere.exe");
-            let (ok, out, _) = run_tool(&vswhere, &["-latest", "-prerelease", "-products", "*", "-property", "productPath", "-utf8"], std::time::Duration::from_secs(10)).ok()?;
+            let (ok, out, _) = run_tool(&vswhere, &["-prerelease", "-products", "*", "-property", "productPath", "-utf8"], std::time::Duration::from_secs(10)).ok()?;
             ok.then(|| parse_vswhere(&out)).flatten().filter(|p| p.is_file())
         })
         .clone()
@@ -255,6 +253,69 @@ pub fn open_in_visual_studio(cwd: &str) -> Result<String, String> {
     allow_foreground();
     flags(&mut cmd, 0).spawn().map_err(|e| format!("Couldn't start Visual Studio: {e}"))?;
     Ok("Opening Visual Studio.".into())
+}
+
+/// Start Menu shortcuts: the programs installed on this computer, by the name Windows lists them under.
+fn start_menu_roots() -> Vec<PathBuf> {
+    let under = |var: &str| std::env::var_os(var).map(|v| Path::new(&v).join("Microsoft").join("Windows").join("Start Menu").join("Programs"));
+    ["ProgramData", "APPDATA"].iter().filter_map(|v| under(v)).filter(|p| p.is_dir()).collect()
+}
+
+fn shortcuts(dir: &Path, depth: u8, out: &mut Vec<(String, PathBuf)>) {
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        if e.file_type().is_ok_and(|t| t.is_dir()) && depth > 0 {
+            shortcuts(&p, depth - 1, out);
+        } else if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("lnk"))
+            && let Some(name) = p.file_stem().map(|s| s.to_string_lossy().into_owned())
+            && !name.to_lowercase().contains("uninstall")
+        {
+            out.push((name, p));
+        }
+    }
+}
+
+fn squash(text: &str) -> String {
+    text.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase()
+}
+
+/// The installed program whose Start Menu name best matches what was said: exact, then starting
+/// with it, then containing it. Nothing is guessed from words that match nothing.
+pub fn pick_app(wanted: &str, apps: &[(String, PathBuf)]) -> Option<(String, PathBuf)> {
+    let wanted = squash(wanted);
+    if wanted.len() < 2 {
+        return None;
+    }
+    apps.iter()
+        .filter_map(|(name, path)| {
+            let key = squash(name);
+            let rank = if key == wanted { 0 } else if key.starts_with(&wanted) { 1 } else if key.contains(&wanted) { 2 } else { return None };
+            Some((rank, key.len(), name.clone(), path.clone()))
+        })
+        .min_by_key(|(rank, len, _, _)| (*rank, *len))
+        .map(|(_, _, name, path)| (name, path))
+}
+
+pub fn find_app(wanted: &str) -> Option<(String, PathBuf)> {
+    let mut apps = Vec::new();
+    for root in start_menu_roots() {
+        shortcuts(&root, 3, &mut apps);
+    }
+    pick_app(wanted, &apps)
+}
+
+/// Opens one Start Menu shortcut by its path: the path is checked to sit inside a Start Menu folder
+/// and is handed to Explorer as a single argument, never to a shell.
+pub fn open_app(path: &Path) -> Result<(), String> {
+    let canonical = path.canonicalize().map_err(|_| "That program is no longer installed.".to_string())?;
+    let inside = start_menu_roots().iter().filter_map(|r| r.canonicalize().ok()).any(|r| canonical.starts_with(r));
+    if !inside || !canonical.extension().is_some_and(|x| x.eq_ignore_ascii_case("lnk")) {
+        return Err("I only open programs from the Start Menu.".into());
+    }
+    let mut cmd = command(Path::new("explorer.exe"));
+    cmd.arg(canonical.to_string_lossy().trim_start_matches(r"\\?\"));
+    allow_foreground();
+    flags(&mut cmd, 0).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
 pub fn open_terminal(cwd: &str) -> Result<(), String> {
@@ -699,17 +760,18 @@ pub fn open_microphone_settings() -> Result<(), String> {
     Err("Open your system's microphone privacy settings.".into())
 }
 
-const SPEAK_SCRIPT: &str = "Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; if ($env:JHAROKA_VOICE) { try { $s.SelectVoice($env:JHAROKA_VOICE) } catch { } }; $s.Rate = [int]$env:JHAROKA_RATE; $s.Speak($env:JHAROKA_SAY)";
+const SPEAK_SCRIPT: &str = "Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; if ($env:JHAROKA_VOICE) { try { $s.SelectVoice($env:JHAROKA_VOICE) } catch { } }; $s.Rate = [int]$env:JHAROKA_RATE; $s.Volume = [int]$env:JHAROKA_VOLUME; $s.Speak($env:JHAROKA_SAY)";
 const VOICES_SCRIPT: &str = "Add-Type -AssemblyName System.Speech; (New-Object System.Speech.Synthesis.SpeechSynthesizer).GetInstalledVoices() | Where-Object { $_.Enabled } | ForEach-Object { $_.VoiceInfo.Name }";
 
 #[cfg(windows)]
-pub fn spawn_speech(text: &str, voice: &str, rate: i32) -> Result<Child, String> {
+pub fn spawn_speech(text: &str, voice: &str, rate: i32, volume: i32) -> Result<Child, String> {
     let exe = find_on_path(&["powershell.exe"]).ok_or("PowerShell isn't available.")?;
     let mut cmd = command(&exe);
     cmd.args(["-NoProfile", "-NonInteractive", "-Command", SPEAK_SCRIPT])
         .env("JHAROKA_SAY", text)
         .env("JHAROKA_VOICE", voice)
         .env("JHAROKA_RATE", rate.clamp(-10, 10).to_string())
+        .env("JHAROKA_VOLUME", volume.clamp(0, 100).to_string())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -717,7 +779,7 @@ pub fn spawn_speech(text: &str, voice: &str, rate: i32) -> Result<Child, String>
 }
 
 #[cfg(not(windows))]
-pub fn spawn_speech(_text: &str, _voice: &str, _rate: i32) -> Result<Child, String> {
+pub fn spawn_speech(_text: &str, _voice: &str, _rate: i32, _volume: i32) -> Result<Child, String> {
     Err("Spoken replies are only available on Windows for now.".into())
 }
 
@@ -794,12 +856,12 @@ pub fn play_wav(_path: &Path) -> Result<Child, String> {
     Err("Playing sound is only available on Windows for now.".into())
 }
 
-pub fn claude_oneshot(system: &str, input: &str, timeout: std::time::Duration) -> Result<String, String> {
+pub fn claude_oneshot(model: &str, system: &str, input: &str, timeout: std::time::Duration) -> Result<String, String> {
     let mut cmd = command(&claude_exe()?);
     cmd.args([
         "-p",
         "--model",
-        "haiku",
+        model,
         "--tools",
         "",
         "--no-session-persistence",
@@ -1285,6 +1347,13 @@ mod tests {
     fn vswhere_output_and_solution_choice_are_read_safely() {
         assert_eq!(parse_vswhere("\n C:\\VS\\18\\Insiders\\Common7\\IDE\\devenv.exe \n"), Some(PathBuf::from("C:\\VS\\18\\Insiders\\Common7\\IDE\\devenv.exe")));
         assert_eq!(parse_vswhere("C:\\Windows\\notepad.exe"), None);
+        let apps = vec![("Firefox Developer Edition".to_string(), PathBuf::from("a.lnk")), ("Firefox".to_string(), PathBuf::from("b.lnk")), ("Visual Studio Code".to_string(), PathBuf::from("c.lnk"))];
+        assert_eq!(pick_app("firefox", &apps).map(|a| a.0), Some("Firefox".into()));
+        assert_eq!(pick_app("Fire fox", &apps).map(|a| a.0), Some("Firefox".into()));
+        assert_eq!(pick_app("code", &apps).map(|a| a.0), Some("Visual Studio Code".into()));
+        assert_eq!(pick_app("chrome", &apps), None);
+        assert_eq!(pick_app("a", &apps), None);
+        assert_eq!(parse_vswhere("C:\\SSMS\\SSMS.exe\nC:\\VS\\Common7\\Tools\\LaunchDevCmd.bat\nC:\\VS\\18\\Common7\\IDE\\devenv.exe"), Some(PathBuf::from("C:\\VS\\18\\Common7\\IDE\\devenv.exe")));
         assert_eq!(parse_vswhere(""), None);
         let root = std::env::temp_dir().join(format!("agentpulse-vs-{}", std::process::id()));
         std::fs::create_dir_all(root.join("src").join("node_modules")).unwrap();
@@ -1383,8 +1452,8 @@ mod tests {
 
     #[test]
     fn reads_signed_in_accounts_from_gh_status() {
-        let text = "github.com\n  ✓ Logged in to github.com account abdul-haroon (keyring)\n  - Active account: true\n\n  ✓ Logged in to github.com account N9889_wingh (keyring)\n  - Active account: false\n";
-        assert_eq!(parse_gh_accounts(text), [("abdul-haroon".to_string(), true), ("N9889_wingh".to_string(), false)]);
+        let text = "github.com\n  ✓ Logged in to github.com account octocat (keyring)\n  - Active account: true\n\n  ✓ Logged in to github.com account work-account (keyring)\n  - Active account: false\n";
+        assert_eq!(parse_gh_accounts(text), [("octocat".to_string(), true), ("work-account".to_string(), false)]);
         assert!(parse_gh_accounts("You are not logged in").is_empty());
         assert!(!valid_login("a b") && !valid_login("") && !valid_login("a;b") && valid_login("N98_x-y"));
     }

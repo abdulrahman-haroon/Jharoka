@@ -23,6 +23,7 @@ export function describeIntent(intent: Intent | null): string {
     case "recall": return intent.what === "read" ? "Read the last reply aloud" : intent.what === "window" ? "Open the window for the last result" : "Show the last result";
     case "explore": return `Look into ${intent.project ?? "the project"}`;
     case "launch": return `Open ${intent.project ?? "the project"} in ${intent.tool === "vscode" ? "VS Code" : intent.tool === "visualstudio" ? "Visual Studio" : intent.tool}`;
+    case "open_app": return `Open ${intent.name}`;
     case "confirm": return "Yes";
     case "cancel": return "Cancel";
     case "unknown": return "Not a command I know. Pick a project to use these words as a task, or say “ask Claude in <project> to …”.";
@@ -41,6 +42,7 @@ export function intentQuestion(intent: Intent | null, suggest = ""): IntentQuest
     case "stop": return ask("Stop the running task in ", intent.project, "?");
     case "compare": return ask("Open Compare for ", intent.project, intent.prompt ? " with this task?" : "?");
     case "status": return ask("Show ", "what is running", "?");
+    case "open_app": return ask("Open ", intent.name, "?");
     case "confirm": return ask("", "Yes", "");
     case "cancel": return ask("", "Cancel", "");
     case "unknown": return suggest ? ask("Send this to ", suggest, "?") : ask("Which project should Claude work on?", "", "");
@@ -106,7 +108,7 @@ export function VoiceCard({ voice, save }: Props) {
       {status?.supported && (
         <>
           <div className="voice-row" role="radiogroup" aria-label="Speech model">
-            {status.models.map((m) => (
+            {status.models.filter((m) => m.id !== "preview").map((m) => (
               <label key={m.id} className={`agent-card ${voice.model === m.id ? "agent-card-on" : ""}`}>
                 <input type="radio" name="voice-model" className="sr-only" checked={voice.model === m.id} disabled={busy} onChange={() => update({ model: m.id })} />
                 <span className="agent-card-name">{m.label}</span>
@@ -114,6 +116,14 @@ export function VoiceCard({ voice, save }: Props) {
               </label>
             ))}
           </div>
+
+          {installed && !busy && !status?.models.find((m) => m.id === "preview")?.installed && (
+            <p className="field-hint">
+              Your words appear a few seconds late while you talk.{" "}
+              <button type="button" className="link-btn" onClick={() => { setError(""); voiceInstall("preview").catch((e) => setError(String(e))); }}>Download the small live-words model (31 MB)</button>{" "}
+              to see them almost as you say them. It is only used for the live preview; the model you chose still writes the final text.
+            </p>
+          )}
 
           {installed && !busy && voice.model !== "fast" && !status?.models.find((m) => m.id === "fast")?.installed && (
             <p className="field-hint">
@@ -155,17 +165,26 @@ export function VoiceCard({ voice, save }: Props) {
           {voice.mode === "toggle" && (
             <>
               <label className="check-row">
-                <input type="checkbox" checked={voice.end_on_silence} onChange={(e) => update({ end_on_silence: e.target.checked })} />
+                <input type="checkbox" checked={voice.auto_end} onChange={(e) => update({ auto_end: e.target.checked })} />
                 Stop listening when I stop talking
               </label>
-              <p className="field-hint">The recording ends about a second after you finish a sentence, or after six seconds of silence. The microphone is still only on between your two key presses, and the indicator is always visible.</p>
+              <p className="field-hint">Off by default: the recording then ends only when you press the talk key again or click Done, so you can pause as long as you like. When on, it also ends after three seconds of silence once you have spoken, or after six seconds if you say nothing. The microphone is still only on between your two key presses, and the indicator is always visible.</p>
             </>
           )}
           <label className="check-row">
             <input type="checkbox" checked={voice.smart} onChange={(e) => update({ smart: e.target.checked })} />
-            Understand loose sentences with Claude
+            Let Claude understand, answer and ask back
           </label>
-          <p className="field-hint">Off by default. When a sentence isn't a command Jharoka knows, one very short message goes to Claude on your own plan (a fraction of a cent) to work out what you meant. You still confirm before anything runs.</p>
+          <p className="field-hint">Off by default. When a sentence isn't a command Jharoka knows, one very short message goes to Claude on your own plan (a fraction of a cent) to work out what you meant. Claude can also answer a question from what Jharoka already shows, or ask you one short question, and remembers the last few sentences for ten minutes. Work on a project still goes through the project's own chat, its permissions and your confirmation.</p>
+          {voice.smart && (
+            <label className="field">
+              <span>Claude model for this</span>
+              <select value={voice.assistant_model} onChange={(e) => update({ assistant_model: e.target.value as "haiku" | "sonnet" })}>
+                <option value="haiku">Haiku (fastest, cheapest)</option>
+                <option value="sonnet">Sonnet (understands more)</option>
+              </select>
+            </label>
+          )}
 
           <label className="check-row">
             <input type="checkbox" checked={voice.follow_up} onChange={(e) => update({ follow_up: e.target.checked })} />

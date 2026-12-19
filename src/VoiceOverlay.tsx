@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { getSettings, openMicrophoneSettings, voiceFollow, voiceFollowClear, voiceFollowDecide, type Follow, voiceClear, voiceConfirm, voiceOverlayHeight, voicePick, voiceState, type VoiceView } from "./api";
+import { getSettings, openMicrophoneSettings, voiceFollow, voiceFollowClear, voiceFollowAllowAll, voiceFollowDecide, type Follow, voiceClear, voiceHold, voiceConfirm, voiceOverlayHeight, voicePick, voiceState, type VoiceView } from "./api";
 import { describeIntent, intentQuestion } from "./components/VoiceCard";
 import { AlertIcon, CheckIcon, CloseIcon, MicIcon } from "./components/Icons";
 import { Level, hotkeyLabel } from "./features/voice";
@@ -11,7 +11,7 @@ const DONE_MS = 20000;
 const FIRST_CHIPS = 7;
 const MARGIN = 12;
 
-const ACTION: Record<string, string> = { run: "Start", unknown: "Start", open: "Open", compare: "Open", stop: "Stop", clone: "Clone", status: "Show" };
+const ACTION: Record<string, string> = { run: "Start", unknown: "Start", open: "Open", open_app: "Open", compare: "Open", stop: "Stop", clone: "Clone", status: "Show" };
 
 const hide = () => getCurrentWindow().hide().catch(() => {});
 
@@ -73,7 +73,7 @@ export default function VoiceOverlay() {
     const el = root.current;
     if (!el) return;
     const report = () => {
-      const height = Math.max(100, Math.min(360, Math.ceil(el.getBoundingClientRect().height) + MARGIN * 2));
+      const height = Math.max(100, Math.min(620, Math.ceil(el.getBoundingClientRect().height) + MARGIN * 2));
       if (height !== sent.current) {
         sent.current = height;
         voiceOverlayHeight(height).catch(() => {});
@@ -130,9 +130,37 @@ export default function VoiceOverlay() {
               <span className="vcard-dim">{ask.voice_ok ? `${talk || "Press the talk key"}, then say “allow” or “deny”.` : "This one is risky, so it needs a click."}</span>
               <span className="vcard-grow" />
               <button type="button" className="vcard-btn" disabled={busy} onClick={() => decide(false)}>Deny</button>
+              <button type="button" className="vcard-btn" disabled={busy} title="Stops asking for this chat. Anything that can delete or overwrite files will still ask." onClick={() => { setBusy(true); setError(""); voiceFollowAllowAll().catch((e) => setError(String(e))).finally(() => setBusy(false)); }}>Allow all</button>
               <button type="button" className="vcard-btn vcard-pri" disabled={busy} onClick={() => decide(true)}>Allow once</button>
             </footer>
           )}
+        </section>
+      </div>
+    );
+  }
+
+  if (view && phase === "listening" && !view.quiet) {
+    const done = () => { setBusy(true); voiceHold(true).then(() => voiceHold(false)).catch((e) => setError(String(e))); };
+    return (
+      <div className="vcard-root" ref={root}>
+        <section className="vcard sh-glass vcard-asking" role="status" aria-live="polite">
+          <header className="vcard-head">
+            <span className="vcard-orb vcard-orb-live" aria-hidden="true" />
+            <b>Jharoka</b>
+            <span>· {view.question ? "asking you" : "listening"}</span>
+          </header>
+          <div className="vcard-body">
+            {view.question && <p className="vcard-line">{view.question}</p>}
+            <p className={view.partial ? "vcard-quote" : "vcard-dim"}>{view.partial ? `“${view.partial}”` : view.question ? "Say your answer, then click Done." : "Go ahead, I'm listening. Click Done when you have finished."}</p>
+            {error && <p className="vcard-err" role="alert">{error}</p>}
+          </div>
+          <footer className="vcard-foot">
+            <span className="vcard-mic vcard-mic-live" aria-hidden="true"><MicIcon size={11} /></span>
+            <Level level={view.level} bars={6} className="vcard-wave" />
+            <span className="vcard-grow" />
+            <button type="button" className="vcard-btn" onClick={() => voiceClear().catch(() => {})}>Cancel</button>
+            <button type="button" className="vcard-btn vcard-pri" disabled={busy} onClick={done}>Done</button>
+          </footer>
         </section>
       </div>
     );
@@ -167,6 +195,7 @@ export default function VoiceOverlay() {
   const chips = more ? view.choices : view.choices.slice(0, FIRST_CHIPS);
   const guessed = unknown && !!view.suggest && !other;
   const failed = phase === "failed";
+  const asking = phase === "done" && view.outcome.trim().endsWith("?");
 
   return (
     <div className="vcard-root" ref={root}>
@@ -174,7 +203,7 @@ export default function VoiceOverlay() {
         <header className="vcard-head">
           <span className="vcard-orb" aria-hidden="true" />
           <b>Jharoka</b>
-          <span>· {failed ? "couldn't do that" : phase === "done" ? "done" : "heard you"}</span>
+          <span>· {failed ? "couldn't do that" : asking ? "asking you" : phase === "done" ? "done" : "heard you"}</span>
           <span className="vcard-grow" />
           {phase === "ready" && <span>Transcribed on this PC</span>}
           {!confirming && <button type="button" className="vcard-x" onClick={dismiss} aria-label="Dismiss"><CloseIcon size={12} /></button>}
@@ -213,7 +242,7 @@ export default function VoiceOverlay() {
               )}
             </>
           )}
-          {phase === "done" && <p className="vcard-line"><span className="vcard-ok" aria-hidden="true"><CheckIcon size={12} /></span>{view.outcome}</p>}
+          {phase === "done" && <p className="vcard-line">{!asking && <span className="vcard-ok" aria-hidden="true"><CheckIcon size={12} /></span>}{view.outcome}</p>}
           {failed && (
             <>
               <p className="vcard-line"><span className="vcard-bad" aria-hidden="true"><AlertIcon size={12} /></span>{view.error}</p>

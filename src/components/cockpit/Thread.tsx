@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { readAgentThread, readSessionThread, taskAnswer, taskDecide, type AgentTask, type Provider, type ThreadMessage, type Question, type TaskItem, type TaskRequest } from "../../api";
+import { readAgentThread, readSessionThread, taskAllowAll, taskAnswer, taskDecide, type AgentTask, type Provider, type ThreadMessage, type Question, type TaskItem, type TaskRequest } from "../../api";
 import { providerName } from "../Agents";
 import { Markdown } from "../../features/Markdown";
 import { imagesFor, splitAttached } from "../../features/sentImages";
@@ -78,6 +78,7 @@ export function Approval({ taskId, r, onDone, onError }: { taskId: string; r: Ta
       <div className="ck-card-act">
         <button type="button" className="sh-btn sh-pri" disabled={busy} onClick={() => decide(true)}>Allow once</button>
         <button type="button" className="sh-btn" disabled={busy} onClick={() => decide(false)}>Deny</button>
+        <button type="button" className="sh-btn" disabled={busy} title="Stops asking for this chat. Anything that can delete or overwrite files will still ask." onClick={() => { setBusy(true); taskAllowAll(taskId).then(onDone).catch((e) => { onError(String(e)); setBusy(false); }); }}>Allow all in this chat</button>
       </div>
     </section>
   );
