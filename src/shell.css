@@ -725,10 +725,11 @@ html, body, #root { height: 100%; overflow: hidden; }
 .ck-ctxwarn .sh-btn { flex: none; }
 .ck-meta-warn { color: var(--sh-need); }
 
-.vcard-picks { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
-.vcard-pick { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--sh-hair2); background: transparent; color: inherit; font: inherit; text-align: left; }
-.vcard-pick:hover { background: var(--sh-raise); }
-.vcard-pick-on { border-color: var(--sh-accent); background: color-mix(in srgb, var(--sh-accent) 8%, transparent); }
+.vcard-picks { display: flex; flex-direction: column; align-items: stretch; gap: 6px; margin-top: 12px; }
+.vcard-picks .vcard-pick { display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 2px; width: 100%; height: auto; min-height: 0; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--sh-hair2); background: transparent; color: var(--sh-t1); font: 400 13px/18px var(--sh-font); text-align: left; }
+.vcard-picks .vcard-pick:hover { background: var(--sh-raise); }
+.vcard-picks .vcard-pick-on, .vcard-picks .vcard-pick-on:hover { border-color: var(--sh-accent); background: color-mix(in srgb, var(--sh-accent) 10%, transparent); }
+.vcard-picks .vcard-pick-title { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vcard-pick-title { display: flex; align-items: center; gap: 8px; font-weight: 600; }
 .vcard-rec { font-style: normal; font-size: 10px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--sh-accent); }
 .vcard-note { margin: 4px 0 0; }

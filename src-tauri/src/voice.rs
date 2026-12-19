@@ -169,6 +169,13 @@ fn blank(seq: u64) -> View {
     }
 }
 
+const DANGLING: [&str; 16] = ["the", "a", "an", "in", "on", "to", "of", "and", "so", "then", "for", "with", "that", "my", "this", "is"];
+
+fn is_fragment(text: &str) -> bool {
+    let words: Vec<String> = text.split_whitespace().map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase()).collect();
+    words.len() < 2 || words.last().is_some_and(|w| DANGLING.contains(&w.as_str()))
+}
+
 fn failed(seq: u64, error: String, took_ms: Option<u64>) -> View {
     View { phase: Phase::Failed, fix: fix_for(&error).into(), error, took_ms, ..blank(seq) }
 }
@@ -444,8 +451,14 @@ impl Voice {
         if let Step::Execute(Intent::Unknown { text }) = &step {
             step = if earlier_suggestion.is_empty() { Step::Show } else { Step::Execute(Intent::Run { project: earlier_suggestion.clone(), prompt: text.clone() }) };
         }
+        if step == Step::Show && earlier_suggestion.is_empty() && !view.dictate && view.phase == Phase::Ready
+            && let Some(Intent::Unknown { text }) = &view.intent
+            && is_fragment(text)
+        {
+            view = View { transcript: text.clone(), ..failed(seq, format!("I only caught “{text}”, and didn't catch the rest."), Some(started.elapsed().as_millis() as u64)) };
+        }
         let mut asking = false;
-        if step == Step::Show && view.phase == Phase::Ready && !view.dictate {
+        if step == Step::Show && view.phase == Phase::Ready && view.phase == Phase::Ready && !view.dictate {
             let task = match &view.intent {
                 Some(Intent::Run { project, prompt }) => Some((project.clone(), prompt.clone())),
                 Some(Intent::Unknown { text }) if !view.suggest.is_empty() && !text.is_empty() => Some((view.suggest.clone(), text.clone())),
@@ -1008,5 +1021,18 @@ mod tests {
         let view = voice.view();
         assert_eq!((view.phase, view.seq, view.transcript.as_str()), (Phase::Idle, 7, ""));
         assert!(voice.listening_for().is_none() && voice.pending().is_none());
+    }
+
+    #[test]
+    fn a_fragment_is_not_offered_as_a_task() {
+        let voice = Voice::default();
+        voice.set_context(Some("web".into()), false);
+        let context = voice.lock().context.clone();
+        voice.complete(1, Ok("So in the".into()), &names(), Instant::now(), &quiet_callbacks(), None, &context);
+        let view = voice.view();
+        assert_eq!(view.phase, Phase::Failed, "{:?}", view.intent);
+        assert!(view.error.contains("So in the"));
+        assert!(view.fix.contains("key held"));
+        assert!(voice.pending().is_none());
     }
 }
