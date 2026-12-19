@@ -417,7 +417,7 @@ pub fn run_intent(app: &AppHandle, intent: Intent) -> Result<String, String> {
                     }
                     Err(format!("{project} is waiting for your OK on something first. Answer that, then say this again."))
                 }
-                Target::Resume { session, .. } if state.voice.chat().is_none() && candidates.iter().any(|c| c.id == session && c.tokens > BIG_CHAT_TOKENS) => {
+                Target::Resume { session, .. } if candidates.iter().any(|c| c.id == session && c.tokens > BIG_CHAT_TOKENS) => {
                     let tokens = candidates.iter().find(|c| c.id == session).map_or(0, |c| c.tokens);
                     start_task(app, &state, &project, &prompt, None, None, None, &images).map(|_| format!("Started a new chat in {project}: the latest one already holds {}K tokens, and every step of a new task would read all of it again.", tokens / 1000))
                 }
@@ -792,24 +792,27 @@ fn pick_plan(app: &AppHandle, project: &str, prompt: &str) -> Option<crate::voic
     }
     let title_of = |id: &str| chats.iter().find(|c| c.id == id).map(|c| c.title.clone()).unwrap_or_default();
     let ignore = crate::names::tokens(project);
+    let tokens_of = |id: &str| id.strip_prefix("session:").and_then(|s| state.cache.lock().ok().and_then(|c| c.meta().get(s).map(|m| m.context_tokens))).unwrap_or(0);
+    let size = |id: &str| { let t = tokens_of(id); if t > BIG_CHAT_TOKENS { format!(" · {}K tokens, every step re-reads all of it", t / 1000) } else { String::new() } };
+    let option = |r: crate::picker::Ranked| {
+        let how = match r.state {
+            Chats::IdleInApp => "open here".to_string(),
+            Chats::Waiting => "waiting for your answer".to_string(),
+            Chats::OpenElsewhere => format!("open in {} (continues a copy)", if r.place.is_empty() { "another window" } else { &r.place }),
+            _ => "can be continued".to_string(),
+        };
+        let matched = if r.matches.is_empty() { String::new() } else { format!(" · matches {}", r.matches.join(", ")) };
+        PickOption { detail: format!("{} · {how}{matched}{}", ago(r.age_hours), size(&r.id)), id: r.id, label: r.title }
+    };
     Some(match crate::picker::decide(prompt, &ignore, &chats) {
+        // A huge chat is never continued without asking: it makes every step expensive.
+        Decision::Auto { id, .. } if tokens_of(&id) > BIG_CHAT_TOKENS => {
+            let ranked = crate::picker::rank(prompt, &ignore, &chats);
+            PickPlan::Ask { options: ranked.into_iter().filter(|r| r.id == id).map(option).collect() }
+        }
         Decision::Auto { id, why } => PickPlan::Auto { label: title_of(&id), id, why },
         Decision::New { why } => PickPlan::New { why },
-        Decision::Ask { options, .. } => PickPlan::Ask {
-            options: options
-                .into_iter()
-                .map(|r| {
-                    let how = match r.state {
-                        Chats::IdleInApp => "open here".to_string(),
-                        Chats::Waiting => "waiting for your answer".to_string(),
-                        Chats::OpenElsewhere => format!("open in {} (continues a copy)", if r.place.is_empty() { "another window" } else { &r.place }),
-                        _ => "can be continued".to_string(),
-                    };
-                    let matched = if r.matches.is_empty() { String::new() } else { format!(" · matches {}", r.matches.join(", ")) };
-                    PickOption { id: r.id, label: r.title, detail: format!("{} · {how}{matched}", ago(r.age_hours)) }
-                })
-                .collect(),
-        },
+        Decision::Ask { options, .. } => PickPlan::Ask { options: options.into_iter().map(option).collect() },
     })
 }
 

@@ -556,10 +556,6 @@ impl Voice {
                         view.note = format!("Starting a new chat ({why}).");
                         self.lock().chosen = Some((project, "new".into()));
                     }
-                    Some(PickPlan::Ask { options }) if chat.is_some() && !options.is_empty() => {
-                        view.note = format!("Continuing \"{}\".", options[0].label);
-                        self.lock().chosen = Some((project, options[0].id.clone()));
-                    }
                     Some(PickPlan::Ask { options }) => {
                         view.picks = options;
                         view.confirm = true;
@@ -750,10 +746,6 @@ impl Voice {
 
     pub fn set_recent(&self, project: Option<String>) {
         self.lock().context.recent = project;
-    }
-
-    pub fn chat(&self) -> Option<String> {
-        self.lock().context.chat.clone()
     }
 
     pub fn set_chat(&self, project: Option<String>) {
