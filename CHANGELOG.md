@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.10.0
+
+- **Project groups:** Projects are sorted by the GitHub account in their git remote (your SSH profile names, such as personal and work). Home and the Cockpit list can show one group at a time, and Settings has a Project groups tab to rename groups and move projects.
+- **A voice card that stays open:** It never closes by itself. It has a message box for pasted text, files with previews, a Speak button and a New session button. Spoken words are added to the box while it has text.
+- **Chat mode:** Pick a project under "Chat with" and everything you say or type goes word for word to that project's Claude chat. "Also read" adds more project folders to the same chat. Claude's finished reply appears on the card.
+- **Pictures, screenshots and files:** Attach pictures (paste or choose), PDF, Word and text files to a spoken task. Say "look at my screen" and a screenshot is attached, always confirmed first.
+- **Long dictation:** No limit on how long a spoken or typed task can be. The live words keep the whole dictation, and Edit moves the heard words into the message box.
+- **Fewer interruptions:** A chat started inside Jharoka no longer reports each permission request a second time to the floating window, Allow all no longer stops for words inside a script, and clicking a notification opens the chat in the app.
+- **Cheaper spoken tasks:** A spoken task starts a new chat instead of resuming a conversation over 200K tokens.
+- **Orbit and Cockpit:** Projects used in the last day show when they were used, and the rest are ordered by how long they have been idle. A running chat on Home opens in the Cockpit chat.
+- **Changes tab:** All files by default with wrapped lines, a file tree, and file names that stay visible while you scroll.
+- **Fixes:** A project can be added again after its old folder moved, and Settings lists the folders that no longer exist.
+
 ## 0.9.0
 
 - **Voice assistant:** Every spoken sentence now goes through Claude first (or Copilot or Codex, your choice in Settings > Voice). It answers, asks you back, and routes to actions. After a question the microphone reopens for your answer.
