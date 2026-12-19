@@ -2,9 +2,11 @@
 
 A local Windows tray app for AI coding agents. See what Claude Code, GitHub Copilot CLI and OpenAI Codex CLI are doing, what they cost, and when they need you. You can also start and talk to Claude Code chats from it.
 
-[![Jharoka tour, sped up. Click to watch the full video.](docs/demo.gif)](docs/demo.mp4)
+<p align="center">
+  <a href="docs/demo.mp4"><img src="docs/demo.gif" alt="Jharoka tour, sped up. Click to watch the full video." width="720"></a>
+</p>
 
-*A quick preview, sped up. [Watch the full two-minute video](docs/demo.mp4) with calm music and captions. It uses made-up demo data.*
+<p align="center"><em>A quick preview, sped up. <a href="docs/demo.mp4">Watch the full two-minute video</a> with calm music and captions. It uses made-up demo data.</em></p>
 
 ## What it does
 
