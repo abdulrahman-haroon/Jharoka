@@ -76,6 +76,8 @@ const PREVIEW_EVERY: Duration = Duration::from_millis(300);
 const PREVIEW_MIN_SAMPLES: usize = 12_000;
 /// While the last moments are silent there is nothing new to hear, and the engine only invents words.
 const PREVIEW_TAIL_SAMPLES: usize = 12_000;
+/// The live words are heard in chunks of about 20 seconds, so a long dictation neither slows down nor loses its start.
+const PREVIEW_CHUNK_SAMPLES: usize = 16_000 * 20;
 
 pub type Refine = Arc<dyn Fn(&str, &[String]) -> Option<Intent> + Send + Sync>;
 pub type Execute = Arc<dyn Fn(Intent) + Send + Sync>;
@@ -319,6 +321,8 @@ impl Voice {
     fn preview(&self, seq: u64, live: Live) {
         let shared = self.clone();
         std::thread::spawn(move || {
+            // Words already settled in chunks, where the next chunk starts, and the words of the open chunk.
+            let (mut settled, mut from, mut open) = (String::new(), 0usize, String::new());
             loop {
                 std::thread::sleep(PREVIEW_EVERY);
                 let samples = {
@@ -328,19 +332,24 @@ impl Voice {
                         _ => return,
                     }
                 };
-                let tail = &samples[samples.len().saturating_sub(PREVIEW_TAIL_SAMPLES)..];
-                if samples.len() < PREVIEW_MIN_SAMPLES || !audio::has_speech(&samples) || !audio::has_speech(tail) {
+                let window = &samples[from.min(samples.len())..];
+                let tail = &window[window.len().saturating_sub(PREVIEW_TAIL_SAMPLES)..];
+                if window.len() < PREVIEW_MIN_SAMPLES || !audio::has_speech(window) || !audio::has_speech(tail) {
                     continue;
                 }
-                let text = live(&samples);
+                let text = live(window);
                 let mut inner = shared.lock();
                 if inner.view.seq != seq || inner.view.phase != Phase::Listening {
                     return;
                 }
-                let kept = inner.view.partial.chars().count();
-                if let Some(text) = text.filter(|t| !t.is_empty() && (kept < 20 || t.chars().count() * 2 >= kept)) {
-                    inner.view.partial = text;
+                let Some(text) = text.filter(|t| !t.is_empty() && (open.chars().count() < 20 || t.chars().count() * 2 >= open.chars().count())) else { continue };
+                open = text;
+                if window.len() > PREVIEW_CHUNK_SAMPLES {
+                    settled = format!("{settled} {open}").trim().to_string();
+                    open.clear();
+                    from = samples.len();
                 }
+                inner.view.partial = format!("{settled} {open}").trim().to_string();
             }
         });
     }

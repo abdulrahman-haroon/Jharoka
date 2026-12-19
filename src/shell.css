@@ -917,4 +917,4 @@ html, body, #root { height: 100%; overflow: hidden; }
 .vcard-editbox { display: flex; flex-direction: column; gap: 8px; }
 .vcard-editbox textarea { width: 100%; resize: vertical; padding: 8px 10px; border: 1px solid var(--sh-hair2); border-radius: 8px; background: var(--sh-raise); color: var(--sh-t1); font: 400 13px/18px var(--sh-font); }
 .vcard-editbtns { display: flex; justify-content: flex-end; gap: 8px; }
-.vcard-live-edit { width: 100%; resize: vertical; padding: 8px 10px; border: 1px solid var(--sh-hair2); border-radius: 8px; background: var(--sh-raise); color: var(--sh-t1); font: 400 13px/18px var(--sh-font); }
+

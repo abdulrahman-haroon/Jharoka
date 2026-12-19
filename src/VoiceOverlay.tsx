@@ -32,6 +32,7 @@ export default function VoiceOverlay() {
   const [draft, setDraft] = useState<string | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const sent = useRef(0);
+  const editAfter = useRef(false);
   const phase = view?.phase ?? "idle";
   const seq = view?.seq ?? 0;
   const confirming = phase === "ready" && !!view?.confirm;
@@ -47,6 +48,12 @@ export default function VoiceOverlay() {
   }, []);
 
   useEffect(() => { setError(""); setPick(view?.suggest || null); setMore(false); setOther(false); setBusy(false); setDraft(null); setChoice(view?.picks[0]?.id ?? ""); }, [seq, phase]);
+
+  useEffect(() => {
+    if (!editAfter.current) return;
+    if (phase === "ready" && confirming && view) { editAfter.current = false; voicePause().catch(() => {}); setDraft(view.transcript); }
+    else if (phase === "ready" || phase === "failed" || phase === "idle") editAfter.current = false;
+  }, [phase, seq, confirming]);
 
   useEffect(() => {
     if (phase === "working") setSince(Date.now());
@@ -143,11 +150,7 @@ export default function VoiceOverlay() {
   }
 
   if (view && phase === "listening" && !view.quiet) {
-    const done = () => {
-      setBusy(true);
-      if (draft !== null && draft.trim()) { const t = draft; setDraft(null); voiceClear().then(() => voiceSubmitText(t)).catch((e) => setError(String(e))); return; }
-      voiceHold(true).then(() => voiceHold(false)).catch((e) => setError(String(e)));
-    };
+    const done = () => { setBusy(true); voiceHold(true).then(() => voiceHold(false)).catch((e) => setError(String(e))); };
     return (
       <div className="vcard-root" ref={root}>
         <section className="vcard sh-glass vcard-asking" role="status" aria-live="polite">
@@ -158,11 +161,7 @@ export default function VoiceOverlay() {
           </header>
           <div className="vcard-body">
             {view.question && <p className="vcard-line">{view.question}</p>}
-            {draft !== null ? (
-              <textarea className="vcard-live-edit" autoFocus rows={Math.min(8, Math.max(2, Math.ceil(draft.length / 48)))} value={draft} onChange={(e) => setDraft(e.target.value)} aria-label="Correct the words, then click Done" />
-            ) : (
-              <p className={view.partial ? "vcard-quote" : "vcard-dim"}>{view.partial ? `“${view.partial}”` : view.question ? "Say your answer, then click Done." : "Go ahead, I'm listening. Click Done when you have finished."}{view.partial && <button type="button" className="vcard-edit" title="Fix the words yourself; Done then uses your text" onClick={() => setDraft(view.partial)}>Edit</button>}</p>
-            )}
+            <p className={view.partial ? "vcard-quote" : "vcard-dim"}>{view.partial ? `“${view.partial}”` : view.question ? "Say your answer, then click Done." : "Go ahead, I'm listening. Click Done when you have finished."}{view.partial && !view.question && <button type="button" className="vcard-edit" title="Stop listening and correct the words" disabled={busy} onClick={() => { editAfter.current = true; done(); }}>Stop and edit</button>}</p>
             <VoicePics pics={pics} onPics={setPics} onError={setError} compact />
             {error && <p className="vcard-err" role="alert">{error}</p>}
           </div>
