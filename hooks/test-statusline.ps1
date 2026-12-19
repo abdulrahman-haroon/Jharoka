@@ -34,7 +34,7 @@ try {
     Assert 'snapshot: numbers only, known windows only' ($snap.rate_limits.five_hour.used_percentage -eq 23.6 -and $snap.rate_limits.seven_day.used_percentage -eq 41 -and $snap.rate_limits.five_hour.resets_at -eq 1781524700 -and -not $snap.rate_limits.extra -and $snap.ts) (Get-Content $snapFile -Raw)
 
     $seen = Get-Content $seenFile -Raw | ConvertFrom-Json
-    Assert 'seen note: field names only, limits flagged' ($seen.has_rate_limits -eq $true -and $seen.fields -contains 'model' -and $seen.fields -contains 'rate_limits' -and (Get-Content $seenFile -Raw) -notmatch 'Opus|23.6') (Get-Content $seenFile -Raw)
+    Assert 'seen note: field names only, limits flagged' ($seen.has_rate_limits -eq $true -and $seen.fields -contains 'model' -and $seen.fields -contains 'rate_limits' -and ($seen.fields -join ',') -notmatch 'Opus|23.6' -and -not ($seen.PSObject.Properties.Name | Where-Object { $_ -notin 'ts', 'has_rate_limits', 'fields' })) (Get-Content $seenFile -Raw)
 
     # The user's own line works in both Git Bash and PowerShell (how Claude Code may run it).
     $line = Join-Path $root 'line.ps1'
