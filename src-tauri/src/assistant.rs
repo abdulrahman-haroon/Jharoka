@@ -402,6 +402,10 @@ pub fn run_intent(app: &AppHandle, intent: Intent) -> Result<String, String> {
                     }
                     Err(format!("{project} is waiting for your OK on something first. Answer that, then say this again."))
                 }
+                Target::Resume { session, .. } if candidates.iter().any(|c| c.id == session && c.tokens > BIG_CHAT_TOKENS) => {
+                    let tokens = candidates.iter().find(|c| c.id == session).map_or(0, |c| c.tokens);
+                    start_task(app, &state, &project, &prompt, None, None, None, &images).map(|_| format!("Started a new chat in {project}: the latest one already holds {}K tokens, and every step of a new task would read all of it again.", tokens / 1000))
+                }
                 Target::Resume { session, fork } => start_task(app, &state, &project, &prompt, Some((&session, fork)), None, None, &images).map(|_| format!("Continued the latest chat in {project}{}.", if fork { " as a copy" } else { "" })),
                 Target::Busy { place } => start_task(app, &state, &project, &prompt, None, None, None, &images).map(|_| format!("Started a new chat in {project}: the latest one is busy in {place}.")),
                 Target::New => start_task(app, &state, &project, &prompt, None, None, None, &images).map(|_| format!("Started a task in {project}.")),
@@ -481,6 +485,8 @@ pub struct Candidate {
     pub busy: bool,
     pub place: String,
     pub open_somewhere: bool,
+    /// How much of the model's context this conversation already fills.
+    pub tokens: u64,
 }
 
 #[derive(Debug, PartialEq)]
@@ -535,6 +541,8 @@ pub fn pick_session(project: &str, tasks: &[workspace::Task], sessions: &[Candid
 }
 
 const OPEN_WINDOW_SECS: i64 = 600;
+/// A conversation this long is not continued by a spoken task on its own: each step would re-read it.
+const BIG_CHAT_TOKENS: u64 = 200_000;
 
 /// A project whose newest conversation is with an agent Jharoka can read and open but not send to.
 /// Saying "Claude" in the sentence, or asking for a new chat, overrides it.
@@ -573,7 +581,8 @@ fn session_candidates(state: &AppState, project: &str, wanted: Option<&str>) -> 
         .map(|r| {
             let busy = live.get(&r.id).is_some_and(|s| matches!(*s, "working" | "needs_you"));
             let recent = r.last_active.parse::<jiff::Timestamp>().is_ok_and(|t| now.duration_since(t) < jiff::SignedDuration::from_secs(OPEN_WINDOW_SECS));
-            Candidate { id: r.id.clone(), busy, place: place(&r.entrypoint), open_somewhere: recent }
+            let tokens = state.cache.lock().ok().and_then(|c| c.meta().get(r.id.as_str()).map(|m| m.context_tokens)).unwrap_or(0);
+            Candidate { id: r.id.clone(), busy, place: place(&r.entrypoint), open_somewhere: recent, tokens }
         })
         .collect()
 }
@@ -1153,8 +1162,8 @@ mod tests {
         waiting.id = "t3".into();
         waiting.project = "docs".into();
         let tasks = vec![idle, working, waiting];
-        let old = Candidate { id: "s1".into(), busy: false, place: "VS Code".into(), open_somewhere: true };
-        let busy = Candidate { id: "s2".into(), busy: true, place: "a terminal".into(), open_somewhere: false };
+        let old = Candidate { id: "s1".into(), busy: false, place: "VS Code".into(), open_somewhere: true, tokens: 0 };
+        let busy = Candidate { id: "s2".into(), busy: true, place: "a terminal".into(), open_somewhere: false, tokens: 0 };
         assert_eq!(super::pick_session("web", &tasks, &[], "fix it", None), Target::Task("t1".into()));
         assert_eq!(super::pick_session("api", &tasks, &[], "fix it", None), Target::Queue("t2".into()));
         assert_eq!(super::pick_session("docs", &tasks, &[], "fix it", None), Target::Waiting);
