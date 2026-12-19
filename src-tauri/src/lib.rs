@@ -69,6 +69,7 @@ struct AppState {
     voice_key: Mutex<Option<String>>,
     folders: Mutex<Vec<folders::Folder>>,
     folders_path: PathBuf,
+    follow: Mutex<Option<String>>,
     project_roots: Mutex<Vec<String>>,
     project_roots_path: PathBuf,
     nav: Mutex<Option<assistant::Nav>>,
@@ -885,7 +886,7 @@ fn place_voice_overlay(app: &AppHandle, height: f64) {
     let _ = overlay.set_position(tauri::PhysicalPosition::new(origin.x + (area.width as i32 - width) / 2, origin.y + area.height as i32 - tall - margin));
 }
 
-fn show_voice_overlay(app: &AppHandle) {
+pub(crate) fn show_voice_overlay(app: &AppHandle) {
     let Some(overlay) = ensure_voice_overlay(app) else { return };
     place_voice_overlay(app, VOICE_OVERLAY_HEIGHT);
     let _ = overlay.show();
@@ -1113,7 +1114,8 @@ fn voice_clear(app: AppHandle) {
 
 fn notify_task_waiting(app: &AppHandle, project: &str, pending: &workspace::Pending) {
     let detail: String = pending.detail.lines().next().unwrap_or("").chars().take(120).collect();
-    let title = if pending.kind == "question" { format!("{project}: Claude has a question") } else { format!("{project}: your OK is needed") };
+    let by_voice = pending.voice_ok && app.state::<AppState>().follow.lock().is_ok_and(|f| f.as_deref() == Some(project));
+    let title = if pending.kind == "question" { format!("{project}: Claude has a question") } else if by_voice { format!("{project}: your OK is needed (say allow or deny)") } else { format!("{project}: your OK is needed") };
     let alert = events::Alert {
         kind: AlertKind::NeedsYou,
         project: project.to_string(),
@@ -1123,6 +1125,37 @@ fn notify_task_waiting(app: &AppHandle, project: &str, pending: &workspace::Pend
         took_secs: None,
     };
     on_alert(app, &alert);
+    if app.state::<AppState>().follow.lock().is_ok_and(|f| f.as_deref() == Some(project)) {
+        show_voice_overlay(app);
+        if by_voice {
+            open_answer(app);
+        }
+    }
+}
+
+/// After the "needs your OK" line has been spoken, the microphone opens once for "allow" or "deny".
+fn open_answer(app: &AppHandle) {
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        let state = handle.state::<AppState>();
+        let Ok((speak, follow_up)) = state.settings.lock().map(|s| (s.speak.enabled, s.voice.follow_up && s.voice.enabled)) else { return };
+        if !(speak && follow_up) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(700));
+        if !state.tts.wait_quiet(Duration::from_secs(20)) || !state.voice.arm_answer() {
+            return;
+        }
+        let keys = state.voice_keys.clone();
+        let stop: voice::Stop = Arc::new(move || {
+            let _ = keys.send(true);
+            let _ = keys.send(false);
+        });
+        let focused = handle.get_webview_window("main").is_some_and(|w| w.is_focused().unwrap_or(false));
+        if state.voice.begin(true, focused, None, Some(stop)).is_ok() {
+            show_voice_overlay(&handle);
+        }
+    });
 }
 
 /// Starts a Claude Code task in a project's folder. The UI sends the project name and the task;
@@ -2311,6 +2344,9 @@ pub fn run() {
             voice_context,
             voice_dictation,
             voice_clear,
+            assistant::voice_follow,
+            assistant::voice_follow_decide,
+            assistant::voice_follow_clear,
             open_microphone_settings,
             assistant::voice_confirm,
             assistant::voice_pick,
@@ -2389,6 +2425,7 @@ pub fn run() {
                 voice_key: Mutex::new(None),
                 folders: Mutex::new(folders::load(&data.join("folders.json"))),
                 folders_path: data.join("folders.json"),
+                follow: Mutex::new(None),
                 project_roots: Mutex::new(folders::load_roots(&data.join("project-roots.json"))),
                 project_roots_path: data.join("project-roots.json"),
                 nav: Mutex::new(None),

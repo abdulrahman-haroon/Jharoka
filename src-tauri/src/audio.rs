@@ -144,7 +144,7 @@ pub fn to_speech_samples(input: &[f32], rate: u32, channels: u16) -> Vec<i16> {
 }
 
 const CALIBRATE: Duration = Duration::from_millis(400);
-const ENDS_AFTER_SPEECH: Duration = Duration::from_millis(1200);
+const ENDS_AFTER_SPEECH: Duration = Duration::from_millis(2200);
 const ENDS_WITHOUT_SPEECH: Duration = Duration::from_secs(6);
 const MIN_SPEECH_LEVEL: f32 = 0.03;
 
@@ -283,8 +283,8 @@ mod endpoint_tests {
     fn a_pause_after_speech_ends_the_turn() {
         let mut levels = vec![0.01; 5];
         levels.extend(vec![0.3; 10]);
-        levels.extend(vec![0.01; 20]);
-        assert_eq!(run(&levels), Some(5 + 10 + 11));
+        levels.extend(vec![0.01; 30]);
+        assert_eq!(run(&levels), Some(5 + 10 + 21));
     }
 
     #[test]

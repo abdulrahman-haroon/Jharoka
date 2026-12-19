@@ -45,6 +45,7 @@ pub fn alert_line(alert: &Alert) -> Option<String> {
     let project = if alert.project.is_empty() { "A session" } else { alert.project.as_str() };
     match alert.kind {
         AlertKind::Done => Some(format!("{project} finished.")),
+        AlertKind::NeedsYou if alert.title.contains("say allow") => Some(format!("{project} needs your OK. Say allow or deny.")),
         AlertKind::NeedsYou if alert.title.contains("your OK") => Some(format!("{project} needs your OK.")),
         AlertKind::NeedsYou => Some(format!("{project} needs you.")),
         AlertKind::Notice => None,

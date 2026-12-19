@@ -238,7 +238,12 @@ pub fn run_intent(app: &AppHandle, intent: Intent) -> Result<String, String> {
                 Target::Busy { place } => Err(format!("The latest chat in {project} is running in {place}, so it can't take a message from here. Say open it to switch to it.")),
                 Target::New => start_task(app, &state, &project, &prompt, None, None, &[]).map(|_| format!("Started a task in {project}.")),
             }?;
-            if !background {
+            if background {
+                if let Ok(mut f) = state.follow.lock() {
+                    *f = Some(project.clone());
+                }
+                crate::show_voice_overlay(app);
+            } else {
                 request_nav(&state, Nav { page: "work".into(), project: project.clone(), ..Nav::default() });
                 crate::show_main(app);
             }
@@ -419,8 +424,51 @@ pub fn pick_option(options: &[String], heard: &str) -> Option<usize> {
     if let [only] = lead[..] { Some(only) } else { None }
 }
 
+const PERMISSION_WORDS: usize = 4;
+
+/// "allow" / "deny" and a few close phrasings, only in a short sentence.
+pub fn permission_words(heard: &str) -> Option<bool> {
+    let said = words(heard);
+    if said.is_empty() || said.len() > PERMISSION_WORDS {
+        return None;
+    }
+    let has = |list: &[&str]| said.iter().any(|w| list.contains(&w.as_str()));
+    let negated = has(&["dont", "don", "not", "never"]);
+    if has(&["deny", "reject", "decline", "refuse"]) || (negated && has(&["allow", "approve", "run"])) || said.first().is_some_and(|w| w == "no") {
+        return Some(false);
+    }
+    (has(&["allow", "approve", "approved"]) || said.join(" ").contains("go ahead") || said.join(" ") == "run it").then_some(true)
+}
+
+fn decide_by_voice(state: &AppState, allow: bool) -> Option<Result<String, String>> {
+    let followed = state.follow.lock().ok().and_then(|f| f.clone());
+    let waiting: Vec<(workspace::Task, workspace::Pending)> = state
+        .tasks
+        .list()
+        .into_iter()
+        .filter(|t| t.status == Status::Waiting)
+        .flat_map(|t| t.pending.iter().filter(|p| p.kind == "permission").map(|p| (t.clone(), p.clone())).collect::<Vec<_>>())
+        .collect();
+    let mine: Vec<&(workspace::Task, workspace::Pending)> = if followed.is_some() && waiting.iter().any(|(t, _)| Some(&t.project) == followed.as_ref()) { waiting.iter().filter(|(t, _)| Some(&t.project) == followed.as_ref()).collect() } else { waiting.iter().collect() };
+    match mine.as_slice() {
+        [] => None,
+        [(task, pending)] => {
+            if allow && !pending.voice_ok {
+                return Some(Err(format!("That one needs a click: {}.", pending.summary.to_lowercase())));
+            }
+            Some(state.tasks.decide(&task.id, &pending.request_id, allow).map(|_| format!("{} in {}.", if allow { "Allowed" } else { "Denied" }, task.project)))
+        }
+        _ => Some(Err("More than one request is waiting, so I can't tell which you mean. Click the one you want.".into())),
+    }
+}
+
 fn answer_by_voice(app: &AppHandle, heard: &str) -> Option<Result<String, String>> {
     let state = app.state::<AppState>();
+    if let Some(allow) = permission_words(heard)
+        && let Some(result) = decide_by_voice(&state, allow)
+    {
+        return Some(result);
+    }
     for task in state.tasks.list().into_iter().rev().filter(|t| t.status == Status::Waiting) {
         for pending in task.pending.iter().filter(|p| p.kind == "question") {
             let [question] = &pending.questions[..] else { continue };
@@ -584,6 +632,61 @@ pub async fn voice_confirm(app: AppHandle, project: Option<String>) -> Result<()
     .await
 }
 
+#[derive(Serialize)]
+pub struct Ask {
+    request_id: String,
+    summary: String,
+    detail: String,
+    destructive: bool,
+    voice_ok: bool,
+    question: bool,
+}
+
+#[derive(Serialize)]
+pub struct Follow {
+    task: String,
+    project: String,
+    state: &'static str,
+    line: String,
+    asks: Vec<Ask>,
+    reply: String,
+}
+
+const FOLLOW_LINE: usize = 110;
+
+fn follow_of(state: &AppState) -> Option<Follow> {
+    let project = state.follow.lock().ok()?.clone()?;
+    let task = state.tasks.list().into_iter().rev().find(|t| t.project == project)?;
+    let tail = |kind: &str| task.items.iter().rev().find(|i| i.kind == kind).map(|i| i.text.clone());
+    let (label, line, reply) = match task.status {
+        Status::Working => ("working", tail("tool").map(|t| t.lines().next().unwrap_or("").chars().take(FOLLOW_LINE).collect()).unwrap_or_else(|| "Working…".into()), String::new()),
+        Status::Waiting => ("waiting", "Needs your OK".into(), String::new()),
+        Status::Idle => ("done", "Finished".into(), tail("agent").map(|t| crate::tts::reply_excerpt(&t)).unwrap_or_default()),
+        Status::Error => ("error", task.error.clone(), String::new()),
+        Status::Stopped => return None,
+    };
+    let asks = task.pending.iter().map(|p| Ask { request_id: p.request_id.clone(), summary: p.summary.clone(), detail: p.detail.clone(), destructive: p.destructive, voice_ok: p.voice_ok, question: p.kind == "question" }).collect();
+    Some(Follow { task: task.id, project, state: label, line, asks, reply })
+}
+
+#[tauri::command]
+pub fn voice_follow(state: TauriState<'_, AppState>) -> Option<Follow> {
+    follow_of(&state)
+}
+
+#[tauri::command]
+pub fn voice_follow_decide(state: TauriState<'_, AppState>, request_id: String, allow: bool) -> Result<(), String> {
+    let task = follow_of(&state).ok_or("Nothing is being followed.")?;
+    state.tasks.decide(&task.task, &request_id, allow)
+}
+
+#[tauri::command]
+pub fn voice_follow_clear(state: TauriState<'_, AppState>) {
+    if let Ok(mut f) = state.follow.lock() {
+        *f = None;
+    }
+}
+
 fn project_root(state: &AppState, project: &str) -> Result<PathBuf, String> {
     let folder = folder_of(state, project).ok_or("This project's folder is unknown.")?;
     starter::existing_dir(&folder)?.canonicalize().map_err(|_| "This project's folder is no longer on this computer.".to_string())
@@ -683,6 +786,20 @@ pub fn workspace_remove_root(state: TauriState<'_, AppState>, path: String) -> R
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn allow_and_deny_are_recognised_only_in_short_sentences() {
+        use super::permission_words;
+        for yes in ["allow", "allow once", "Allow it.", "approve", "go ahead", "yes allow it", "run it"] {
+            assert_eq!(permission_words(yes), Some(true), "{yes}");
+        }
+        for no in ["deny", "no", "don't allow it", "reject that", "do not run it"] {
+            assert_eq!(permission_words(no), Some(false), "{no}");
+        }
+        for other in ["yes", "please allow me to explain how the build works", "open budget tracker", ""] {
+            assert_eq!(permission_words(other), None, "{other}");
+        }
+    }
+
     #[test]
     fn a_copilot_project_is_opened_not_sent_to_unless_claude_is_asked_for() {
         use crate::logs::Provider;

@@ -88,6 +88,7 @@ pub struct Pending {
     pub summary: String,
     pub detail: String,
     pub destructive: bool,
+    pub voice_ok: bool,
     pub kind: &'static str,
     pub questions: Vec<Question>,
     #[serde(skip)]
@@ -205,7 +206,7 @@ fn parse_questions(input: &Value) -> Vec<Question> {
 fn question_for(request_id: &str, input: &Value) -> Pending {
     let questions = parse_questions(input);
     let detail = questions.first().map(|q| q.question.clone()).unwrap_or_default();
-    Pending { request_id: request_id.to_string(), tool: "AskUserQuestion".into(), summary: "Claude has a question".into(), detail, destructive: false, kind: "question", questions, input: input.clone() }
+    Pending { request_id: request_id.to_string(), tool: "AskUserQuestion".into(), summary: "Claude has a question".into(), detail, destructive: false, voice_ok: false, kind: "question", questions, input: input.clone() }
 }
 
 fn pending_for(request_id: &str, tool: &str, input: &Value) -> Pending {
@@ -220,6 +221,7 @@ fn pending_for(request_id: &str, tool: &str, input: &Value) -> Pending {
         summary,
         detail: cap(&detail, MAX_DETAIL_CHARS),
         destructive: command.is_some_and(policy::looks_destructive),
+        voice_ok: command.is_some_and(policy::safe_for_voice),
         kind: "permission",
         questions: Vec::new(),
         input: input.clone(),

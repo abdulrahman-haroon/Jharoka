@@ -619,6 +619,16 @@ impl Voice {
         true
     }
 
+    pub fn arm_answer(&self) -> bool {
+        let mut inner = self.lock();
+        if inner.follow_ups >= MAX_FOLLOW_UPS || !matches!(inner.view.phase, Phase::Idle | Phase::Done) {
+            return false;
+        }
+        inner.follow_ups += 1;
+        inner.saved = Some(inner.view.clone());
+        true
+    }
+
     pub fn key_pressed(&self) {
         let mut inner = self.lock();
         inner.follow_ups = 0;

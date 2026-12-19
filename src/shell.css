@@ -733,3 +733,6 @@ html, body, #root { height: 100%; overflow: hidden; }
 .vcard-pick-title { display: flex; align-items: center; gap: 8px; font-weight: 600; }
 .vcard-rec { font-style: normal; font-size: 10px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--sh-accent); }
 .vcard-note { margin: 4px 0 0; }
+
+.vcard-follow .vcard-line { display: flex; align-items: center; gap: 8px; }
+.vcard-cmd { margin: 8px 0 0; padding: 8px 10px; max-height: 96px; overflow: auto; border-radius: 6px; background: var(--sh-raise); color: var(--sh-t1); font: 400 12px/18px var(--sh-mono); white-space: pre-wrap; overflow-wrap: anywhere; }

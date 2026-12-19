@@ -1,12 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { getSettings, openMicrophoneSettings, voiceClear, voiceConfirm, voiceOverlayHeight, voicePick, voiceState, type VoiceView } from "./api";
+import { getSettings, openMicrophoneSettings, voiceFollow, voiceFollowClear, voiceFollowDecide, type Follow, voiceClear, voiceConfirm, voiceOverlayHeight, voicePick, voiceState, type VoiceView } from "./api";
 import { describeIntent, intentQuestion } from "./components/VoiceCard";
 import { AlertIcon, CheckIcon, CloseIcon, MicIcon } from "./components/Icons";
 import { Level, hotkeyLabel } from "./features/voice";
 
 const INFO_MS = 8000;
 const CONFIRM_MS = 45000;
+const DONE_MS = 20000;
 const FIRST_CHIPS = 7;
 const MARGIN = 12;
 
@@ -25,6 +26,7 @@ export default function VoiceOverlay() {
   const [choice, setChoice] = useState("");
   const [busy, setBusy] = useState(false);
   const [talk, setTalk] = useState("");
+  const [follow, setFollow] = useState<Follow | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const sent = useRef(0);
   const phase = view?.phase ?? "idle";
@@ -35,7 +37,7 @@ export default function VoiceOverlay() {
   useEffect(() => { getSettings().then((s) => setTalk(`${s.voice.mode === "toggle" ? "Press" : "Hold"} ${hotkeyLabel(s.voice.hotkey)}`)).catch(() => {}); }, [phase]);
 
   useEffect(() => {
-    const tick = () => voiceState().then(setView).catch(() => {});
+    const tick = () => { voiceState().then(setView).catch(() => {}); voiceFollow().then(setFollow).catch(() => {}); };
     tick();
     const t = setInterval(tick, 120);
     return () => clearInterval(t);
@@ -45,14 +47,21 @@ export default function VoiceOverlay() {
 
   useEffect(() => {
     if (phase === "working") setSince(Date.now());
-    if (phase === "idle") { hide(); return; }
+    if (phase === "idle") { if (!follow) hide(); return; }
     if (phase === "failed" || phase === "listening" || phase === "working") return;
+    if (follow) return;
     const t = setTimeout(() => {
       if (confirming) voiceClear().catch(() => {});
       hide();
     }, confirming ? CONFIRM_MS : INFO_MS);
     return () => clearTimeout(t);
-  }, [phase, seq, confirming]);
+  }, [phase, seq, confirming, !!follow]);
+
+  useEffect(() => {
+    if (follow?.state !== "done") return;
+    const t = setTimeout(() => { voiceFollowClear().catch(() => {}); hide(); }, DONE_MS);
+    return () => clearTimeout(t);
+  }, [follow?.state, follow?.task]);
 
   useEffect(() => {
     if (phase !== "working") return;
@@ -87,6 +96,47 @@ export default function VoiceOverlay() {
     setError("");
     voiceConfirm(project).catch((e) => { setError(String(e)); setBusy(false); });
   };
+
+  if (follow && (!view || phase === "idle" || phase === "done")) {
+    const ask = follow.asks[0];
+    const stopFollow = () => { voiceFollowClear().catch(() => {}); hide(); };
+    const decide = (allow: boolean) => { setBusy(true); setError(""); voiceFollowDecide(ask.request_id, allow).catch((e) => setError(String(e))).finally(() => setBusy(false)); };
+    return (
+      <div className="vcard-root" ref={root}>
+        <section className="vcard sh-glass vcard-follow" role="status" aria-live="polite">
+          <header className="vcard-head">
+            <span className="vcard-orb" aria-hidden="true" />
+            <b>Jharoka</b>
+            <span>· {follow.project}</span>
+            <span className="vcard-grow" />
+            <span>{follow.state === "working" ? "Working" : follow.state === "waiting" ? "Needs you" : follow.state === "done" ? "Finished" : "Stopped"}</span>
+            <button type="button" className="vcard-x" onClick={stopFollow} aria-label="Hide"><CloseIcon size={12} /></button>
+          </header>
+          <div className="vcard-body">
+            {follow.state === "working" && <p className="vcard-line"><span className="vcard-spin" aria-hidden="true" />{follow.line}</p>}
+            {follow.state === "waiting" && ask && (
+              <>
+                <p className="vcard-line"><b>{ask.question ? "Claude has a question" : ask.summary}</b></p>
+                {!ask.question && <pre className="vcard-cmd">{ask.detail}</pre>}
+                {ask.question && <p className="vcard-dim">Open Jharoka to answer it, or say one of the options.</p>}
+              </>
+            )}
+            {follow.state === "done" && <p className="vcard-line"><span className="vcard-ok" aria-hidden="true"><CheckIcon size={12} /></span>{follow.reply || follow.line}</p>}
+            {follow.state === "error" && <p className="vcard-line"><span className="vcard-bad" aria-hidden="true"><AlertIcon size={12} /></span>{follow.line}</p>}
+            {error && <p className="vcard-err" role="alert">{error}</p>}
+          </div>
+          {follow.state === "waiting" && ask && !ask.question && (
+            <footer className="vcard-foot">
+              <span className="vcard-dim">{ask.voice_ok ? `${talk || "Press the talk key"}, then say “allow” or “deny”.` : "This one is risky, so it needs a click."}</span>
+              <span className="vcard-grow" />
+              <button type="button" className="vcard-btn" disabled={busy} onClick={() => decide(false)}>Deny</button>
+              <button type="button" className="vcard-btn vcard-pri" disabled={busy} onClick={() => decide(true)}>Allow once</button>
+            </footer>
+          )}
+        </section>
+      </div>
+    );
+  }
 
   if (!view || phase === "idle" || ((phase === "listening" || phase === "working") && view.quiet) || (phase === "ready" && view.dictate)) return <div className="vcard-root vcard-empty" ref={root} />;
 
