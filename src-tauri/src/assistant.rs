@@ -404,11 +404,15 @@ pub fn run_intent(app: &AppHandle, intent: Intent) -> Result<String, String> {
                     }
                     Err(format!("{project} is waiting for your OK on something first. Answer that, then say this again."))
                 }
-                Target::Resume { session, .. } if candidates.iter().any(|c| c.id == session && c.tokens > BIG_CHAT_TOKENS) => {
+                Target::Resume { session, .. } if state.voice.chat().is_none() && candidates.iter().any(|c| c.id == session && c.tokens > BIG_CHAT_TOKENS) => {
                     let tokens = candidates.iter().find(|c| c.id == session).map_or(0, |c| c.tokens);
                     start_task(app, &state, &project, &prompt, None, None, None, &images).map(|_| format!("Started a new chat in {project}: the latest one already holds {}K tokens, and every step of a new task would read all of it again.", tokens / 1000))
                 }
-                Target::Resume { session, fork } => start_task(app, &state, &project, &prompt, Some((&session, fork)), None, None, &images).map(|_| format!("Continued the latest chat in {project}{}.", if fork { " as a copy" } else { "" })),
+                Target::Resume { session, fork } => start_task(app, &state, &project, &prompt, Some((&session, fork)), None, None, &images).map(|_| {
+                    let big = candidates.iter().find(|c| c.id == session).map_or(0, |c| c.tokens);
+                    let heavy = if big > BIG_CHAT_TOKENS { format!(" It already holds {}K tokens, so each step costs more; ask for /compact when you can.", big / 1000) } else { String::new() };
+                    format!("Continued the latest chat in {project}{}.{heavy}", if fork { " as a copy" } else { "" })
+                }),
                 Target::Busy { place } => start_task(app, &state, &project, &prompt, None, None, None, &images).map(|_| format!("Started a new chat in {project}: the latest one is busy in {place}.")),
                 Target::New => start_task(app, &state, &project, &prompt, None, None, None, &images).map(|_| format!("Started a task in {project}.")),
             };

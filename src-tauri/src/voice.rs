@@ -729,6 +729,10 @@ impl Voice {
         self.lock().context.recent = project;
     }
 
+    pub fn chat(&self) -> Option<String> {
+        self.lock().context.chat.clone()
+    }
+
     pub fn set_chat(&self, project: Option<String>) {
         self.lock().context.chat = project;
     }
