@@ -1,12 +1,21 @@
 use crate::library;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 const MAX_FOLDERS: usize = 100;
 const MAX_REPO_PART: usize = 100;
-const MAX_ROOTS: usize = 10;
-const MAX_DISCOVERED: usize = 300;
-const SKIPPED_DIRS: [&str; 8] = ["node_modules", "target", "dist", "build", "vendor", "venv", ".venv", "__pycache__"];
+const MAX_ROOTS: usize = 25;
+const MAX_DISCOVERED: usize = 2000;
+const MAX_DEPTH: usize = 4;
+const MAX_ENTRIES: usize = 50_000;
+const SCAN_LIMIT: Duration = Duration::from_secs(15);
+const FRESH_FOR: Duration = Duration::from_secs(600);
+const SKIPPED_DIRS: [&str; 26] = [
+    "node_modules", "target", "dist", "build", "vendor", "venv", ".venv", "__pycache__", "bin", "obj", "packages", "out", "coverage", "pods", "deriveddata",
+    "windows", "program files", "program files (x86)", "programdata", "appdata", "$recycle.bin", "system volume information", "recovery", "onedrivetemp", "temp", "tmp",
+];
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Folder {
@@ -81,17 +90,35 @@ pub fn add_root(roots: &mut Vec<String>, root: PathBuf) -> Result<String, String
     Ok(path)
 }
 
-fn is_repo(dir: &Path) -> bool {
+fn is_project(dir: &Path) -> bool {
     dir.join(".git").exists()
+        || std::fs::read_dir(dir).is_ok_and(|entries| {
+            entries.filter_map(Result::ok).any(|e| {
+                let name = e.file_name().to_string_lossy().to_ascii_lowercase();
+                name.ends_with(".sln") || name.ends_with(".slnx")
+            })
+        })
 }
 
-fn child_dirs(dir: &Path) -> Vec<PathBuf> {
+fn is_link(entry: &std::fs::DirEntry) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if entry.metadata().is_ok_and(|m| m.file_attributes() & 0x400 != 0) {
+            return true;
+        }
+    }
+    entry.file_type().is_ok_and(|t| t.is_symlink())
+}
+
+fn child_dirs(dir: &Path, seen: &mut usize) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
     let mut dirs: Vec<PathBuf> = entries
         .filter_map(Result::ok)
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .inspect(|_| *seen += 1)
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()) && !is_link(e))
         .filter(|e| {
-            let name = e.file_name().to_string_lossy().into_owned();
+            let name = e.file_name().to_string_lossy().to_ascii_lowercase();
             !name.starts_with('.') && !SKIPPED_DIRS.contains(&name.as_str())
         })
         .map(|e| e.path())
@@ -101,21 +128,67 @@ fn child_dirs(dir: &Path) -> Vec<PathBuf> {
 }
 
 pub fn discover(root: &Path) -> Vec<Folder> {
+    let started = Instant::now();
+    let mut seen = 0;
     let mut found = Vec::new();
-    let mut queue: Vec<(PathBuf, usize)> = child_dirs(root).into_iter().map(|d| (d, 1)).collect();
+    let mut queue: Vec<(PathBuf, usize)> = child_dirs(root, &mut seen).into_iter().map(|d| (d, 1)).collect();
     queue.reverse();
     while let Some((dir, depth)) = queue.pop() {
-        if found.len() >= MAX_DISCOVERED {
+        if found.len() >= MAX_DISCOVERED || seen >= MAX_ENTRIES || started.elapsed() > SCAN_LIMIT {
             break;
         }
-        if is_repo(&dir) {
+        if is_project(&dir) {
             let path = dir.to_string_lossy().into_owned();
             found.push(Folder { name: crate::logs::project_name(&path), path });
-        } else if depth < 2 {
-            queue.extend(child_dirs(&dir).into_iter().rev().map(|d| (d, depth + 1)));
+        } else if depth < MAX_DEPTH {
+            queue.extend(child_dirs(&dir, &mut seen).into_iter().rev().map(|d| (d, depth + 1)));
         }
     }
     found
+}
+
+type Found = Option<(Vec<String>, Instant, Vec<Folder>)>;
+
+fn found_cache() -> &'static Mutex<Found> {
+    static CACHE: OnceLock<Mutex<Found>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(None))
+}
+
+fn scan_all(roots: &[String]) -> Vec<Folder> {
+    roots.iter().flat_map(|r| discover(Path::new(r))).collect()
+}
+
+pub fn found(roots: &[String]) -> Vec<Folder> {
+    let cached = found_cache().lock().ok().and_then(|c| c.clone());
+    match cached {
+        Some((had, at, list)) if had == roots => {
+            if at.elapsed() > FRESH_FOR {
+                if let Ok(mut c) = found_cache().lock() {
+                    if let Some(entry) = c.as_mut() {
+                        entry.1 = Instant::now();
+                    }
+                }
+                let roots = roots.to_vec();
+                std::thread::spawn(move || refresh(roots));
+            }
+            list
+        }
+        _ => refresh(roots.to_vec()),
+    }
+}
+
+fn refresh(roots: Vec<String>) -> Vec<Folder> {
+    let list = scan_all(&roots);
+    if let Ok(mut c) = found_cache().lock() {
+        *c = Some((roots, Instant::now(), list.clone()));
+    }
+    list
+}
+
+pub fn forget_found() {
+    if let Ok(mut c) = found_cache().lock() {
+        *c = None;
+    }
 }
 
 fn valid_part(part: &str, allow_dot: bool) -> bool {
@@ -183,17 +256,40 @@ mod tests {
     #[test]
     fn repositories_are_found_two_levels_down_and_junk_is_skipped() {
         let root = scratch("discover");
-        for repo in ["alpha", "group/beta", "group/deep/gamma", "node_modules/delta", ".hidden/epsilon"] {
+        for repo in ["alpha", "group/beta", "group/deep/gamma", "a/b/c/d/toodeep", "node_modules/delta", ".hidden/epsilon", "Windows/sys"] {
             std::fs::create_dir_all(root.join(repo).join(".git")).unwrap();
         }
         std::fs::create_dir_all(root.join("plain").join("src")).unwrap();
         std::fs::write(root.join("worktree"), "x").unwrap();
         std::fs::create_dir_all(root.join("linked")).unwrap();
         std::fs::write(root.join("linked").join(".git"), "gitdir: ../elsewhere").unwrap();
+        std::fs::create_dir_all(root.join("dotnet").join("app")).unwrap();
+        std::fs::write(root.join("dotnet").join("app").join("App.sln"), "").unwrap();
         let names: Vec<String> = discover(&root).into_iter().map(|f| f.name).collect();
-        assert_eq!(names, ["alpha", "beta", "linked"]);
+        for n in ["alpha", "beta", "gamma", "linked", "app"] {
+            assert!(names.iter().any(|x| x == n), "{n}");
+        }
+        for n in ["toodeep", "delta", "epsilon", "sys"] {
+            assert!(!names.iter().any(|x| x == n), "{n}");
+        }
         assert!(discover(&root.join("missing")).is_empty());
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_junction_is_not_followed() {
+        let root = scratch("junction");
+        let outside = scratch("junction-outside");
+        std::fs::create_dir_all(outside.join("secret").join(".git")).unwrap();
+        std::fs::create_dir_all(root.join("real").join(".git")).unwrap();
+        let made = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(root.join("link")).arg(&outside).output().unwrap();
+        assert!(made.status.success());
+        let names: Vec<String> = discover(&root).into_iter().map(|f| f.name).collect();
+        assert_eq!(names, ["real"]);
+        std::fs::remove_dir(root.join("link")).unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+        std::fs::remove_dir_all(outside).unwrap();
     }
 
     #[test]

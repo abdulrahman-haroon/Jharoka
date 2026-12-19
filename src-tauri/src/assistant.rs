@@ -72,7 +72,7 @@ fn recent_folders(state: &AppState) -> Vec<(String, String)> {
 pub fn known_projects(state: &AppState) -> Vec<Project> {
     let added = state.folders.lock().map(|f| f.clone()).unwrap_or_default();
     let roots = state.project_roots.lock().map(|r| r.clone()).unwrap_or_default();
-    let found = roots.iter().flat_map(|root| folders::discover(Path::new(root))).collect();
+    let found = folders::found(&roots);
     merge_projects(added, recent_folders(state), found)
 }
 
@@ -644,6 +644,7 @@ pub async fn workspace_add_root(app: AppHandle) -> Result<Option<String>, String
         let added = folders::add_root(&mut next, dir)?;
         folders::save_roots(&state.project_roots_path, &next)?;
         *roots = next;
+        folders::forget_found();
         Ok(Some(added))
     })
     .await
@@ -659,6 +660,7 @@ pub fn workspace_remove_root(state: TauriState<'_, AppState>, path: String) -> R
     }
     folders::save_roots(&state.project_roots_path, &next)?;
     *roots = next;
+    folders::forget_found();
     Ok(())
 }
 
