@@ -44,14 +44,90 @@ function useChanges(task: AgentTask | null, row: SessionRow | null) {
   return { id, changes, error, files, load };
 }
 
+type TreeNode = { name: string; path: string; folders: TreeNode[]; files: { name: string; index: number }[] };
+
+function buildTree(files: FilePatch[]): TreeNode {
+  const root: TreeNode = { name: "", path: "", folders: [], files: [] };
+  files.forEach((f, index) => {
+    const parts = f.file.split("/");
+    let node = root;
+    parts.slice(0, -1).forEach((part, i) => {
+      const path = parts.slice(0, i + 1).join("/");
+      let next = node.folders.find((x) => x.name === part);
+      if (!next) { next = { name: part, path, folders: [], files: [] }; node.folders.push(next); }
+      node = next;
+    });
+    node.files.push({ name: parts[parts.length - 1], index });
+  });
+  const squash = (n: TreeNode): TreeNode => {
+    n.folders = n.folders.map(squash);
+    while (n.path && n.files.length === 0 && n.folders.length === 1) {
+      const only = n.folders[0];
+      n = { ...only, name: `${n.name}/${only.name}` };
+    }
+    return n;
+  };
+  root.folders = root.folders.map(squash);
+  return root;
+}
+
+function counts(files: FilePatch[], node: TreeNode): { add: number; del: number } {
+  const own = node.files.reduce((t, f) => ({ add: t.add + files[f.index].add, del: t.del + files[f.index].del }), { add: 0, del: 0 });
+  return node.folders.reduce((t, c) => { const x = counts(files, c); return { add: t.add + x.add, del: t.del + x.del }; }, own);
+}
+
+function Tree({ files, node, depth, closed, toggle, current, onPick }: { files: FilePatch[]; node: TreeNode; depth: number; closed: Set<string>; toggle: (path: string) => void; current: number; onPick: (i: number) => void }) {
+  return (
+    <>
+      {node.folders.map((f) => {
+        const shut = closed.has(f.path);
+        const c = counts(files, f);
+        return (
+          <li key={f.path}>
+            <button type="button" className="ck-tree-dir" style={{ paddingLeft: 6 + depth * 12 }} aria-expanded={!shut} onClick={() => toggle(f.path)}>
+              <span className="ck-chev" aria-hidden="true">{shut ? "▸" : "▾"}</span>
+              <span className="ck-file-name sh-mono" title={f.path}>{f.name}</span>
+              <span className="ck-plus">+{c.add}</span><span className="ck-minus">−{c.del}</span>
+            </button>
+            {!shut && <ul><Tree files={files} node={f} depth={depth + 1} closed={closed} toggle={toggle} current={current} onPick={onPick} /></ul>}
+          </li>
+        );
+      })}
+      {node.files.map((f) => (
+        <li key={f.index}>
+          <button type="button" className={`ck-tree-file ${f.index === current ? "ck-file-on" : ""}`} style={{ paddingLeft: 20 + depth * 12 }} onClick={() => onPick(f.index)}>
+            <span className="ck-file-name sh-mono" title={files[f.index].file}>{f.name}</span>
+            {files[f.index].add > 0 && <span className="ck-plus">+{files[f.index].add}</span>}
+            {files[f.index].del > 0 && <span className="ck-minus">−{files[f.index].del}</span>}
+          </button>
+        </li>
+      ))}
+    </>
+  );
+}
+
 function ChangesTab({ data }: { data: ReturnType<typeof useChanges> }) {
   const { id, changes, error, files, load } = data;
   const [pick, setPick] = useState(0);
-  const [all, setAll] = useState(false);
-  const [wrap, setWrap] = useState(false);
-  useEffect(() => setPick(0), [id]);
+  const [all, setAll] = useState(true);
+  const [wrap, setWrap] = useState(true);
+  const [closed, setClosed] = useState<Set<string>>(new Set());
+  const [folded, setFolded] = useState<Set<number>>(new Set());
+  const [showTree, setShowTree] = useState(true);
+  useEffect(() => { setPick(0); setFolded(new Set()); }, [id]);
+  const tree = useMemo(() => buildTree(files), [files]);
   const shown = files[Math.min(pick, files.length - 1)];
+  const toggleDir = (path: string) => setClosed((c) => { const n = new Set(c); if (n.has(path)) n.delete(path); else n.add(path); return n; });
+  const toggleFile = (i: number) => setFolded((c) => { const n = new Set(c); if (n.has(i)) n.delete(i); else n.add(i); return n; });
+  const choose = (i: number) => {
+    setPick(i);
+    if (all) {
+      setFolded((c) => { const n = new Set(c); n.delete(i); return n; });
+      requestAnimationFrame(() => document.getElementById(`ck-f-${i}`)?.scrollIntoView({ block: "start", behavior: "smooth" }));
+    }
+  };
   if (!id) return <p className="ck-insp-empty sh-s sh-t3">Pick a task or conversation to see what it changed.</p>;
+  const total = files.reduce((t, f) => ({ add: t.add + f.add, del: t.del + f.del }), { add: 0, del: 0 });
   return (
     <div className="ck-changes">
       {error && <p className="sh-error" role="alert">{error}</p>}
@@ -59,34 +135,43 @@ function ChangesTab({ data }: { data: ReturnType<typeof useChanges> }) {
       {changes && files.length === 0 && changes.untracked.length === 0 && <p className="ck-insp-empty sh-s sh-t3">No changes yet.</p>}
       {files.length > 0 && (
         <div className="ck-changes-tools">
-          <button type="button" className={`sh-chip-btn ${all ? "" : "sh-chip-on"}`} aria-pressed={!all} onClick={() => setAll(false)}>One file</button>
           <button type="button" className={`sh-chip-btn ${all ? "sh-chip-on" : ""}`} aria-pressed={all} onClick={() => setAll(true)}>All files</button>
+          <button type="button" className={`sh-chip-btn ${all ? "" : "sh-chip-on"}`} aria-pressed={!all} onClick={() => setAll(false)}>One file</button>
+          {all && <button type="button" className="sh-chip-btn" onClick={() => setFolded(folded.size ? new Set() : new Set(files.map((_, i) => i)))}>{folded.size ? "Expand all" : "Collapse all"}</button>}
           <span className="sh-grow" />
           <label className="ck-wrap-toggle sh-s"><input type="checkbox" checked={wrap} onChange={(e) => setWrap(e.target.checked)} /> Wrap lines</label>
         </div>
       )}
       {files.length > 0 && (
-        <ul className="ck-files" aria-label="Changed files">
-          {files.map((f, i) => (
-            <li key={f.file + i}>
-              <button type="button" className={i === pick ? "ck-file-on" : ""} aria-pressed={i === pick} onClick={() => setPick(i)}>
-                <span className="sh-dot sh-done" aria-hidden="true" />
-                <span className="ck-file-name sh-mono" title={f.file}>{f.file}</span>
-                {f.add > 0 && <span className="ck-plus">+{f.add}</span>}
-                {f.del > 0 && <span className="ck-minus">−{f.del}</span>}
-              </button>
-            </li>
-          ))}
-        </ul>
+        <div className="ck-tree-box">
+          <button type="button" className="ck-tree-head" aria-expanded={showTree} onClick={() => setShowTree((v) => !v)}>
+            <span className="ck-chev" aria-hidden="true">{showTree ? "▾" : "▸"}</span>
+            <span>{files.length} file{files.length === 1 ? "" : "s"} changed</span>
+            <span className="sh-grow" />
+            <span className="ck-plus">+{total.add}</span><span className="ck-minus">−{total.del}</span>
+          </button>
+          {showTree && <ul className="ck-tree" aria-label="Changed files"><Tree files={files} node={tree} depth={0} closed={closed} toggle={toggleDir} current={pick} onPick={choose} /></ul>}
+        </div>
       )}
       {changes && changes.untracked.length > 0 && (
         <div className="ck-untracked sh-s"><span className="sh-cap">New files</span>{changes.untracked.map((f) => <span key={f} className="sh-mono" title={f}>{f}</span>)}</div>
       )}
-      {!all && shown && <div className={`ck-diff ${wrap ? "ck-wrap" : ""}`}><Diff patch={shown.body} /></div>}
+      {!all && shown && (
+        <section className={`ck-diff ${wrap ? "ck-wrap" : ""}`}>
+          <h3 className="ck-diff-head sh-mono">{shown.file}<span className="ck-plus">+{shown.add}</span><span className="ck-minus">−{shown.del}</span></h3>
+          <Diff patch={shown.body} />
+        </section>
+      )}
       {all && files.map((f, i) => (
-        <section key={f.file + i} className={`ck-diff ${wrap ? "ck-wrap" : ""}`}>
-          <h3 className="ck-diff-head sh-mono">{f.file}<span className="ck-plus">+{f.add}</span><span className="ck-minus">−{f.del}</span></h3>
-          <Diff patch={f.body} />
+        <section key={f.file + i} id={`ck-f-${i}`} className={`ck-diff ${wrap ? "ck-wrap" : ""} ${i === pick ? "ck-diff-cur" : ""}`}>
+          <h3 className="ck-diff-head sh-mono">
+            <button type="button" className="ck-diff-toggle" aria-expanded={!folded.has(i)} onClick={() => toggleFile(i)}>
+              <span className="ck-chev" aria-hidden="true">{folded.has(i) ? "▸" : "▾"}</span>
+              <span className="ck-diff-name" title={f.file}>{f.file}</span>
+            </button>
+            <span className="ck-plus">+{f.add}</span><span className="ck-minus">−{f.del}</span>
+          </h3>
+          {!folded.has(i) && <Diff patch={f.body} />}
         </section>
       ))}
       <div className="ck-insp-foot sh-s sh-t3">
