@@ -282,6 +282,11 @@ fn squash(text: &str) -> String {
 /// The installed program whose Start Menu name best matches what was said: exact, then starting
 /// with it, then containing it. Nothing is guessed from words that match nothing.
 pub fn pick_app(wanted: &str, apps: &[(String, PathBuf)]) -> Option<(String, PathBuf)> {
+    let words: Vec<&str> = wanted.split_whitespace().collect();
+    (1..=words.len().min(4)).rev().find_map(|len| best_app(&words[..len].join(" "), apps))
+}
+
+fn best_app(wanted: &str, apps: &[(String, PathBuf)]) -> Option<(String, PathBuf)> {
     let wanted = squash(wanted);
     if wanted.len() < 2 {
         return None;
@@ -1351,6 +1356,8 @@ mod tests {
         assert_eq!(pick_app("firefox", &apps).map(|a| a.0), Some("Firefox".into()));
         assert_eq!(pick_app("Fire fox", &apps).map(|a| a.0), Some("Firefox".into()));
         assert_eq!(pick_app("code", &apps).map(|a| a.0), Some("Visual Studio Code".into()));
+        assert_eq!(pick_app("Firefox https://github.com/someone", &apps).map(|a| a.0), Some("Firefox".into()));
+        assert_eq!(pick_app("visual studio code and then some", &apps).map(|a| a.0), Some("Visual Studio Code".into()));
         assert_eq!(pick_app("chrome", &apps), None);
         assert_eq!(pick_app("a", &apps), None);
         assert_eq!(parse_vswhere("C:\\SSMS\\SSMS.exe\nC:\\VS\\Common7\\Tools\\LaunchDevCmd.bat\nC:\\VS\\18\\Common7\\IDE\\devenv.exe"), Some(PathBuf::from("C:\\VS\\18\\Common7\\IDE\\devenv.exe")));

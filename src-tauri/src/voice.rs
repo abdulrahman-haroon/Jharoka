@@ -131,6 +131,8 @@ pub fn fix_for(error: &str) -> &'static str {
         "Open Settings, General, Voice input and download a speech model."
     } else if lower.contains("didn't catch") {
         "Speak a little closer to the microphone and keep the key held for the whole sentence."
+    } else if lower.contains("start menu") {
+        "Say the program's name as Windows lists it, for example “Firefox Developer Edition”."
     } else if lower.contains("no permission request") {
         "It may already have been answered with a click."
     } else if lower.contains("nothing is waiting") {
@@ -291,9 +293,10 @@ impl Voice {
     }
 
     fn stop_on_silence(&self, seq: u64, stop: Stop) {
+        let answering = self.lock().saved.is_some();
         let shared = self.clone();
         std::thread::spawn(move || {
-            let mut endpoint = audio::Endpointer::default();
+            let mut endpoint = if answering { audio::Endpointer::answering() } else { audio::Endpointer::default() };
             loop {
                 std::thread::sleep(SILENCE_STEP);
                 let level = {
