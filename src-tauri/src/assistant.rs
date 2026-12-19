@@ -703,8 +703,19 @@ fn follow_of(state: &AppState) -> Option<Follow> {
 }
 
 #[tauri::command]
-pub fn voice_follow(state: TauriState<'_, AppState>) -> Option<Follow> {
-    follow_of(&state)
+pub fn voice_follow(app: AppHandle, state: TauriState<'_, AppState>) -> Option<Follow> {
+    let main_in_front = app.get_webview_window("main").is_some_and(|w| w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false));
+    let follow = follow_of(&state);
+    if let Some(overlay) = app.get_webview_window("voice") {
+        match (&follow, main_in_front) {
+            (Some(_), true) if overlay.is_visible().unwrap_or(false) => {
+                let _ = overlay.hide();
+            }
+            (Some(_), false) if !overlay.is_visible().unwrap_or(true) => crate::show_voice_overlay(&app),
+            _ => {}
+        }
+    }
+    follow.filter(|_| !main_in_front)
 }
 
 #[tauri::command]

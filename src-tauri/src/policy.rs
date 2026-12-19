@@ -58,6 +58,21 @@ pub fn looks_destructive(command: &str) -> bool {
         || words.windows(3).any(|w| w[0] == "git" && w[1] == "reset" && w[2] == "hard")
 }
 
+/// What "Allow all in this chat" still stops for: deleting, `git clean`, `git reset --hard` and a
+/// forced or deleting `git push`. A plain push goes through.
+pub fn blocks_allow_all(command: &str) -> bool {
+    if !looks_destructive(command) {
+        return false;
+    }
+    let lower = command.to_ascii_lowercase();
+    let words: Vec<&str> = lower.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-')).map(|w| w.trim_matches('-')).filter(|w| !w.is_empty()).collect();
+    const DELETING: [&str; 10] = ["rm", "rmdir", "rd", "del", "erase", "unlink", "shred", "remove-item", "ri", "format"];
+    let deleting = words.iter().any(|w| DELETING.contains(w)) || words.windows(2).any(|w| w[0] == "git" && w[1] == "clean") || words.windows(3).any(|w| w[0] == "git" && w[1] == "reset" && w[2] == "hard");
+    let forced_push = words.windows(2).any(|w| w[0] == "git" && w[1] == "push")
+        && lower.split_whitespace().any(|t| t.starts_with("--force") || t == "-f" || t == "--delete" || t.starts_with(':') || t.starts_with('+'));
+    deleting || forced_push
+}
+
 /// Whether a spoken "allow" may approve this command. Stricter than the click: nothing that
 /// deletes, pushes, downloads, encodes, edits the registry or touches processes and services.
 pub fn safe_for_voice(command: &str) -> bool {
@@ -102,6 +117,16 @@ mod tests {
 
     fn edit(path: &Path) -> Value {
         json!({ "file_path": path.to_string_lossy() })
+    }
+
+    #[test]
+    fn allow_all_lets_a_plain_push_through_but_not_deletions_or_forced_pushes() {
+        for ok in ["git push origin main", "git add -A && git commit -q -m \"x\" && git push origin main 2>&1 | tail -3", "git status"] {
+            assert!(!blocks_allow_all(ok), "{ok}");
+        }
+        for stop in ["rm -rf build", "git push --force origin main", "git push -f", "git push origin --delete old", "git push origin :old", "git push origin +main", "git clean -fd", "git reset --hard HEAD~1", "Remove-Item x"] {
+            assert!(blocks_allow_all(stop), "{stop}");
+        }
     }
 
     #[test]

@@ -210,6 +210,10 @@ fn question_for(request_id: &str, input: &Value) -> Pending {
     Pending { request_id: request_id.to_string(), tool: "AskUserQuestion".into(), summary: "Claude has a question".into(), detail, destructive: false, voice_ok: false, kind: "question", questions, input: input.clone() }
 }
 
+fn stops_allow_all(p: &Pending) -> bool {
+    p.destructive && p.input["command"].as_str().is_none_or(policy::blocks_allow_all)
+}
+
 fn pending_for(request_id: &str, tool: &str, input: &Value) -> Pending {
     let command = matches!(tool, "Bash" | "PowerShell").then(|| input["command"].as_str()).flatten();
     let (summary, detail) = match command {
@@ -428,7 +432,7 @@ impl Task {
             }
             Verdict::Ask => {
                 let pending = pending_for(request_id, tool, input);
-                if self.allow_all && !pending.destructive {
+                if self.allow_all && !stops_allow_all(&pending) {
                     self.note_change(tool, input);
                     out.replies.push(allow_line(request_id, input));
                     return;
@@ -484,7 +488,7 @@ impl Task {
     /// for the requests already waiting.
     pub fn enable_allow_all(&mut self) -> Vec<String> {
         self.allow_all = true;
-        let waiting: Vec<String> = self.pending.iter().filter(|p| p.kind == "permission" && !p.destructive).map(|p| p.request_id.clone()).collect();
+        let waiting: Vec<String> = self.pending.iter().filter(|p| p.kind == "permission" && !stops_allow_all(p)).map(|p| p.request_id.clone()).collect();
         waiting.iter().filter_map(|id| self.decide(id, true).ok()).collect()
     }
 
