@@ -1574,7 +1574,7 @@ mod tests {
         let found = resolve_shortcut_editors(&[("Cursor".into(), shortcut.clone())]).unwrap();
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].option.name, "Cursor");
-        assert_eq!(found[0].executable.as_ref(), Some(&target));
+        assert_eq!(found[0].executable.as_ref().unwrap().canonicalize().unwrap(), target.canonicalize().unwrap());
         let rejected = validated_shortcut_editors(vec![
             ResolvedEditor { name: "Windsurf".into(), target: target.to_string_lossy().into(), arguments: String::new() },
             ResolvedEditor { name: "Cursor".into(), target: target.to_string_lossy().into(), arguments: "--extra".into() },
