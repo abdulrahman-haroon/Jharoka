@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.9.0
+
+- **Voice assistant:** Every spoken sentence now goes through Claude first (or Copilot or Codex, your choice in Settings > Voice). It answers, asks you back, and routes to actions. After a question the microphone reopens for your answer.
+- **You decide when it ends:** Recording stops only on the Done button or the talk key. The card shows your words live while you speak.
+- **Fewer permission interruptions:** "Allow all" per chat (destructive commands still ask), speech stops when you close the card, a volume slider, and one spoken "needs your OK" a minute at most.
+- **Open any program by voice**, with a confirmation.
+- **Chats:** Chats left "waiting" after a restart now clear, chats running in a terminal or VS Code show a live "Working" note, and terminal sessions explain why Allow and Deny are not possible.
+- **First-run setup:** A step-by-step wizard with illustrations, a pinned "finish setup" bar, and a voice guide. It opens by itself only while something required is missing.
+- **Plugins:** See your Claude Code plugins from the top bar or any chat, turn them on or off, and add more from marketplaces on your computer.
+- **Models and effort:** Pickers show real versions (such as 5.5) and an effort level (Low to Max) that applies when a chat starts.
+- **Context:** Chats show both used and left, so the numbers match VS Code.
+
 ## 0.8.0
 
 - **Usage limits:** When Claude Code stops on its 5-hour or weekly limit, Jharoka now says so: the session shows the real reset time, the plan bar reads 100%, and you get an alert when the limit resets, with a Continue button to pick up where it stopped.
