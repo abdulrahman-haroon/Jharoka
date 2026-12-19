@@ -385,6 +385,8 @@ export type Nav = { page: string; project: string; prompt: string; task: string;
 export const projectGroups = () => invoke<Groups>("project_groups");
 export const groupRename = (key: string, label: string) => invoke<Groups>("group_rename", { key, label });
 export const groupMove = (project: string, key: string) => invoke<Groups>("group_move", { project, key });
+export type MissingProject = { name: string; path: string };
+export const projectMissing = () => invoke<MissingProject[]>("project_missing");
 export const workspaceProjects = () => invoke<Project[]>("workspace_projects");
 export const workspaceRoots = () => invoke<string[]>("workspace_roots");
 export const workspaceAddRoot = () => invoke<string | null>("workspace_add_root");

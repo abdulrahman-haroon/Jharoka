@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { groupMove, groupRename, projectGroups, workspaceProjects, type Groups, type Project } from "../api";
+import { groupMove, groupRename, projectGroups, projectMissing, workspaceProjects, type Groups, type MissingProject, type Project } from "../api";
 import { NO_GROUP, groupColor, groupLabel } from "../features/groups";
 
 const slug = (s: string) => s.trim().toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
@@ -10,7 +10,8 @@ export function GroupsCard() {
   const [fresh, setFresh] = useState("");
   const [error, setError] = useState("");
   const [open, setOpen] = useState<string[]>([]);
-  const load = useCallback(() => { workspaceProjects().then(setProjects).catch(() => {}); projectGroups().then(setG).catch(() => {}); }, []);
+  const [missing, setMissing] = useState<MissingProject[]>([]);
+  const load = useCallback(() => { workspaceProjects().then(setProjects).catch(() => {}); projectMissing().then(setMissing).catch(() => {}); projectGroups().then(setG).catch(() => {}); }, []);
   useEffect(load, [load]);
   const keys = [...new Set([...projects.map((p) => p.group), ...Object.values(g.moves), ...Object.keys(g.labels)])].filter(Boolean).sort((a, b) => Number(a === NO_GROUP) - Number(b === NO_GROUP) || groupLabel(a, g).localeCompare(groupLabel(b, g)));
   const run = (p: Promise<Groups>) => p.then((n) => { setG(n); setError(""); load(); window.dispatchEvent(new Event("agentpulse-groups")); }).catch((e) => setError(String(e)));
@@ -33,7 +34,7 @@ export function GroupsCard() {
           </div>
           {open.includes(k) && projects.filter((p) => p.group === k).map((p) => (
             <label key={p.name} className="grp-row">
-              <span className="grp-name">{p.name}</span>
+              <span className="grp-name">{p.name}<span className="grp-path" title={p.path}>{p.path}</span></span>
               <select className="text-input" value={p.group} aria-label={`Group of ${p.name}`} onChange={(e) => run(groupMove(p.name, e.target.value))}>
                 {keys.map((o) => <option key={o} value={o}>{groupLabel(o, g)}</option>)}
               </select>
@@ -41,6 +42,13 @@ export function GroupsCard() {
           ))}
         </div>
       ))}
+      {missing.length > 0 && (
+        <div className="grp-block">
+          <h4>Folders that no longer exist</h4>
+          <p className="sh-s sh-t3">Chats ran in these folders, but they were moved or deleted, so they are not listed as projects. Add the new folder from Home to bring the project back.</p>
+          {missing.map((m) => <p key={`${m.name}${m.path}`} className="grp-row"><span className="grp-name">{m.name}<span className="grp-path" title={m.path}>{m.path}</span></span></p>)}
+        </div>
+      )}
       <div className="grp-new">
         <input className="text-input" value={fresh} onChange={(e) => setFresh(e.target.value)} placeholder="New group, such as Client work" maxLength={30} aria-label="New group name" onKeyDown={(e) => { if (e.key === "Enter") addGroup(); }} />
         <button type="button" className="btn" disabled={!slug(fresh)} onClick={addGroup}>Add group</button>

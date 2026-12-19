@@ -77,6 +77,30 @@ pub fn known_projects(state: &AppState) -> Vec<Project> {
     merge_projects(added, recent_folders(state), found)
 }
 
+#[derive(Serialize)]
+pub struct Missing {
+    name: String,
+    path: String,
+}
+
+/// Folders that chats were run in but that are gone now, so they can't be listed as projects.
+pub fn missing_projects(state: &AppState) -> Vec<Missing> {
+    let Ok(cache) = state.cache.lock() else { return Vec::new() };
+    let mut seen = std::collections::BTreeSet::new();
+    for meta in cache.meta().values().filter(|m| !m.cwd.is_empty()) {
+        let name = logs::project_name(&meta.cwd);
+        if name != "unknown" && !Path::new(&meta.cwd).is_dir() && !Path::new(&meta.cwd).starts_with(std::env::temp_dir()) {
+            seen.insert((name, meta.cwd.trim_end_matches(['/', '\\']).to_string()));
+        }
+    }
+    seen.into_iter().take(60).map(|(name, path)| Missing { name, path }).collect()
+}
+
+#[tauri::command]
+pub async fn project_missing(app: AppHandle) -> Result<Vec<Missing>, String> {
+    blocking(app, |state| Ok(missing_projects(state))).await
+}
+
 pub fn project_names(state: &AppState) -> Vec<String> {
     known_projects(state).into_iter().map(|p| p.name).collect()
 }

@@ -935,3 +935,6 @@ html, body, #root { height: 100%; overflow: hidden; }
 .vcard-sess { color: var(--sh-accent); }
 .vcard-hint { margin-right: auto; padding-left: 4px; font-size: 12px; line-height: 16px; color: var(--sh-t3); }
 .vcard-foot > .vcard-btn:first-child { order: 0; }
+.grp-name { display: flex; flex-direction: column; min-width: 0; }
+.grp-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--sh-t3); }
+.grp-block h4 { margin: 0 0 4px; font-size: 13px; }

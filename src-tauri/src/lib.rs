@@ -1580,7 +1580,7 @@ fn logged_folder(state: &AppState, project: &str) -> Result<Option<String>, Stri
     Ok(cache
         .meta()
         .values()
-        .filter(|m| !m.cwd.is_empty() && project != "unknown" && logs::project_name(&m.cwd) == project)
+        .filter(|m| !m.cwd.is_empty() && project != "unknown" && logs::project_name(&m.cwd) == project && std::path::Path::new(&m.cwd).is_dir())
         .max_by_key(|m| m.last_ts)
         .map(|m| m.cwd.clone()))
 }
@@ -2519,6 +2519,7 @@ pub fn run() {
             tts_remove,
             task_read_aloud,
             assistant::workspace_projects,
+            assistant::project_missing,
             assistant::workspace_roots,
             assistant::workspace_add_root,
             assistant::workspace_remove_root,

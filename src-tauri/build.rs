@@ -113,6 +113,7 @@ fn main() {
         "voice_overlay_height",
         "take_nav",
         "workspace_projects",
+        "project_missing",
         "workspace_roots",
         "workspace_add_root",
         "workspace_remove_root",
