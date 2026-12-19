@@ -1361,6 +1361,7 @@ fn build_dashboard(state: &AppState) -> Result<stats::Dashboard, String> {
     let muted = state.mutes.lock().map_err(|e| e.to_string())?;
     let stopped = state.stopped.lock().map_err(|e| e.to_string())?;
     let meta = cache.meta();
+    let in_app: HashSet<String> = state.tasks.list().into_iter().filter(|t| matches!(t.status, workspace::Status::Working | workspace::Status::Waiting)).filter_map(|t| t.session_id).collect();
     for v in &mut d.sessions {
         v.background = background.get(v.id.as_str()).copied().unwrap_or(0);
         let session = live.get(&v.id).filter(|_| v.entrypoint == "cli");
@@ -1372,6 +1373,8 @@ fn build_dashboard(state: &AppState) -> Result<stats::Dashboard, String> {
         if busy && stopped_at.is_some_and(|at| v.last_active.parse::<Timestamp>().is_ok_and(|t| t <= at + jiff::SignedDuration::from_secs(5))) {
             v.closed = Some("stopped");
         } else if busy && (agent_alive == Some(false) || (agent_alive.is_none() && window_open == Some(false))) {
+            v.closed = Some("closed");
+        } else if busy && v.entrypoint == "sdk-cli" && !in_app.contains(&v.id) {
             v.closed = Some("closed");
         } else if busy && v.provider == logs::Provider::Claude && agent_alive.is_none() && window_open.is_none() && v.last_active.parse::<Timestamp>().is_ok_and(|t| stats::quiet_too_long(t, now.timestamp(), v.background)) {
             v.closed = Some("quiet");
