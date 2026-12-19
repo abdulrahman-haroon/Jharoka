@@ -70,6 +70,8 @@ fn main() {
         "task_send",
         "task_decide",
         "task_allow_all",
+        "claude_plugins",
+        "agent_clis",
         "task_answer",
         "task_set_model",
         "task_stop",

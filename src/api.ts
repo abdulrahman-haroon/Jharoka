@@ -272,7 +272,7 @@ export type AlertSettings = {
   quiet_allow_needs_you: boolean;
 };
 export type GithubSettings = { enabled: boolean; all_accounts: boolean };
-export type VoiceSettings = { enabled: boolean; hotkey: string; model: string; mode: "hold" | "toggle"; smart: boolean; auto_start: boolean; auto_end: boolean; follow_up: boolean; assistant_model: "haiku" | "sonnet" };
+export type VoiceSettings = { enabled: boolean; hotkey: string; model: string; mode: "hold" | "toggle"; smart: boolean; auto_start: boolean; auto_end: boolean; follow_up: boolean; assistant_model: "haiku" | "sonnet"; assistant: "claude" | "copilot" | "codex"; assistant_model_other: string };
 export type SpeakSettings = { enabled: boolean; engine: "windows" | "piper"; voice: string; piper_voice: "amy" | "ryan" | "jenny" | "alba" | "alan" | "northern"; rate: number; volume: number; on_done: boolean; on_needs_you: boolean; replies: boolean };
 export type TtsStatus = { supported: boolean; engine: boolean; voices: { id: string; label: string; installed: boolean }[]; installing: { what: string; done: number; total: number } | null; error: string };
 export const ttsStatus = () => invoke<TtsStatus>("tts_status");
@@ -474,3 +474,8 @@ export const taskReadAloud = (id: string) => invoke("task_read_aloud", { id });
 export const voiceSubmitText = (text: string) => invoke("voice_submit_text", { text });
 export const voiceConfirm = (project: string | null) => invoke("voice_confirm", { project });
 export const voiceOverlayHeight = (height: number) => invoke("voice_overlay_height", { height });
+
+export type Plugin = { id: string; name: string; marketplace: string; version: string; description: string; enabled: boolean; skills: number; commands: number; agents: number; hooks: boolean; mcp: boolean };
+export type AgentCli = { id: "claude" | "codex" | "copilot"; label: string; installed: boolean; install_url: string };
+export const claudePlugins = () => invoke<Plugin[]>("claude_plugins");
+export const agentClis = () => invoke<AgentCli[]>("agent_clis");

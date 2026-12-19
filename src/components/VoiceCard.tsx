@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { openMicrophoneSettings, voiceClear, voiceHold, voiceInstall, voiceRemove, voiceState, voiceStatus, type Intent, type VoiceSettings, type VoiceStatus, type VoiceView } from "../api";
+import { agentClis, openMicrophoneSettings, voiceClear, voiceHold, voiceInstall, voiceRemove, voiceState, voiceStatus, type AgentCli, type Intent, type VoiceSettings, type VoiceStatus, type VoiceView } from "../api";
 
 type Props = { voice: VoiceSettings; save: (v: VoiceSettings) => Promise<void> };
 
@@ -57,6 +57,8 @@ export function VoiceCard({ voice, save }: Props) {
   const [view, setView] = useState<VoiceView | null>(null);
   const [error, setError] = useState("");
   const [capturing, setCapturing] = useState(false);
+  const [clis, setClis] = useState<AgentCli[]>([]);
+  useEffect(() => { agentClis().then(setClis).catch(() => {}); }, []);
 
   useEffect(() => {
     const tick = () => {
@@ -173,17 +175,48 @@ export function VoiceCard({ voice, save }: Props) {
           )}
           <label className="check-row">
             <input type="checkbox" checked={voice.smart} onChange={(e) => update({ smart: e.target.checked })} />
-            Let Claude understand, answer and ask back
+            Let an assistant understand, answer and ask back
           </label>
-          <p className="field-hint">Off by default. When a sentence isn't a command Jharoka knows, one very short message goes to Claude on your own plan (a fraction of a cent) to work out what you meant. Claude can also answer a question from what Jharoka already shows, or ask you one short question, and remembers the last few sentences for ten minutes. Work on a project still goes through the project's own chat, its permissions and your confirmation.</p>
+          <p className="field-hint">Off by default. When a sentence isn't a command Jharoka knows, one very short message goes to the assistant you pick below, on your own plan, to work out what you meant. It can also answer a question from what Jharoka already shows, or ask you one short question, and remembers the last few sentences for ten minutes. Work on a project still goes through the project's own chat, its permissions and your confirmation.</p>
           {voice.smart && (
-            <label className="field">
-              <span>Claude model for this</span>
-              <select value={voice.assistant_model} onChange={(e) => update({ assistant_model: e.target.value as "haiku" | "sonnet" })}>
-                <option value="haiku">Haiku (fastest, cheapest)</option>
-                <option value="sonnet">Sonnet (understands more)</option>
-              </select>
-            </label>
+            <>
+              <p className="field-label" id="assistant-label">Who understands you</p>
+              <div className="agent-cards" role="radiogroup" aria-labelledby="assistant-label">
+                {clis.map((c) => (
+                  <label key={c.id} className={`agent-card ${voice.assistant === c.id ? "agent-card-on" : ""}`}>
+                    <input type="radio" name="voice-assistant" className="sr-only" checked={voice.assistant === c.id} onChange={() => update({ assistant: c.id })} />
+                    <span className="agent-card-name">{c.label}</span>
+                    <span className="muted">{c.installed ? "Installed" : "Not installed"}</span>
+                  </label>
+                ))}
+              </div>
+              {clis.find((c) => c.id === voice.assistant && !c.installed) && (
+                <p className="field-hint">
+                  {clis.find((c) => c.id === voice.assistant)?.label} isn't installed on this computer, so loose sentences fall back to Jharoka's built-in commands.{" "}
+                  <a href={clis.find((c) => c.id === voice.assistant)?.install_url} target="_blank" rel="noreferrer">How to install it</a>
+                </p>
+              )}
+              {voice.assistant === "claude" ? (
+                <>
+                  <p className="field-label" id="assistant-model-label">Model</p>
+                  <div className="agent-cards agent-cards-2" role="radiogroup" aria-labelledby="assistant-model-label">
+                    {([["haiku", "Haiku", "Fastest and cheapest. Right for most sentences."], ["sonnet", "Sonnet", "Understands more. A little slower, costs more."]] as const).map(([id, name, hint]) => (
+                      <label key={id} className={`agent-card ${voice.assistant_model === id ? "agent-card-on" : ""}`}>
+                        <input type="radio" name="voice-assistant-model" className="sr-only" checked={voice.assistant_model === id} onChange={() => update({ assistant_model: id })} />
+                        <span className="agent-card-name">{name}</span>
+                        <span className="muted">{hint}</span>
+                      </label>
+                    ))}
+                  </div>
+                </>
+              ) : (
+                <>
+                  <label className="field-label" htmlFor="assistant-model-other">Model (optional)</label>
+                  <input id="assistant-model-other" className="text-input" type="text" value={voice.assistant_model_other} maxLength={40} placeholder="Leave empty to use its own default" onChange={(e) => update({ assistant_model_other: e.target.value.trim() })} />
+                </>
+              )}
+              <p className="field-hint">Only this one short message per sentence goes to {clis.find((c) => c.id === voice.assistant)?.label ?? "the assistant"}, with no tools. Real work on a project still runs in that project's own chat.</p>
+            </>
           )}
 
           <label className="check-row">

@@ -29,6 +29,8 @@
     "allow-test-sound",
     "allow-decide-permission",
     "allow-task-allow-all",
+    "allow-claude-plugins",
+    "allow-agent-clis",
     "allow-session-history",
     "allow-read-session",
     "allow-read-session-thread",

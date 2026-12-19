@@ -22,6 +22,7 @@ mod logs;
 mod mutes;
 mod names;
 mod picker;
+mod plugins;
 mod piper;
 mod policy;
 mod pricing;
@@ -1273,6 +1274,16 @@ async fn task_decide(app: AppHandle, id: String, request_id: String, allow: bool
 }
 
 #[tauri::command]
+fn claude_plugins(state: TauriState<'_, AppState>) -> Vec<plugins::Plugin> {
+    plugins::list(&state.claude_dir)
+}
+
+#[tauri::command]
+fn agent_clis() -> Vec<actions::AgentCli> {
+    actions::agent_clis()
+}
+
+#[tauri::command]
 async fn task_allow_all(app: AppHandle, id: String) -> Result<(), String> {
     blocking(app, move |s| {
         s.tasks.allow_all(&id)?;
@@ -2368,6 +2379,8 @@ pub fn run() {
             task_send,
             task_decide,
             task_allow_all,
+            claude_plugins,
+            agent_clis,
             task_answer,
             task_set_model,
             task_stop,
@@ -2413,7 +2426,10 @@ pub fn run() {
         ])
         .setup(|app| {
             let home = app.path().home_dir()?;
-            let data = app.path().app_local_data_dir()?;
+            let data = match std::env::var_os("AGENTPULSE_DATA_DIR").filter(|_| cfg!(debug_assertions)) {
+                Some(dir) => PathBuf::from(dir),
+                None => app.path().app_local_data_dir()?,
+            };
             let live: LiveStore = Arc::new(Mutex::new(HashMap::new()));
             let approvals: events::Approvals = Arc::new(Mutex::new(HashMap::new()));
             // Answers left from a previous run have no hook waiting for them.

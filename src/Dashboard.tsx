@@ -52,7 +52,7 @@ export default function Dashboard() {
   const [fast, setFast] = useState(false);
   const [project, setProject] = useState("");
   const [query, setQuery] = useState("");
-  const [setupTab, setSetupTab] = useState<"general" | "agents">("general");
+  const [setupTab, setSetupTab] = useState<"general" | "voice" | "agents">("general");
   const [openSessionId, setOpenSessionId] = useState<string | null>(null);
   const [openProject, setOpenProject] = useState<string | null>(null);
   const [cockpit, setCockpit] = useState<CockpitTarget>({ project: "", task: null, session: null, seq: 0 });
@@ -201,7 +201,7 @@ export default function Dashboard() {
           {five && <span className="sh-stat sh-hide-s" title={`${five.window}${five.estimate ? ", estimate" : ""}${five.resets_at ? `, resets ${new Date(five.resets_at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}` : ""}`}>Claude 5 h <b>{limitLabel(five)}</b></span>}
         </div>
         <span className="sh-vrule" aria-hidden="true" />
-        <button type="button" className={`sh-chip ${micChip.cls}`} title={micChip.title} onClick={() => { if (!voiceSettings?.enabled) { setSetupTab("general"); navigate("setup"); } }} aria-label={`Voice: ${micChip.text}`}>
+        <button type="button" className={`sh-chip ${micChip.cls}`} title={micChip.title} onClick={() => { if (!voiceSettings?.enabled) { setSetupTab("voice"); navigate("setup"); } }} aria-label={`Voice: ${micChip.text}`}>
           <span className="sh-dot sh-mic-dot" aria-hidden="true" />
           <span className="sh-hide-s">{micChip.text}</span>
         </button>
