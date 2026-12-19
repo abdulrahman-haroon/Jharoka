@@ -347,6 +347,7 @@ export type Question = { question: string; header: string; multi_select: boolean
 export type TaskRequest = { request_id: string; tool: string; summary: string; detail: string; destructive: boolean; voice_ok: boolean; kind: "permission" | "question"; questions: Question[] };
 export type Todo = { content: string; status: "pending" | "in_progress" | "completed"; active_form: string };
 export type AgentTask = {
+  effort: string;
   id: string;
   project: string;
   status: TaskStatus;
@@ -375,7 +376,7 @@ export type TaskDetails = {
   skills: number;
 };
 export type Attachment = { name: string; data: string };
-export const taskStart = (project: string, prompt: string, resume: string | null, images: Attachment[] = [], model: string | null = null) => invoke<string>("task_start", { project, prompt, resume, images, model });
+export const taskStart = (project: string, prompt: string, resume: string | null, images: Attachment[] = [], model: string | null = null, effort: string | null = null) => invoke<string>("task_start", { project, prompt, resume, images, model, effort });
 export const taskSetModel = (id: string, model: string) => invoke("task_set_model", { id, model });
 export type ProjectFolder = { name: string; path: string };
 export type Project = { name: string; path: string; source: "added" | "recent" | "found" };
@@ -479,3 +480,7 @@ export type Plugin = { id: string; name: string; marketplace: string; version: s
 export type AgentCli = { id: "claude" | "codex" | "copilot"; label: string; installed: boolean; install_url: string };
 export const claudePlugins = () => invoke<Plugin[]>("claude_plugins");
 export const agentClis = () => invoke<AgentCli[]>("agent_clis");
+export type AvailablePlugin = { id: string; name: string; marketplace: string; description: string; category: string; installed: boolean };
+export const pluginsAvailable = () => invoke<AvailablePlugin[]>("plugins_available");
+export const pluginSetEnabled = (id: string, on: boolean) => invoke<string>("plugin_set_enabled", { id, on });
+export const pluginInstall = (id: string) => invoke<string>("plugin_install", { id });

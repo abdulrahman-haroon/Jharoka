@@ -928,6 +928,21 @@ pub fn agent_oneshot(agent: &str, model: &str, system: &str, input: &str, timeou
     Ok(done.stdout)
 }
 
+/// `claude plugin enable|disable|install <id>` for the user scope. The id has already been checked
+/// against Claude's own lists; nothing here goes through a shell.
+pub fn plugin_cli(action: &str, id: &str) -> Result<String, String> {
+    if !matches!(action, "enable" | "disable" | "install") || !crate::plugins::valid_id(id) {
+        return Err("That isn't a plugin action.".into());
+    }
+    let mut cmd = command(&claude_exe()?);
+    cmd.args(["plugin", action, id, "--scope", "user"]).current_dir(std::env::temp_dir());
+    let wait = std::time::Duration::from_secs(if action == "install" { 180 } else { 30 });
+    let done = exec_with_input(cmd, "", wait).map_err(|e| if e.contains("in time") { "Claude Code took too long.".to_string() } else { format!("Couldn't start Claude Code: {e}") })?;
+    let text = if done.stdout.trim().is_empty() { &done.stderr } else { &done.stdout };
+    let first: String = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("").chars().filter(|c| !c.is_control()).take(240).collect();
+    if done.ok { Ok(if first.is_empty() { "Done.".into() } else { first }) } else { Err(if first.is_empty() { "Claude Code couldn't do that.".into() } else { first }) }
+}
+
 pub fn claude_oneshot(model: &str, system: &str, input: &str, timeout: std::time::Duration) -> Result<String, String> {
     let mut cmd = command(&claude_exe()?);
     cmd.args([
@@ -1127,7 +1142,9 @@ pub fn valid_model_alias(model: &str) -> bool {
     !model.is_empty() && model.len() <= 64 && model.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_'))
 }
 
-pub fn spawn_claude_task(dir: &Path, resume: Option<(&str, bool)>, model: Option<&str>) -> Result<Child, String> {
+pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+
+pub fn spawn_claude_task(dir: &Path, resume: Option<(&str, bool)>, model: Option<&str>, effort: Option<&str>) -> Result<Child, String> {
     if !dir.is_dir() {
         return Err("This project's folder no longer exists.".into());
     }
@@ -1158,6 +1175,12 @@ pub fn spawn_claude_task(dir: &Path, resume: Option<(&str, bool)>, model: Option
             return Err("That isn't a model name.".into());
         }
         cmd.args(["--model", model]);
+    }
+    if let Some(effort) = effort.filter(|e| !e.is_empty()) {
+        if !EFFORTS.contains(&effort) {
+            return Err("That isn't an effort level.".into());
+        }
+        cmd.args(["--effort", effort]);
     }
     cmd.current_dir(dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     flags(&mut cmd, CREATE_NO_WINDOW).spawn().map_err(|e| format!("Couldn't start Claude Code: {e}"))

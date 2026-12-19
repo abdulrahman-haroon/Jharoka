@@ -135,7 +135,7 @@ function SessionTab({ task, row, live, picked, canSwitchNow, onPickModel }: { ta
       <dl className="ck-sess">
         <Row label="Model">
           <span className="ck-sess-pick">
-            <ModelSelect model={model} picked={picked} onPick={onPickModel} />
+            <ModelSelect model={model} picked={picked} up={false} onPick={onPickModel} />
             <span className="sh-s sh-t3">{modelName(model)}. {canSwitchNow ? "A change applies from your next message." : "A change is used when you continue this conversation."}</span>
           </span>
         </Row>

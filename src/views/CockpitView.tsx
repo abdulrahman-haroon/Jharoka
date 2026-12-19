@@ -2,7 +2,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { getSettings, projectBranch, saveSettings, sessionHistory, taskDismiss, taskReadAloud, taskSend, taskSetModel, taskStart, taskStop, workspaceForgetFolder, type Agent, type AgentTask, type Dashboard, type Project, type SessionRow } from "../api";
 import { providerName } from "../components/Agents";
 import { PlusIcon, SearchIcon } from "../components/Icons";
-import { MODEL_CHOICES, modelName } from "../features/models";
+import { modelName } from "../features/models";
+import { ModelSelect } from "../components/cockpit/ModelSelect";
+import { PluginsModal } from "../components/PluginsModal";
 import { Composer } from "../components/cockpit/Composer";
 import { Inspector } from "../components/cockpit/Inspector";
 import { ContextWarning, CONTEXT_WARN_TOKENS, CONTEXT_WINDOW_TOKENS } from "../components/cockpit/ContextWarning";
@@ -105,6 +107,9 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, voice,
   const [newProject, setNewProject] = useState(project);
   const [newModel, setNewModel] = useState("");
   const [modelPick, setModelPick] = useState("");
+  const [newEffort, setNewEffort] = useState("");
+  const [effortPick, setEffortPick] = useState("");
+  const [pluginsOpen, setPluginsOpen] = useState(false);
   const [railOpen, setRailOpen] = useState(() => readStored(RAIL_KEY, "closed") === "open");
   const [railFilter, setRailFilter] = useState("");
   const [inspWidth, setInspWidth] = useState(() => Number(readStored(WIDTH_KEY, String(DEFAULT_INSPECTOR))) || DEFAULT_INSPECTOR);
@@ -156,7 +161,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, voice,
   }, [project]);
 
   const selKey = sel.kind === "new" ? "new" : `${sel.kind}:${sel.id}`;
-  useEffect(() => setModelPick(""), [selKey, project]);
+  useEffect(() => { setModelPick(""); setEffortPick(""); }, [selKey, project]);
   useEffect(() => setOpenAgent(null), [selKey, project]);
   const task = sel.kind === "task" ? tasks.find((t) => t.id === sel.id) ?? null : null;
   const row = sel.kind === "session" ? history.find((s) => s.id === sel.id) ?? null : null;
@@ -207,7 +212,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, voice,
   };
   const commands = task?.commands.length ? task.commands : own.find((t) => t.commands.length)?.commands ?? tasks.find((t) => t.commands.length)?.commands ?? [];
   const startTask = (name: string, text: string, resume: string | null, images: Parameters<typeof taskStart>[3]) =>
-    taskStart(name, text, resume, images, (sel.kind === "new" ? newModel : modelPick) || null).then((id) => {
+    taskStart(name, text, resume, images, (sel.kind === "new" ? newModel : modelPick) || null, (sel.kind === "new" ? newEffort : effortPick) || null).then((id) => {
       onChange();
       if (!sameProject(name, project)) onProject(name);
       setSel({ kind: "task", id });
@@ -343,10 +348,8 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, voice,
                   </select>
                 </label>
                 <label className="ck-new-field">
-                  <span className="sh-cap">Model</span>
-                  <select className="sh-input" value={newModel} onChange={(e) => setNewModel(e.target.value)}>
-                    {MODEL_CHOICES.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
-                  </select>
+                  <span className="sh-cap">Model and effort</span>
+                  <ModelSelect model="" picked={newModel} allowDefault effort={newEffort} pickedEffort={newEffort} onPick={setNewModel} onEffort={setNewEffort} />
                 </label>
               </div>
             </div>
@@ -376,8 +379,8 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, voice,
           )}
           {task && <ContextWarning used={task.context_tokens} busy={!(task.status === "idle" || ((task.status === "error" || task.status === "stopped") && !!task.session_id))} hint={live ? "Available when Claude has finished" : undefined} onCompact={() => (task.status === "idle" ? run(taskSend(task.id, "/compact", []).then(onChange)) : run(startTask(task.project, "/compact", task.session_id, [])))} />}
           {row && resumable && !runningElsewhere && liveSession?.context_pct != null && <ContextWarning used={Math.round((liveSession.context_pct / 100) * CONTEXT_WINDOW_TOKENS)} busy={false} onCompact={() => run(startTask(project, "/compact", row.id, []))} />}
-          {task && <SessionStrip model={task.model} picked={liveTask ? "" : modelPick} context={task.context_pct} contextTokens={task.context_tokens} mode={task.details.permission_mode} applies={liveTask ? "now" : "next"} onPick={pickModel} />}
-          {row && resumable && !runningElsewhere && <SessionStrip model={row.model} picked={modelPick} context={liveSession?.context_pct ?? null} contextTokens={null} mode="default" applies="next" onPick={pickModel} />}
+          {task && <SessionStrip model={task.model} picked={liveTask ? "" : modelPick} context={task.context_pct} contextTokens={task.context_tokens} mode={task.details.permission_mode} applies={liveTask ? "now" : "next"} effort={task.effort} pickedEffort={liveTask ? "" : effortPick} effortLocked={liveTask} onPick={pickModel} onEffort={setEffortPick} onPlugins={() => setPluginsOpen(true)} />}
+          {row && resumable && !runningElsewhere && <SessionStrip model={row.model} picked={modelPick} context={liveSession?.context_pct ?? null} contextTokens={null} mode="default" applies="next" pickedEffort={effortPick} onPick={pickModel} onEffort={setEffortPick} onPlugins={() => setPluginsOpen(true)} />}
           {task && (
             <Composer key={task.id} imageKey={task.id} label="Your next message" voice={voice} commands={commands} onError={setError}
               placeholder={task.status === "idle" ? "Reply, or give the next step" : task.status === "waiting" ? "Claude is waiting for your answer above" : live ? "Claude is working. Stop it to change course." : task.session_id ? "Continue this conversation" : "This task can't be continued"}
@@ -415,6 +418,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, voice,
           <Inspector project={project} task={task} row={row} live={liveSession} wide={wide} picked={liveTask ? "" : modelPick} canSwitchNow={liveTask} onPickModel={pickModel} onWide={() => setWide((w) => !w)} onClose={toggleInspector} />
         </>
       )}
+      {pluginsOpen && <PluginsModal onClose={() => setPluginsOpen(false)} />}
     </div>
   );
 }

@@ -13,6 +13,7 @@ import { HistoryView } from "./views/HistoryView";
 import { SetupView } from "./views/SetupView";
 import { SetupBar } from "./components/onboarding/SetupBar";
 import { PluginsModal } from "./components/PluginsModal";
+import { ModelCatalog } from "./components/cockpit/ModelSelect";
 import { Wizard } from "./components/onboarding/Wizard";
 import { useSetup } from "./components/onboarding/useSetup";
 import { RecapView } from "./views/RecapView";
@@ -133,8 +134,13 @@ export default function Dashboard() {
   const [pluginsOpen, setPluginsOpen] = useState(false);
   const [pluginCount, setPluginCount] = useState<number | null>(null);
   useEffect(() => { claudePlugins().then((p) => setPluginCount(p.filter((x) => x.enabled).length)).catch(() => {}); }, [pluginsOpen]);
-  useEffect(() => { if (setup.ready && !setup.onboarded) setWizard((w) => w ?? 0); }, [setup.ready, setup.onboarded]);
+  useEffect(() => {
+    if (!setup.ready || setup.onboarded) return;
+    if (setup.required.length > 0) setWizard((w) => w ?? 0);
+    else setup.finish();
+  }, [setup.ready, setup.onboarded, setup.required.length]);
   const sessions = data?.sessions ?? [];
+  const seenModels = useMemo(() => [...sessions].sort((a, b) => b.last_active.localeCompare(a.last_active)).map((s) => s.model).filter(Boolean), [sessions]);
   const infos = useMemo(() => projectInfos(projects, agentTasks, sessions), [projects, agentTasks, sessions]);
   const voiceProject = (page === "cockpit" ? cockpit.project : "") || [...agentTasks].reverse().find((x) => x.status === "idle")?.project || infos[0]?.name || null;
   const ownsMic = (page === "home" || page === "cockpit") && !openSessionId;
@@ -178,6 +184,7 @@ export default function Dashboard() {
   const fullBleed = !openSessionId && (page === "home" || page === "cockpit");
 
   return (
+    <ModelCatalog.Provider value={seenModels}>
     <div className="shell">
       <header className="sh-bar">
         <button type="button" className="sh-menu" onClick={() => setMenu(true)} aria-label={`Menu${needs ? `, ${needs} need you` : ""}`} aria-haspopup="dialog" aria-expanded={menu} title="Menu (Ctrl+K)">
@@ -322,8 +329,9 @@ export default function Dashboard() {
       )}
       {pluginsOpen && <PluginsModal onClose={() => setPluginsOpen(false)} onSettings={() => { navigate("setup"); setSetupTab("agents"); }} />}
       {wizard !== null && setup.ready && (
-        <Wizard setup={setup} hooks={hooks} setHooks={setHooks} start={wizard} onClose={() => { setWizard(null); setup.refresh(); }} onSettings={(tab) => { navigate("setup"); setSetupTab(tab === "notifications" ? "general" : tab); }} />
+        <Wizard setup={setup} hooks={hooks} setHooks={setHooks} start={wizard} onClose={() => { setup.finish(); setWizard(null); setup.refresh(); }} onSettings={(tab) => { navigate("setup"); setSetupTab(tab === "notifications" ? "general" : tab); }} />
       )}
     </div>
+    </ModelCatalog.Provider>
   );
 }

@@ -118,7 +118,7 @@ fn status_text(state: &AppState) -> String {
     summary(&state.tasks.list(), working, waiting)
 }
 
-pub fn start_task(app: &AppHandle, state: &AppState, project: &str, prompt: &str, resume: Option<(&str, bool)>, model: Option<&str>, images: &[Image]) -> Result<String, String> {
+pub fn start_task(app: &AppHandle, state: &AppState, project: &str, prompt: &str, resume: Option<(&str, bool)>, model: Option<&str>, effort: Option<&str>, images: &[Image]) -> Result<String, String> {
     let folder = match resume {
         Some((id, _)) => {
             let (meta, running) = crate::session_info(state, id)?;
@@ -136,7 +136,7 @@ pub fn start_task(app: &AppHandle, state: &AppState, project: &str, prompt: &str
     let dir = starter::existing_dir(&folder)?;
     let handle = app.clone();
     let on_ask: workspace::OnAsk = Arc::new(move |project, pending| crate::notify_task_waiting(&handle, project, pending));
-    state.tasks.start(project, &dir, resume, model, prompt, images, on_ask)
+    state.tasks.start(project, &dir, resume, model, effort, prompt, images, on_ask)
 }
 
 fn clone_by_voice(app: &AppHandle, state: &AppState, repo: &str) -> Result<String, String> {
@@ -242,9 +242,9 @@ pub fn run_intent(app: &AppHandle, intent: Intent) -> Result<String, String> {
                     }
                     Err(format!("{project} is waiting for your OK on something first. Answer that, then say this again."))
                 }
-                Target::Resume { session, fork } => start_task(app, &state, &project, &prompt, Some((&session, fork)), None, &[]).map(|_| format!("Continued the latest chat in {project}{}.", if fork { " as a copy" } else { "" })),
-                Target::Busy { place } => start_task(app, &state, &project, &prompt, None, None, &[]).map(|_| format!("Started a new chat in {project}: the latest one is busy in {place}.")),
-                Target::New => start_task(app, &state, &project, &prompt, None, None, &[]).map(|_| format!("Started a task in {project}.")),
+                Target::Resume { session, fork } => start_task(app, &state, &project, &prompt, Some((&session, fork)), None, None, &[]).map(|_| format!("Continued the latest chat in {project}{}.", if fork { " as a copy" } else { "" })),
+                Target::Busy { place } => start_task(app, &state, &project, &prompt, None, None, None, &[]).map(|_| format!("Started a new chat in {project}: the latest one is busy in {place}.")),
+                Target::New => start_task(app, &state, &project, &prompt, None, None, None, &[]).map(|_| format!("Started a task in {project}.")),
             }?;
             if background {
                 if let Ok(mut f) = state.follow.lock() {

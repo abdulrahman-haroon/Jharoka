@@ -94,6 +94,46 @@ pub fn list(claude_dir: &Path) -> Vec<Plugin> {
     out
 }
 
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Available {
+    pub id: String,
+    pub name: String,
+    pub marketplace: String,
+    pub description: String,
+    pub category: String,
+    pub installed: bool,
+}
+
+const MAX_MARKETPLACES: usize = 20;
+const MAX_AVAILABLE: usize = 600;
+
+pub fn valid_id(id: &str) -> bool {
+    let part = |s: &str| !s.is_empty() && s.len() <= 64 && s.starts_with(|c: char| c.is_ascii_alphanumeric()) && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+    id.split_once('@').is_some_and(|(name, marketplace)| part(name) && part(marketplace))
+}
+
+/// What Claude Code's marketplaces on this computer offer, read-only from the catalogs it has already
+/// downloaded.
+pub fn available(claude_dir: &Path) -> Vec<Available> {
+    let root = claude_dir.join("plugins").join("marketplaces");
+    let installed: std::collections::HashSet<String> = list(claude_dir).into_iter().map(|p| p.id).collect();
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(&root).into_iter().flatten().flatten().take(MAX_MARKETPLACES) {
+        let Some(catalog) = read_json(&entry.path().join(".claude-plugin").join("marketplace.json")) else { continue };
+        let marketplace = catalog["name"].as_str().map(String::from).unwrap_or_else(|| entry.file_name().to_string_lossy().into_owned());
+        for p in catalog["plugins"].as_array().into_iter().flatten() {
+            let Some(name) = p["name"].as_str() else { continue };
+            let id = format!("{name}@{marketplace}");
+            if !valid_id(&id) || out.len() >= MAX_AVAILABLE {
+                continue;
+            }
+            out.push(Available { installed: installed.contains(&id), id, name: clean(name), marketplace: clean(&marketplace), description: clean(p["description"].as_str().unwrap_or("")), category: clean(p["category"].as_str().unwrap_or("")) });
+        }
+    }
+    out.sort_by(|a, b| a.installed.cmp(&b.installed).reverse().then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -144,6 +184,28 @@ mod tests {
         assert_eq!(list(&dir)[0].skills, 0);
         std::fs::remove_dir_all(dir).unwrap();
         std::fs::remove_dir_all(outside).unwrap();
+    }
+
+    #[test]
+    fn ids_are_plugin_at_marketplace_and_nothing_else() {
+        assert!(valid_id("ponytail@ponytail"));
+        assert!(valid_id("code-review@claude-plugins-official"));
+        for bad in ["", "x", "@m", "p@", "p@m@n", "p m@x", "p;rm@m", "--flag@m", "p@../m", "p@m --scope project"] {
+            assert!(!valid_id(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn marketplace_catalogs_list_what_can_be_added_and_what_is_already_installed() {
+        let dir = sandbox("catalog");
+        let cat = dir.join("plugins").join("marketplaces").join("m").join(".claude-plugin");
+        std::fs::create_dir_all(&cat).unwrap();
+        std::fs::write(cat.join("marketplace.json"), r#"{"name":"m","plugins":[{"name":"one","description":"First","category":"dev"},{"name":"two","description":"Second"},{"name":"bad name","description":"x"}]}"#).unwrap();
+        std::fs::create_dir_all(dir.join("plugins")).unwrap();
+        std::fs::write(dir.join("plugins").join("installed_plugins.json"), r#"{"plugins":{"one@m":[{"scope":"user","installPath":"x","version":"1"}]}}"#).unwrap();
+        let found = available(&dir);
+        assert_eq!(found.iter().map(|a| (a.id.as_str(), a.installed)).collect::<Vec<_>>(), [("one@m", true), ("two@m", false)]);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

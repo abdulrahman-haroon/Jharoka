@@ -1171,9 +1171,9 @@ pub(crate) fn open_answer(app: &AppHandle, needs_speech: bool) {
 /// Starts a Claude Code task in a project's folder. The UI sends the project name and the task;
 /// the folder comes from our log index, never from the UI.
 #[tauri::command]
-async fn task_start(app: AppHandle, project: String, prompt: String, resume: Option<String>, model: Option<String>, images: Vec<images::Attachment>) -> Result<String, String> {
+async fn task_start(app: AppHandle, project: String, prompt: String, resume: Option<String>, model: Option<String>, effort: Option<String>, images: Vec<images::Attachment>) -> Result<String, String> {
     let handle = app.clone();
-    blocking(app, move |s| assistant::start_task(&handle, s, &project, &prompt, resume.as_deref().map(|r| (r, false)), model.as_deref().filter(|m| !m.is_empty()), &images::check(images)?)).await
+    blocking(app, move |s| assistant::start_task(&handle, s, &project, &prompt, resume.as_deref().map(|r| (r, false)), model.as_deref().filter(|m| !m.is_empty()), effort.as_deref().filter(|e| !e.is_empty()), &images::check(images)?)).await
 }
 
 #[tauri::command]
@@ -1276,6 +1276,33 @@ async fn task_decide(app: AppHandle, id: String, request_id: String, allow: bool
 #[tauri::command]
 fn claude_plugins(state: TauriState<'_, AppState>) -> Vec<plugins::Plugin> {
     plugins::list(&state.claude_dir)
+}
+
+#[tauri::command]
+fn plugins_available(state: TauriState<'_, AppState>) -> Vec<plugins::Available> {
+    plugins::available(&state.claude_dir)
+}
+
+#[tauri::command]
+async fn plugin_set_enabled(app: AppHandle, id: String, on: bool) -> Result<String, String> {
+    blocking(app, move |s| {
+        if !plugins::list(&s.claude_dir).iter().any(|p| p.id == id) {
+            return Err("That plugin isn't installed.".into());
+        }
+        actions::plugin_cli(if on { "enable" } else { "disable" }, &id)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn plugin_install(app: AppHandle, id: String) -> Result<String, String> {
+    blocking(app, move |s| {
+        if !plugins::available(&s.claude_dir).iter().any(|p| p.id == id && !p.installed) {
+            return Err("That plugin isn't offered by a marketplace Claude Code knows, or is already installed.".into());
+        }
+        actions::plugin_cli("install", &id)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -2380,6 +2407,9 @@ pub fn run() {
             task_decide,
             task_allow_all,
             claude_plugins,
+            plugins_available,
+            plugin_set_enabled,
+            plugin_install,
             agent_clis,
             task_answer,
             task_set_model,

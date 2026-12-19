@@ -7,6 +7,11 @@ type Decisions = Partial<Record<ItemId, "yes" | "no">>;
 
 const KEY = "agentpulse.setup";
 const LATER = "agentpulse.setup.later";
+const LATER_DAYS = 7;
+
+function postponed(): boolean {
+  try { return Number(localStorage.getItem(LATER) ?? 0) > Date.now(); } catch { return false; }
+}
 
 function load(): { onboarded: boolean; decided: Decisions } {
   try {
@@ -24,7 +29,7 @@ export function useSetup(hooks: HookStatus | null, sources: Source[]) {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [voice, setVoice] = useState<VoiceStatus | null>(null);
   const [clis, setClis] = useState<AgentCli[]>([]);
-  const [later, setLater] = useState(() => sessionStorage.getItem(LATER) === "1");
+  const [later, setLater] = useState(postponed);
 
   const refresh = useCallback(() => {
     getSettings().then(setSettings).catch(() => {});
@@ -39,7 +44,7 @@ export function useSetup(hooks: HookStatus | null, sources: Source[]) {
   };
   const decide = (id: ItemId, answer: "yes" | "no") => persist({ ...saved, decided: { ...saved.decided, [id]: answer } });
   const finish = () => persist({ ...saved, onboarded: true });
-  const postpone = () => { sessionStorage.setItem(LATER, "1"); setLater(true); };
+  const postpone = () => { try { localStorage.setItem(LATER, String(Date.now() + LATER_DAYS * 86_400_000)); } catch { return; } setLater(true); };
 
   const claudeHere = clis.some((c) => c.id === "claude" && c.installed) || sources.some((s) => s.provider === "claude" && s.found);
   const agentHere = clis.some((c) => c.installed) || sources.some((s) => s.found);

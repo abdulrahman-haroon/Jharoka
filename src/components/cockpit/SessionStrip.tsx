@@ -11,15 +11,20 @@ type Props = {
   contextTokens: number | null;
   mode: string;
   applies: "now" | "next";
+  effort?: string;
+  pickedEffort?: string;
+  effortLocked?: boolean;
   onPick: (id: string) => void;
+  onEffort?: (id: string) => void;
+  onPlugins?: () => void;
 };
 
-export function SessionStrip({ model, picked, context, contextTokens, mode, applies, onPick }: Props) {
+export function SessionStrip({ model, picked, context, contextTokens, mode, applies, effort, pickedEffort, effortLocked, onPick, onEffort, onPlugins }: Props) {
   return (
     <div className="ck-strip sh-s" aria-label="Session">
       <span className="ck-strip-item" title={applies === "now" ? "Applies from your next message" : "Used when you continue this conversation"}>
-        <ModelSelect model={model} picked={picked} onPick={onPick} />
-        {picked ? <span className="sh-t3">{applies === "now" ? "next message" : "when you continue"}</span> : <span className="sh-t3">{modelName(model)}</span>}
+        <ModelSelect model={model} picked={picked} effort={effort} pickedEffort={pickedEffort} onPick={onPick} onEffort={effortLocked ? undefined : onEffort} effortNote={effortLocked ? "Effort is set when a chat starts or is continued." : undefined} />
+        {picked || pickedEffort ? <span className="sh-t3">{applies === "now" ? "model: next message" : "when you continue"}</span> : <span className="sh-t3">{modelName(model)}</span>}
       </span>
       {context != null && (
         <span className="ck-strip-item" title="Estimated share of the context window in use">
@@ -29,6 +34,7 @@ export function SessionStrip({ model, picked, context, contextTokens, mode, appl
         </span>
       )}
       {mode && <span className="ck-strip-item" title="Permission mode of this conversation">{MODES[mode] ?? mode}</span>}
+      {onPlugins && <button type="button" className="ck-strip-item ck-strip-btn" title="See, turn on or off, and add Claude Code plugins" onClick={onPlugins}>Plugins</button>}
     </div>
   );
 }
