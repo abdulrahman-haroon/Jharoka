@@ -2,6 +2,10 @@
 
 A local Windows tray app for AI coding agents. See what Claude Code, GitHub Copilot CLI and OpenAI Codex CLI are doing, what they cost, and when they need you. You can also start and talk to Claude Code chats from it.
 
+<video src="docs/demo.mp4" poster="docs/demo-poster.jpg" controls width="100%"></video>
+
+*A two-minute tour of Jharoka, with calm music and captions ([watch it here](docs/demo.mp4) if the player does not load). The video uses made-up demo data.*
+
 ## What it does
 
 - **Live view:** which sessions and sub-agents are working, finished or waiting for you, with desktop notifications.

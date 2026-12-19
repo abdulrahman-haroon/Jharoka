@@ -2414,9 +2414,13 @@ fn spawn_monitor(app: AppHandle) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     use tauri_plugin_window_state::StateFlags;
-    tauri::Builder::default()
-        // Must be first: a second launch just focuses the running instance.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
+    let mut builder = tauri::Builder::default();
+    // Must be first: a second launch just focuses the running instance. A debug build with its own
+    // data folder (demo data, fresh-user tests) may run next to the installed app.
+    if !(cfg!(debug_assertions) && std::env::var_os("AGENTPULSE_DATA_DIR").is_some()) {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)));
+    }
+    builder
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
