@@ -336,7 +336,7 @@ export default function Dashboard() {
         <AddProjectDialog
           focus={adding}
           onClose={() => { setAdding(null); loadProjects(); }}
-          onAdded={(name) => { setAdding(null); loadProjects(); if (name) openCockpit(name); }}
+          onAdded={(name) => { setAdding(null); setGroup(""); loadProjects(); if (name) openCockpit(name); }}
         />
       )}
       {pluginsOpen && <PluginsModal onClose={() => setPluginsOpen(false)} onSettings={() => { navigate("setup"); setSetupTab("agents"); }} />}

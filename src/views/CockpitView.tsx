@@ -210,7 +210,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
     writeStored(RAIL_KEY, next ? "open" : "closed");
   };
   const byGroup = (list: ProjectInfo[]) => groups.length < 2 ? list : groups.flatMap((g) => list.filter((p) => p.group === g.key));
-  const inGroup = group ? projects.filter((p) => p.group === group) : projects;
+  const inGroup = group ? projects.filter((p) => p.group === group || sameProject(p.name, project)) : projects;
   const shownProjects = byGroup(railFilter.trim() ? inGroup.filter((p) => p.name.toLowerCase().includes(railFilter.trim().toLowerCase())) : inGroup);
   const toggleInspector = () => {
     const next = !inspector;
