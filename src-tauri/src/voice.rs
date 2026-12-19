@@ -125,6 +125,10 @@ struct Context {
     sticky: bool,
     /// The words are for the message box on the voice card, not a command.
     compose: bool,
+    /// A conversation with this project's chat is open: every sentence goes to it word for word.
+    chat: Option<String>,
+    /// The words were typed, not heard.
+    typed: bool,
     /// Jharoka's own window had the keyboard when the key went down.
     focused: bool,
 }
@@ -258,6 +262,21 @@ fn pick_by_words(picks: &[PickOption], heard: &str) -> Option<String> {
     }
     let labels: Vec<String> = picks.iter().map(|p| p.label.clone()).collect();
     crate::assistant::pick_option(&labels, heard).map(|i| picks[i].id.clone())
+}
+
+/// A sentence in an open chat is a message to that chat, never a command for Jharoka to interpret.
+fn settled_chat(seq: u64, outcome: Result<String, String>, took_ms: u64, project: &str) -> (View, Step) {
+    let raw = match outcome {
+        Err(error) => return (failed(seq, error, Some(took_ms)), Step::Show),
+        Ok(raw) => raw,
+    };
+    let transcript = intent::clean_transcript(&raw);
+    if transcript.is_empty() {
+        return (failed(seq, "I didn't catch anything. Hold the key, speak, then let go.".into(), Some(took_ms)), Step::Show);
+    }
+    let heard = Intent::Run { project: project.to_string(), prompt: transcript.clone() };
+    let step = plan(&heard, None);
+    (View { phase: Phase::Ready, transcript, intent: Some(heard), confirm: true, took_ms: Some(took_ms), ..blank(seq) }, step)
 }
 
 fn settled(seq: u64, outcome: Result<String, String>, projects: &[String], took_ms: u64, refine: &Refine, pending: Option<&Intent>) -> (View, Step) {
@@ -462,7 +481,13 @@ impl Voice {
         }
         let earlier_suggestion = self.lock().view.suggest.clone();
         let refine: Refine = if (context.dictate && context.focused) || context.compose { Arc::new(|_, _| None) } else { callbacks.refine.clone() };
-        let (mut view, mut step) = settled(seq, outcome, projects, started.elapsed().as_millis() as u64, &refine, pending);
+        let chat = context.chat.as_ref().filter(|p| projects.contains(p) && pending.is_none() && !context.compose && !(context.dictate && context.focused));
+        let took = started.elapsed().as_millis() as u64;
+        let (mut view, mut step) = match chat {
+            Some(project) => settled_chat(seq, outcome, took, project),
+            None => settled(seq, outcome, projects, took, &refine, pending),
+        };
+        let straight = chat.is_some() && context.typed;
         if matches!(view.intent, Some(Intent::Unknown { .. })) && view.phase == Phase::Ready {
             let text = match &view.intent {
                 Some(Intent::Unknown { text }) => text.clone(),
@@ -508,6 +533,10 @@ impl Voice {
                         view.note = format!("Starting a new chat ({why}).");
                         self.lock().chosen = Some((project, "new".into()));
                     }
+                    Some(PickPlan::Ask { options }) if chat.is_some() && !options.is_empty() => {
+                        view.note = format!("Continuing \"{}\".", options[0].label);
+                        self.lock().chosen = Some((project, options[0].id.clone()));
+                    }
                     Some(PickPlan::Ask { options }) => {
                         view.picks = options;
                         view.confirm = true;
@@ -517,7 +546,7 @@ impl Voice {
                 }
             }
         }
-        if context.auto && !self.lock().screen && !asking && step == Step::Show && view.phase == Phase::Ready && !view.dictate {
+        if (context.auto || straight) && !self.lock().screen && !asking && step == Step::Show && view.phase == Phase::Ready && !view.dictate {
             let task = match &view.intent {
                 Some(Intent::Run { project, prompt }) => Some((project.clone(), prompt.clone())),
                 Some(Intent::Unknown { text }) if !view.suggest.is_empty() && !text.is_empty() => Some((view.suggest.clone(), text.clone())),
@@ -553,7 +582,7 @@ impl Voice {
             Step::Show => {
                 (callbacks.announce)(&view);
                 if view.hold {
-                    self.send_after_hold(seq, context.hold, callbacks.clone());
+                    self.send_after_hold(seq, if straight { Duration::from_millis(400) } else { context.hold }, callbacks.clone());
                 }
             }
             Step::Dismiss => {}
@@ -589,7 +618,7 @@ impl Voice {
             }
             let seq = inner.view.seq + 1;
             inner.view = View { phase: Phase::Working, busy: "Understanding…".into(), transcript: text.to_string(), ..blank(seq) };
-            (seq, inner.pending.clone(), Context { dictate: false, ..inner.context.clone() })
+            (seq, inner.pending.clone(), Context { dictate: false, typed: true, ..inner.context.clone() })
         };
         let shared = self.clone();
         let (text, started) = (text.to_string(), Instant::now());
@@ -698,6 +727,10 @@ impl Voice {
 
     pub fn set_recent(&self, project: Option<String>) {
         self.lock().context.recent = project;
+    }
+
+    pub fn set_chat(&self, project: Option<String>) {
+        self.lock().context.chat = project;
     }
 
     pub fn set_compose(&self, on: bool) {
@@ -823,6 +856,31 @@ mod tests {
         let context = voice.lock().context.clone();
         voice.complete(1, Ok("add dark mode to the settings page".into()), &names(), Instant::now(), &quiet_callbacks(), None, &context);
         assert_eq!(voice.view().suggest, "Jharoka");
+    }
+
+    #[test]
+    fn in_an_open_chat_every_sentence_goes_to_that_chat_word_for_word() {
+        let voice = Voice::default();
+        voice.set_chat(Some("Jharoka".into()));
+        let context = voice.lock().context.clone();
+        voice.complete(1, Ok("open the settings page and what was the context of the last answer".into()), &names(), Instant::now(), &quiet_callbacks(), None, &context);
+        let view = voice.view();
+        assert_eq!(view.intent, Some(Intent::Run { project: "Jharoka".into(), prompt: "open the settings page and what was the context of the last answer".into() }));
+        assert!(view.confirm);
+    }
+
+    #[test]
+    fn a_typed_message_in_an_open_chat_is_held_only_briefly() {
+        let voice = Voice::default();
+        voice.set_chat(Some("Jharoka".into()));
+        voice.lock().context.hold = Duration::from_millis(60);
+        let sent = Arc::new(Mutex::new(0));
+        let counter = sent.clone();
+        let mut callbacks = quiet_callbacks();
+        callbacks.execute = Arc::new(move |_| *counter.lock().unwrap() += 1);
+        voice.submit_text("please continue", names(), callbacks).unwrap();
+        std::thread::sleep(Duration::from_millis(900));
+        assert_eq!(*sent.lock().unwrap(), 1);
     }
 
     #[test]

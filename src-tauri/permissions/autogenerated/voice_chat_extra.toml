@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-voice-chat-extra"
+description = "Enables the voice_chat_extra command without any pre-configured scope."
+commands.allow = ["voice_chat_extra"]
+
+[[permission]]
+identifier = "deny-voice-chat-extra"
+description = "Denies the voice_chat_extra command without any pre-configured scope."
+commands.deny = ["voice_chat_extra"]

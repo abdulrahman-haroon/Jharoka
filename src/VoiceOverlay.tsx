@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { getSettings, openMicrophoneSettings, voiceFollow, voiceFollowClear, voiceFollowAllowAll, voiceFollowDecide, type Follow, voiceClear, voiceHold, voiceConfirm, voiceOverlayHeight, voicePick, voiceState, voicePics, voicePause, voiceSubmitText, voiceCompose, voiceSticky, voiceSession, voiceNewSession, voiceKeep, voiceFocusable, type Pic, type VoiceSession, type VoiceView } from "./api";
+import { getSettings, openMicrophoneSettings, voiceFollow, voiceFollowClear, voiceFollowAllowAll, voiceFollowDecide, type Follow, voiceClear, voiceHold, voiceConfirm, voiceOverlayHeight, voicePick, voiceState, voicePics, voicePause, voiceSubmitText, voiceCompose, voiceSticky, voiceSession, voiceNewSession, voiceKeep, voiceFocusable, voiceChat, voiceChatExtra, workspaceProjects, type Pic, type VoiceSession, type VoiceView } from "./api";
 import { describeIntent, intentQuestion } from "./components/VoiceCard";
 import { AlertIcon, CheckIcon, CloseIcon, MicIcon } from "./components/Icons";
 import { VoicePics } from "./components/VoicePics";
@@ -33,6 +33,10 @@ export default function VoiceOverlay() {
   const [dictating, setDictating] = useState(false);
   const [thread, setThread] = useState<{ you: string; result: string }[]>([]);
   const [session, setSession] = useState<VoiceSession | null>(null);
+  const [chatPick, setChatPick] = useState("");
+  const [extra, setExtra] = useState<string[]>([]);
+  const [names, setNames] = useState<string[]>([]);
+  const replied = useRef("");
   const engaged = useRef(false);
   const dismissed = useRef(false);
   const content = useRef(false);
@@ -42,6 +46,7 @@ export default function VoiceOverlay() {
   const editAfter = useRef(false);
   const body = useRef<HTMLDivElement>(null);
   content.current = message.trim() !== "" || pics.length > 0;
+  const chatProject = chatPick === "-" ? null : chatPick || session?.project || null;
   const composerOpen = !follow && (!view || view.phase === "idle") && engaged.current;
   const phase = view?.phase ?? "idle";
   const seq = view?.seq ?? 0;
@@ -86,6 +91,15 @@ export default function VoiceOverlay() {
 
   useEffect(() => { voiceSticky(!!session).catch(() => {}); }, [!!session]);
   useEffect(() => { dismissed.current = false; }, [message, pics.length]);
+  useEffect(() => { workspaceProjects().then((p) => setNames(p.map((x) => x.name))).catch(() => {}); }, [!!session]);
+  useEffect(() => { voiceChat(chatProject).catch(() => {}); }, [chatProject]);
+  useEffect(() => { voiceChatExtra(extra).catch(() => {}); }, [extra.join("|")]);
+  useEffect(() => {
+    if (follow?.state === "done" && follow.reply && replied.current !== `${follow.task}${follow.reply.length}`) {
+      replied.current = `${follow.task}${follow.reply.length}`;
+      setThread((t) => [...t, { you: "", result: `${follow.project}: ${follow.reply}` }].slice(-THREAD_MAX));
+    }
+  }, [follow?.state, follow?.task, follow?.reply]);
   useEffect(() => { voiceFocusable(composerOpen || draft !== null).catch(() => {}); }, [composerOpen, draft !== null]);
   useEffect(() => { voiceCompose(message.trim() !== "" || dictating).catch(() => {}); }, [message.trim() !== "", dictating]);
 
@@ -128,7 +142,7 @@ export default function VoiceOverlay() {
 
   const back = () => { voiceClear().catch(() => {}); };
   const dismiss = () => { engaged.current = false; dismissed.current = true; voiceClear().catch(() => {}); hide(); };
-  const newSession = () => { voiceNewSession().then(() => { setThread([]); setMessage(""); setPics([]); setSession(null); setDictating(false); }).catch((e) => setError(String(e))); };
+  const newSession = () => { voiceNewSession().then(() => { setThread([]); setMessage(""); setPics([]); setSession(null); setChatPick(""); setExtra([]); setDictating(false); }).catch((e) => setError(String(e))); };
   const send = () => {
     setBusy(true);
     setError("");
@@ -233,7 +247,7 @@ export default function VoiceOverlay() {
           <header className="vcard-head">
             <span className="vcard-orb" aria-hidden="true" />
             <b>Jharoka</b>
-            <span>· {session ? <>continuing in <b className="vcard-sess">{session.project}</b></> : "new conversation"}</span>
+            <span>· {chatProject ? <>chatting with <b className="vcard-sess">{chatProject}</b></> : "voice commands"}</span>
             <span className="vcard-grow" />
             <button type="button" className="vcard-chip" title="Forget this conversation, its files and what finished, and start over" onClick={newSession}>New session</button>
             <button type="button" className="vcard-x" onClick={dismiss} aria-label="Close"><CloseIcon size={12} /></button>
@@ -241,10 +255,28 @@ export default function VoiceOverlay() {
           <div className="vcard-body">
             {thread.length > 0 && (
               <div className="vcard-thread">
-                {thread.map((t, i) => <p key={i}><b>You:</b> {t.you}<br />{t.result}</p>)}
+                {thread.map((t, i) => <p key={i}>{t.you ? <><b>You:</b> {t.you}<br /></> : <b>Claude · </b>}{t.result}</p>)}
               </div>
             )}
-            <textarea className="vcard-compose" autoFocus rows={3} value={message} onChange={(e) => setMessage(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); sendMessage(); } }} placeholder="Paste or type a message. Click Speak, or press the talk key, to add by voice." aria-label="Message" />
+            <div className="vcard-chat">
+              <label>Chat with
+                <select value={chatPick} onChange={(e) => setChatPick(e.target.value)} aria-label="Project chat to talk to">
+                  <option value="">{session ? `Last: ${session.project}` : "Choose a project"}</option>
+                  {names.map((n) => <option key={n} value={n}>{n}</option>)}
+                  <option value="-">No chat (voice commands)</option>
+                </select>
+              </label>
+              {chatProject && (
+                <label>Also read
+                  <select value="" onChange={(e) => { if (e.target.value) setExtra((x) => [...new Set([...x, e.target.value])].slice(0, 4)); }} aria-label="Add another project this chat can read">
+                    <option value="">+ add project</option>
+                    {names.filter((n) => n !== chatProject && !extra.includes(n)).map((n) => <option key={n} value={n}>{n}</option>)}
+                  </select>
+                </label>
+              )}
+              {extra.map((n) => <span key={n} className="vpics-chip"><span className="vpics-name">{n}</span><button type="button" className="vpics-x" aria-label={`Stop reading ${n}`} onClick={() => setExtra((x) => x.filter((v) => v !== n))}><CloseIcon size={10} /></button></span>)}
+            </div>
+            <textarea className="vcard-compose" autoFocus rows={3} value={message} onChange={(e) => setMessage(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); sendMessage(); } }} placeholder={chatProject ? `Message to the ${chatProject} chat. Click Speak, or press the talk key, to add by voice.` : "Paste or type a message. Click Speak, or press the talk key, to add by voice."} aria-label="Message" />
             <VoicePics pics={pics} onPics={setPics} onError={setError} />
             {error && <p className="vcard-err" role="alert">{error}</p>}
           </div>

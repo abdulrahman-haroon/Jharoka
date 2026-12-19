@@ -50,6 +50,8 @@
     "allow-voice-new-session",
     "allow-voice-pic-preview",
     "allow-voice-pause",
+    "allow-voice-chat",
+    "allow-voice-chat-extra",
     "allow-voice-focusable",
     "allow-voice-draft",
     "allow-voice-set-draft",

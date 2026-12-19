@@ -161,7 +161,8 @@ pub fn start_task(app: &AppHandle, state: &AppState, project: &str, prompt: &str
     let dir = starter::existing_dir(&folder)?;
     let handle = app.clone();
     let on_ask: workspace::OnAsk = Arc::new(move |project, pending| crate::notify_task_waiting(&handle, project, pending));
-    state.tasks.start(project, &dir, resume, model, effort, prompt, images, on_ask)
+    let extra: Vec<PathBuf> = state.chat_extra.lock().map(|names| names.iter().filter(|n| n.as_str() != project).filter_map(|n| folder_of(state, n)).map(PathBuf::from).collect()).unwrap_or_default();
+    state.tasks.start(project, &dir, resume, model, effort, prompt, images, &extra, on_ask)
 }
 
 fn clone_by_voice(app: &AppHandle, state: &AppState, repo: &str) -> Result<String, String> {
@@ -882,6 +883,20 @@ fn follow_of(state: &AppState) -> Option<Follow> {
 
 /// The card only takes the keyboard while its message box is on screen, so showing it never pulls
 /// typing away from the program in front.
+#[tauri::command]
+pub fn voice_chat(state: TauriState<'_, AppState>, project: Option<String>) {
+    state.voice.set_chat(project.filter(|p| project_names(&state).contains(p)));
+}
+
+/// More projects the next chat may also read and change, chosen on the voice card.
+#[tauri::command]
+pub fn voice_chat_extra(state: TauriState<'_, AppState>, names: Vec<String>) {
+    let known = project_names(&state);
+    if let Ok(mut extra) = state.chat_extra.lock() {
+        *extra = names.into_iter().filter(|n| known.contains(n)).take(4).collect();
+    }
+}
+
 #[tauri::command]
 pub fn voice_focusable(app: AppHandle, on: bool) {
     if let Some(overlay) = app.get_webview_window("voice") {

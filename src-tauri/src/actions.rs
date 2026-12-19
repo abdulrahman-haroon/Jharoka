@@ -1190,7 +1190,8 @@ pub fn valid_model_alias(model: &str) -> bool {
 
 pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
-pub fn spawn_claude_task(dir: &Path, resume: Option<(&str, bool)>, model: Option<&str>, effort: Option<&str>) -> Result<Child, String> {
+/// `extra` are more project folders the same chat may read and change (each edit there still asks).
+pub fn spawn_claude_task(dir: &Path, resume: Option<(&str, bool)>, model: Option<&str>, effort: Option<&str>, extra: &[PathBuf]) -> Result<Child, String> {
     if !dir.is_dir() {
         return Err("This project's folder no longer exists.".into());
     }
@@ -1227,6 +1228,9 @@ pub fn spawn_claude_task(dir: &Path, resume: Option<(&str, bool)>, model: Option
             return Err("That isn't an effort level.".into());
         }
         cmd.args(["--effort", effort]);
+    }
+    for folder in extra.iter().filter(|f| f.is_dir() && f.as_path() != dir) {
+        cmd.arg("--add-dir").arg(folder);
     }
     cmd.current_dir(dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     flags(&mut cmd, CREATE_NO_WINDOW).spawn().map_err(|e| format!("Couldn't start Claude Code: {e}"))

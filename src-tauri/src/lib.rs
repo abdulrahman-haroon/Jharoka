@@ -106,6 +106,7 @@ struct AppState {
     pics: Mutex<Vec<images::Pic>>,
     /// The message being written for a spoken task, shared by the voice card and the Home box.
     draft: Mutex<String>,
+    chat_extra: Mutex<Vec<String>>,
     /// Whether the Home page, which has its own message box, is on screen.
     home_box: std::sync::atomic::AtomicBool,
     /// Saved conversation copies ("Keep history").
@@ -1131,6 +1132,10 @@ fn voice_new_session(app: AppHandle) {
         if let Ok(mut d) = state.draft.lock() {
             d.clear();
         }
+        if let Ok(mut e) = state.chat_extra.lock() {
+            e.clear();
+        }
+        state.voice.set_chat(None);
         if let Ok(mut m) = state.memory.lock() {
             m.clear();
         }
@@ -2516,6 +2521,8 @@ pub fn run() {
             assistant::voice_pick,
             assistant::voice_submit_text,
             assistant::voice_pause,
+            assistant::voice_chat,
+            assistant::voice_chat_extra,
             assistant::voice_focusable,
             assistant::voice_draft,
             assistant::voice_set_draft,
@@ -2579,6 +2586,7 @@ pub fn run() {
                 groups_path,
                 pics: Mutex::new(Vec::new()),
                 draft: Mutex::new(String::new()),
+                chat_extra: Mutex::new(Vec::new()),
                 home_box: std::sync::atomic::AtomicBool::new(false),
                 claude_dir: logs::claude_dir(&home),
                 roots: logs::roots(&home),
