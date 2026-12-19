@@ -249,7 +249,7 @@ export default function Dashboard() {
           voice={voice}
           onProject={(name) => openCockpit(name)}
           onTask={(t) => openCockpit(t.project, { task: t.id })}
-          onOpenSession={setOpenSessionId}
+          onChat={(project, session) => openCockpit(project, { session })}
           onAdd={() => setAdding("add")}
           onMore={() => setMenu(true)}
           onChange={loadAgentTasks}

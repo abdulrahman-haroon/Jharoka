@@ -21,7 +21,7 @@ type Props = {
   voice: VoiceInfo;
   onProject: (name: string) => void;
   onTask: (t: AgentTask) => void;
-  onOpenSession: (id: string) => void;
+  onChat: (project: string, session: string) => void;
   onAdd: () => void;
   onMore: () => void;
   onChange: () => void;
@@ -188,7 +188,7 @@ function Sparkline({ values }: { values: number[] }) {
   );
 }
 
-export function OrbitHome({ data, tasks, projects: everyProject, groups, group, onGroup, voice, onProject, onTask, onOpenSession, onAdd, onMore, onChange }: Props) {
+export function OrbitHome({ data, tasks, projects: everyProject, groups, group, onGroup, voice, onProject, onTask, onChat, onAdd, onMore, onChange }: Props) {
   const projects = group ? everyProject.filter((p) => p.group === group) : everyProject;
   const [fieldRef, size] = useSize<HTMLDivElement>();
   const [text, setText] = useSharedDraft();
@@ -230,7 +230,7 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
 
   const running = [
     ...tasks.filter((t) => t.status === "working" || t.status === "idle").map((t) => ({ key: t.id, tone: taskTone(t.status), name: t.project, time: since(t.started), sub: `Claude · ${taskActivity(t)}`, open: () => onTask(t), working: t.status === "working" })),
-    ...outsideSessions.filter((s) => isBusy(s) || s.state === "done").map((s) => ({ key: s.id, tone: (isBusy(s) ? "work" : "done") as Tone, name: s.project, time: isBusy(s) ? since(s.state_since ?? s.started) : `${since(s.last_active)} ago`, sub: `${providerName(s.provider)} · ${s.state === "working" ? (s.message || s.title || "working") : s.agents_running > 0 ? busyText(s) : s.title ? `done: ${s.title}` : "done"}`, open: () => onOpenSession(s.id), working: isBusy(s) })),
+    ...outsideSessions.filter((s) => isBusy(s) || s.state === "done").map((s) => ({ key: s.id, tone: (isBusy(s) ? "work" : "done") as Tone, name: s.project, time: isBusy(s) ? since(s.state_since ?? s.started) : `${since(s.last_active)} ago`, sub: `${providerName(s.provider)} · ${s.state === "working" ? (s.message || s.title || "working") : s.agents_running > 0 ? busyText(s) : s.title ? `done: ${s.title}` : "done"}`, open: () => onChat(s.project, s.id), working: isBusy(s) })),
   ].sort((a, b) => Number(b.working) - Number(a.working)).slice(0, 6);
 
   const finished = tasks.filter((t) => t.status === "idle" && t.items.some((i) => i.kind === "agent")).slice(-3).reverse();
@@ -280,7 +280,7 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
             <div key={s.id} className="orbit-need">
               <div className="orbit-row-top"><span className="orbit-name">{s.project}</span><span className="sh-s sh-t3">{since(s.state_since ?? s.last_active)}</span></div>
               <div className="sh-s sh-t2">{providerName(s.provider)} · {s.message || "waiting for you"}</div>
-              <div className="orbit-actions"><button type="button" className="sh-btn" onClick={() => onOpenSession(s.id)}>Open</button></div>
+              <div className="orbit-actions"><button type="button" className="sh-btn" onClick={() => onChat(s.project, s.id)}>Open</button></div>
             </div>
           ))}
         </section>
