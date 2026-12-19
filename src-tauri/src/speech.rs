@@ -10,8 +10,7 @@ const ENGINE_SHA256: &str = "ecca07b277d943e9b9f4712856a144b857271a6b333104e511e
 const ENGINE_BYTES: u64 = 9_168_428;
 const ENGINE_EXE: &str = "whisper-cli.exe";
 const MAX_HINT_CHARS: usize = 240;
-const MAX_TRANSCRIPT_CHARS: usize = 4_000;
-const TRANSCRIBE_TIMEOUT: Duration = Duration::from_secs(120);
+const TRANSCRIBE_BASE: Duration = Duration::from_secs(120);
 const FRAMES_PER_SECOND: f32 = 50.0;
 const MIN_CONTEXT: u32 = 512;
 const MAX_CONTEXT: u32 = 1500;
@@ -139,8 +138,7 @@ fn audio_context(samples: usize) -> u32 {
 }
 
 fn clean_output(stdout: &str) -> String {
-    let text = stdout.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" ");
-    text.chars().take(MAX_TRANSCRIPT_CHARS).collect()
+    stdout.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
 struct TempFile(PathBuf);
@@ -275,7 +273,7 @@ impl Speech {
             "--prompt",
             &hint,
         ];
-        let (ok, stdout, stderr) = actions::run_tool(&exe, &args, TRANSCRIBE_TIMEOUT)?;
+        let (ok, stdout, stderr) = actions::run_tool(&exe, &args, TRANSCRIBE_BASE + Duration::from_secs(samples.len() as u64 / 16_000))?;
         if !ok {
             return Err(stderr.lines().next().unwrap_or("The speech engine failed.").chars().take(200).collect());
         }

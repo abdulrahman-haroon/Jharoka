@@ -12,8 +12,10 @@ export type ProjectInfo = {
   sub: string;
   pending: number;
   last: number;
+  group: string;
 };
 
+const RECENT_MS = 24 * 3600 * 1000;
 const RANK: Record<Tone, number> = { need: 0, work: 1, done: 2, idle: 3 };
 
 export const isBusy = (s: Session) => s.state === "working" || s.state === "needs_you" || s.agents_running > 0;
@@ -57,7 +59,7 @@ export function projectInfos(projects: Project[], tasks: AgentTask[], sessions: 
       const live = sessions.filter((s) => sameProject(s.project, p.name));
       const pending = own.reduce((n, t) => n + t.pending.length, 0);
       const times = [...live.map((s) => Date.parse(s.last_active)), ...own.map((t) => Date.parse(t.started))].filter(Number.isFinite);
-      const last = times.length ? Math.max(...times) : 0;
+      const last = Math.max(0, p.last || 0, ...times);
       const workingSession = live.find((s) => s.state === "working" || s.agents_running > 0);
       let tone: Tone = "idle";
       let sub = last ? `Idle · ${since(new Date(last).toISOString(), now)}` : "Idle";
@@ -70,8 +72,11 @@ export function projectInfos(projects: Project[], tasks: AgentTask[], sessions: 
       } else if (own.some((t) => t.status === "idle") || live.some((s) => s.state === "done")) {
         tone = "done";
         sub = last ? `Done · ${since(new Date(last).toISOString(), now)} ago` : "Done";
+      } else if (last && now - last < RECENT_MS) {
+        tone = "done";
+        sub = `Used ${since(new Date(last).toISOString(), now)} ago`;
       }
-      return { name: p.name, path: p.path, tone, sub, pending, last };
+      return { name: p.name, path: p.path, tone, sub, pending, last, group: p.group };
     })
     .sort((a, b) => RANK[a.tone] - RANK[b.tone] || b.last - a.last || a.name.localeCompare(b.name));
 }

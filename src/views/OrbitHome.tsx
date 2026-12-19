@@ -1,7 +1,11 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { decidePermission, taskDecide, voiceClear, voiceConfirm, voicePick, voiceSubmitText, type AgentTask, type Approval, type Dashboard, type Session } from "../api";
+import { decidePermission, taskDecide, voiceClear, voiceConfirm, voicePick, voiceSubmitText, voiceAttach, voicePics, voiceSurface, type Pic, type AgentTask, type Approval, type Dashboard, type Session } from "../api";
+import { GroupTabs } from "../components/GroupTabs";
+import type { GroupInfo } from "../features/groups";
 import { providerName } from "../components/Agents";
 import { CheckIcon, PlusIcon, SpinIcon } from "../components/Icons";
+import { useSharedDraft } from "../features/draft";
+import { VoicePics } from "../components/VoicePics";
 import { intentQuestion } from "../components/VoiceCard";
 import { busyText, clock, initials, isBusy, limitLabel, sameProject, taskActivity, taskTitle, taskTone, type ProjectInfo, type Tone } from "../features/projects";
 import { Level, MicButton, hotkeyLabel, type VoiceInfo } from "../features/voice";
@@ -11,10 +15,13 @@ type Props = {
   data: Dashboard | null;
   tasks: AgentTask[];
   projects: ProjectInfo[];
+  groups: GroupInfo[];
+  group: string;
+  onGroup: (key: string) => void;
   voice: VoiceInfo;
   onProject: (name: string) => void;
   onTask: (t: AgentTask) => void;
-  onOpenSession: (id: string) => void;
+  onChat: (project: string, session: string) => void;
   onAdd: () => void;
   onMore: () => void;
   onChange: () => void;
@@ -181,11 +188,31 @@ function Sparkline({ values }: { values: number[] }) {
   );
 }
 
-export function OrbitHome({ data, tasks, projects, voice, onProject, onTask, onOpenSession, onAdd, onMore, onChange }: Props) {
+export function OrbitHome({ data, tasks, projects: everyProject, groups, group, onGroup, voice, onProject, onTask, onChat, onAdd, onMore, onChange }: Props) {
+  const projects = group ? everyProject.filter((p) => p.group === group) : everyProject;
   const [fieldRef, size] = useSize<HTMLDivElement>();
-  const [text, setText] = useState("");
+  const [text, setText] = useSharedDraft();
+  useEffect(() => { voiceSurface(true).catch(() => {}); return () => { voiceSurface(false).catch(() => {}); }; }, []);
   const [error, setError] = useState("");
   const [sending, setSending] = useState(false);
+  const [pics, setPics] = useState<Pic[]>([]);
+  useEffect(() => {
+    const tick = () => voicePics().then(setPics).catch(() => {});
+    tick();
+    const t = setInterval(tick, 1500);
+    return () => clearInterval(t);
+  }, []);
+  const take = (list: FileList, e: React.SyntheticEvent) => {
+    const files = [...list];
+    if (files.length === 0) return;
+    e.preventDefault();
+    Promise.all(files.map((f) => new Promise<{ name: string; data: string }>((ok, no) => {
+      const r = new FileReader();
+      r.onload = () => ok({ name: f.name || "Pasted image", data: String(r.result).split(",")[1] ?? "" });
+      r.onerror = () => no(new Error("That image could not be read."));
+      r.readAsDataURL(f);
+    }))).then((images) => voiceAttach(images)).then(setPics).catch((err) => setError(String(err)));
+  };
   const input = useRef<HTMLInputElement>(null);
   const now = useNow(1000);
   const sessions = data?.sessions ?? [];
@@ -203,7 +230,7 @@ export function OrbitHome({ data, tasks, projects, voice, onProject, onTask, onO
 
   const running = [
     ...tasks.filter((t) => t.status === "working" || t.status === "idle").map((t) => ({ key: t.id, tone: taskTone(t.status), name: t.project, time: since(t.started), sub: `Claude · ${taskActivity(t)}`, open: () => onTask(t), working: t.status === "working" })),
-    ...outsideSessions.filter((s) => isBusy(s) || s.state === "done").map((s) => ({ key: s.id, tone: (isBusy(s) ? "work" : "done") as Tone, name: s.project, time: isBusy(s) ? since(s.state_since ?? s.started) : `${since(s.last_active)} ago`, sub: `${providerName(s.provider)} · ${s.state === "working" ? (s.message || s.title || "working") : s.agents_running > 0 ? busyText(s) : s.title ? `done: ${s.title}` : "done"}`, open: () => onOpenSession(s.id), working: isBusy(s) })),
+    ...outsideSessions.filter((s) => isBusy(s) || s.state === "done").map((s) => ({ key: s.id, tone: (isBusy(s) ? "work" : "done") as Tone, name: s.project, time: isBusy(s) ? since(s.state_since ?? s.started) : `${since(s.last_active)} ago`, sub: `${providerName(s.provider)} · ${s.state === "working" ? (s.message || s.title || "working") : s.agents_running > 0 ? busyText(s) : s.title ? `done: ${s.title}` : "done"}`, open: () => onChat(s.project, s.id), working: isBusy(s) })),
   ].sort((a, b) => Number(b.working) - Number(a.working)).slice(0, 6);
 
   const finished = tasks.filter((t) => t.status === "idle" && t.items.some((i) => i.kind === "agent")).slice(-3).reverse();
@@ -253,7 +280,7 @@ export function OrbitHome({ data, tasks, projects, voice, onProject, onTask, onO
             <div key={s.id} className="orbit-need">
               <div className="orbit-row-top"><span className="orbit-name">{s.project}</span><span className="sh-s sh-t3">{since(s.state_since ?? s.last_active)}</span></div>
               <div className="sh-s sh-t2">{providerName(s.provider)} · {s.message || "waiting for you"}</div>
-              <div className="orbit-actions"><button type="button" className="sh-btn" onClick={() => onOpenSession(s.id)}>Open</button></div>
+              <div className="orbit-actions"><button type="button" className="sh-btn" onClick={() => onChat(s.project, s.id)}>Open</button></div>
             </div>
           ))}
         </section>
@@ -311,6 +338,7 @@ export function OrbitHome({ data, tasks, projects, voice, onProject, onTask, onO
       </aside>
 
       <main className="orbit-stage" aria-label="Projects">
+        <GroupTabs groups={groups} value={group} total={everyProject.length} onChange={onGroup} />
         <div className={`orbit-field ${working ? "orbit-field-work" : ""}`} ref={fieldRef}>
           {w > 0 && (
             <>
@@ -394,19 +422,21 @@ export function OrbitHome({ data, tasks, projects, voice, onProject, onTask, onO
             {phase === "failed" && view && <span className="sh-error-t">{view.error}</span>}
             {phase === "idle" && <span className="sh-s sh-t3">{hotkey ? `${voice.settings?.mode === "toggle" ? "Press" : "Hold"} ${hotkey} anywhere and speak, or type below` : "Type what you want, or turn on voice in Settings"}</span>}
           </div>
-          <form className="orbit-bar" onSubmit={(e) => { e.preventDefault(); submit(); }}>
+          <form className="orbit-bar" onDragOver={(e) => e.preventDefault()} onDrop={(e) => take(e.dataTransfer.files, e)} onSubmit={(e) => { e.preventDefault(); submit(); }}>
             <input
               ref={input}
               value={text}
               onChange={(e) => setText(e.target.value)}
               placeholder={`Ask Claude in ${target} to …`}
               aria-label="Tell Jharoka what to do"
-              maxLength={2000}
+             
+              onPaste={(e) => take(e.clipboardData.files, e)}
               spellCheck
             />
             <MicButton voice={voice} onError={setError} />
             <button type="submit" className="sh-btn sh-pri" disabled={sending || !text.trim()}>Send</button>
           </form>
+          <VoicePics pics={pics} onPics={setPics} onError={setError} />
           {error && <p className="sh-error orbit-error" role="alert">{error}<button type="button" className="sh-link" onClick={() => setError("")}>Dismiss</button></p>}
         </div>
         <div className="orbit-foot sh-s sh-t3">

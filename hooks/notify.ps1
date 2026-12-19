@@ -12,6 +12,10 @@
 # Hook input is untrusted: it is re-serialized as JSON or placed into toast text nodes,
 # never executed or interpolated into XML. Keep this file ASCII (PowerShell 5.1 reads it as ANSI).
 
+# A chat Jharoka started itself reports through its own connection; doing it twice made every
+# permission request appear again in the widget and ring again.
+if ($env:JHAROKA_TASK) { exit 0 }
+
 $ErrorActionPreference = 'Stop'
 $dir = Join-Path $env:LOCALAPPDATA 'dev.agentpulse.app'
 

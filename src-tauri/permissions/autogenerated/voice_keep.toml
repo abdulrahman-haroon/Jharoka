@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-voice-keep"
+description = "Enables the voice_keep command without any pre-configured scope."
+commands.allow = ["voice_keep"]
+
+[[permission]]
+identifier = "deny-voice-keep"
+description = "Denies the voice_keep command without any pre-configured scope."
+commands.deny = ["voice_keep"]

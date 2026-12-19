@@ -9,7 +9,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin};
 use std::sync::{Arc, Mutex};
 
-pub const MAX_PROMPT_CHARS: usize = 20_000;
 pub const MAX_RUNNING: usize = 4;
 const MAX_ITEMS: usize = 300;
 const MAX_TEXT_CHARS: usize = 20_000;
@@ -140,17 +139,33 @@ fn user_line(text: &str, images: &[Image]) -> String {
         return json!({ "type": "user", "message": { "role": "user", "content": text } }).to_string();
     }
     let mut content = vec![json!({ "type": "text", "text": text })];
-    content.extend(images.iter().map(|i| json!({ "type": "image", "source": { "type": "base64", "media_type": i.media_type, "data": i.data } })));
+    content.extend(images.iter().map(|i| json!({ "type": if i.media_type == "application/pdf" { "document" } else { "image" }, "source": { "type": "base64", "media_type": i.media_type, "data": i.data } })));
     json!({ "type": "user", "message": { "role": "user", "content": content } }).to_string()
 }
 
+/// The message as the chat shows it: attached text files appear as their name, not their contents.
 fn shown_text(text: &str, images: &[Image]) -> String {
-    match images.len() {
-        0 => cap(text, MAX_TEXT_CHARS),
-        1 => format!("{}\n[1 image attached]", cap(text, MAX_TEXT_CHARS)),
-        n => format!("{}\n[{n} images attached]", cap(text, MAX_TEXT_CHARS)),
+    let (mut out, mut rest) = (String::new(), text);
+    while let Some(i) = rest.find(FILE_OPEN) {
+        out.push_str(&rest[..i]);
+        let after = &rest[i + FILE_OPEN.len()..];
+        let (Some(q), Some(end)) = (after.find("\">"), after.find(FILE_CLOSE)) else { break };
+        out.push_str(&format!("[file: {}]", &after[..q]));
+        rest = &after[end + FILE_CLOSE.len()..];
+    }
+    out.push_str(rest);
+    let out = out.trim_end().to_string();
+    let pdfs = images.iter().filter(|i| i.media_type == "application/pdf").count();
+    match (images.len(), pdfs) {
+        (0, _) => out,
+        (1, 0) => format!("{out}\n[1 image attached]"),
+        (n, 0) => format!("{out}\n[{n} images attached]"),
+        (n, _) => format!("{out}\n[{n} attachments]"),
     }
 }
+
+pub const FILE_OPEN: &str = "<attached_file name=\"";
+pub const FILE_CLOSE: &str = "</attached_file>";
 
 fn allow_line(request_id: &str, input: &Value) -> String {
     json!({
@@ -562,9 +577,9 @@ impl Tasks {
         tasks.into_iter().map(|(_, t)| t).collect()
     }
 
-    pub fn start(&self, project: &str, folder: &Path, resume: Option<(&str, bool)>, model: Option<&str>, effort: Option<&str>, prompt: &str, images: &[Image], on_ask: OnAsk) -> Result<String, String> {
+    pub fn start(&self, project: &str, folder: &Path, resume: Option<(&str, bool)>, model: Option<&str>, effort: Option<&str>, prompt: &str, images: &[Image], extra: &[PathBuf], on_ask: OnAsk) -> Result<String, String> {
         let prompt = prompt.trim();
-        if prompt.is_empty() || prompt.chars().count() > MAX_PROMPT_CHARS {
+        if prompt.is_empty() {
             return Err("The task must be between 1 and 20,000 characters.".into());
         }
         let id = {
@@ -579,7 +594,7 @@ impl Tasks {
         let mut task = Task::new(id.clone(), project.to_string(), folder)?;
         task.effort = effort.unwrap_or("").to_string();
         let first = task.add_user(prompt, images);
-        let mut child = actions::spawn_claude_task(folder, resume, model, effort)?;
+        let mut child = actions::spawn_claude_task(folder, resume, model, effort, extra)?;
         let pid = child.id();
         let (Some(stdin), Some(stdout), Some(stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else {
             let _ = child.kill();
@@ -639,7 +654,7 @@ impl Tasks {
     /// Holds one message for a working task and sends it the moment the task is ready again.
     pub fn queue(&self, id: &str, message: &str) -> Result<(), String> {
         let message = message.trim();
-        if message.is_empty() || message.chars().count() > MAX_PROMPT_CHARS {
+        if message.is_empty() {
             return Err("The message must be between 1 and 20,000 characters.".into());
         }
         self.with(id, |e| {
@@ -653,7 +668,7 @@ impl Tasks {
 
     pub fn send(&self, id: &str, message: &str, images: &[Image]) -> Result<(), String> {
         let message = message.trim();
-        if message.is_empty() || message.chars().count() > MAX_PROMPT_CHARS {
+        if message.is_empty() {
             return Err("The message must be between 1 and 20,000 characters.".into());
         }
         let (line, stdin) = self.with(id, |e| {
@@ -1111,7 +1126,7 @@ mod tests {
         let seen = asked.clone();
         let on_ask: OnAsk = Arc::new(move |_, p| seen.lock().unwrap().push(p.detail.clone()));
         let prompt = "Create a file named made.txt containing the word ok, then run exactly this shell command: node -e \"require('fs').writeFileSync('ran.txt', '1')\" and tell me when it is done.";
-        let id = tasks.start("demo", &dir, None, None, None, prompt, &[], on_ask).unwrap();
+        let id = tasks.start("demo", &dir, None, None, None, prompt, &[], &[], on_ask).unwrap();
 
         let waiting = wait_for(&tasks, |t| t.status == Status::Waiting || t.status == Status::Idle);
         assert_eq!(waiting.status, Status::Waiting, "a command must wait for the user: {waiting:?}");
@@ -1143,7 +1158,7 @@ mod tests {
         let tasks = Tasks::default();
         let on_ask: OnAsk = Arc::new(|_, _| {});
         let prompt = "Use the AskUserQuestion tool to ask me which color I prefer: red or blue. Then tell me the color I chose in one word.";
-        let id = tasks.start("demo", &dir, None, None, None, prompt, &[], on_ask).unwrap();
+        let id = tasks.start("demo", &dir, None, None, None, prompt, &[], &[], on_ask).unwrap();
         let waiting = wait_for(&tasks, |t| t.status == Status::Waiting);
         let question = waiting.pending[0].clone();
         assert_eq!(question.kind, "question");

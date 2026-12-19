@@ -43,6 +43,14 @@ fn words(text: &str) -> Vec<Word> {
         .collect()
 }
 
+/// Whether the words ask Jharoka to look at what is on the screen: `Some(true)` for the whole screen,
+/// `Some(false)` for the window in front.
+pub fn screen_request(text: &str) -> Option<bool> {
+    let t = text.to_lowercase().replace(['\u{2019}', '\''], "");
+    const WORDS: [&str; 14] = ["my screen", "this screen", "the screen", "my current view", "current view", "what im seeing", "what i am seeing", "what i see", "what im looking at", "what i am looking at", "this window", "my window", "screenshot", "look at this"];
+    WORDS.iter().any(|w| t.contains(w)).then(|| t.contains("screen") && !t.contains("screenshot") && !t.contains("window"))
+}
+
 pub fn clean_transcript(raw: &str) -> String {
     let mut out = String::new();
     let mut depth = 0u32;
@@ -323,6 +331,17 @@ pub fn parse(transcript: &str, project_names: &[String]) -> Intent {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn words_that_ask_for_a_look_at_the_screen() {
+        use super::screen_request;
+        assert_eq!(screen_request("Look at my screen and fix the button"), Some(true));
+        assert_eq!(screen_request("can you see what I'm seeing and change it"), Some(false));
+        assert_eq!(screen_request("look at this window"), Some(false));
+        assert_eq!(screen_request("take a screenshot and tell me what is wrong"), Some(false));
+        assert_eq!(screen_request("fix the login screen layout"), None);
+        assert_eq!(screen_request("open the api project"), None);
+    }
+
     use super::*;
 
     fn names() -> Vec<String> {

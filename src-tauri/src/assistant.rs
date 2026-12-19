@@ -23,13 +23,16 @@ pub struct Project {
     pub name: String,
     pub path: String,
     pub source: &'static str,
+    pub group: String,
+    /// When a chat last ran in this project (any agent), in milliseconds; 0 when unknown.
+    pub last: i64,
 }
 
 pub fn merge_projects(added: Vec<folders::Folder>, recent: Vec<(String, String)>, found: Vec<folders::Folder>) -> Vec<Project> {
     let mut out: Vec<Project> = Vec::new();
     let mut take = |name: String, path: String, source: &'static str| {
         if !out.iter().any(|p| p.name == name) {
-            out.push(Project { name, path, source });
+            out.push(Project { name, path, source, group: String::new(), last: 0 });
         }
     };
     for f in added {
@@ -74,6 +77,30 @@ pub fn known_projects(state: &AppState) -> Vec<Project> {
     let roots = state.project_roots.lock().map(|r| r.clone()).unwrap_or_default();
     let found = folders::found(&roots);
     merge_projects(added, recent_folders(state), found)
+}
+
+#[derive(Serialize)]
+pub struct Missing {
+    name: String,
+    path: String,
+}
+
+/// Folders that chats were run in but that are gone now, so they can't be listed as projects.
+pub fn missing_projects(state: &AppState) -> Vec<Missing> {
+    let Ok(cache) = state.cache.lock() else { return Vec::new() };
+    let mut seen = std::collections::BTreeSet::new();
+    for meta in cache.meta().values().filter(|m| !m.cwd.is_empty()) {
+        let name = logs::project_name(&meta.cwd);
+        if name != "unknown" && !Path::new(&meta.cwd).is_dir() && !Path::new(&meta.cwd).starts_with(std::env::temp_dir()) {
+            seen.insert((name, meta.cwd.trim_end_matches(['/', '\\']).to_string()));
+        }
+    }
+    seen.into_iter().take(60).map(|(name, path)| Missing { name, path }).collect()
+}
+
+#[tauri::command]
+pub async fn project_missing(app: AppHandle) -> Result<Vec<Missing>, String> {
+    blocking(app, |state| Ok(missing_projects(state))).await
 }
 
 pub fn project_names(state: &AppState) -> Vec<String> {
@@ -136,7 +163,8 @@ pub fn start_task(app: &AppHandle, state: &AppState, project: &str, prompt: &str
     let dir = starter::existing_dir(&folder)?;
     let handle = app.clone();
     let on_ask: workspace::OnAsk = Arc::new(move |project, pending| crate::notify_task_waiting(&handle, project, pending));
-    state.tasks.start(project, &dir, resume, model, effort, prompt, images, on_ask)
+    let extra: Vec<PathBuf> = state.chat_extra.lock().map(|names| names.iter().filter(|n| n.as_str() != project).filter_map(|n| folder_of(state, n)).map(PathBuf::from).collect()).unwrap_or_default();
+    state.tasks.start(project, &dir, resume, model, effort, prompt, images, &extra, on_ask)
 }
 
 fn clone_by_voice(app: &AppHandle, state: &AppState, repo: &str) -> Result<String, String> {
@@ -219,6 +247,133 @@ fn recall(app: &AppHandle, state: &AppState, what: &str, project: Option<&str>) 
     }
 }
 
+const MAX_WAITING: usize = 10;
+
+fn sync_screen(state: &AppState) {
+    state.voice.set_screen(state.pics.lock().is_ok_and(|p| p.iter().any(|x| x.kind == "screen")));
+}
+
+pub fn clear_pics(state: &AppState) {
+    if let Ok(mut p) = state.pics.lock() {
+        p.clear();
+    }
+    sync_screen(state);
+}
+
+fn pic_infos(state: &AppState) -> Vec<crate::images::PicInfo> {
+    state.pics.lock().map(|p| p.iter().map(|x| crate::images::PicInfo { name: x.name.clone(), kind: x.kind }).collect()).unwrap_or_default()
+}
+
+fn add_pic(state: &AppState, pic: crate::images::Pic) -> Result<Vec<crate::images::PicInfo>, String> {
+    {
+        let mut pics = state.pics.lock().map_err(|e| e.to_string())?;
+        if pics.len() >= MAX_WAITING {
+            return Err(format!("Attach at most {MAX_WAITING} files at a time."));
+        }
+        let size = |p: &crate::images::Pic| p.image.data.len() / 4 * 3 + p.text.as_ref().map_or(0, String::len);
+        if pics.iter().map(size).sum::<usize>() + size(&pic) > crate::images::MAX_DOC_BYTES {
+            return Err("The files together are larger than 32 MB.".into());
+        }
+        pics.push(pic);
+    }
+    sync_screen(state);
+    Ok(pic_infos(state))
+}
+
+#[tauri::command]
+pub fn voice_pics(state: TauriState<'_, AppState>) -> Vec<crate::images::PicInfo> {
+    pic_infos(&state)
+}
+
+#[tauri::command]
+pub fn voice_attach(state: TauriState<'_, AppState>, images: Vec<crate::images::Attachment>) -> Result<Vec<crate::images::PicInfo>, String> {
+    for item in images {
+        let bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, item.data.as_bytes()).map_err(|_| "That isn't a readable image.".to_string())?;
+        add_pic(&state, crate::images::doc_from_bytes(&item.name, &bytes)?)?;
+    }
+    Ok(pic_infos(&state))
+}
+
+#[tauri::command]
+pub async fn voice_attach_clipboard(app: AppHandle) -> Result<Vec<crate::images::PicInfo>, String> {
+    blocking(app, |state| add_pic(state, crate::images::pic_from_bytes("Pasted image", "image", &actions::clipboard_image()?)?)).await
+}
+
+#[tauri::command]
+pub async fn voice_attach_file(app: AppHandle) -> Result<Vec<crate::images::PicInfo>, String> {
+    let handle = app.clone();
+    blocking(app, move |state| {
+        use tauri_plugin_dialog::DialogExt;
+        let picked = handle.dialog().file().set_title("Choose files").add_filter("Pictures, PDF, Word and text", &["png", "jpg", "jpeg", "gif", "webp", "pdf", "docx", "txt", "md", "csv", "json", "yaml", "yml", "toml", "xml", "html", "log", "rs", "ts", "tsx", "js", "py", "cs", "sql"]).blocking_pick_files().unwrap_or_default();
+        for path in picked.into_iter().filter_map(|p| p.into_path().ok()) {
+            if std::fs::metadata(&path).map_or(true, |m| m.len() > crate::images::MAX_DOC_BYTES as u64) {
+                return Err("That file is larger than 32 MB.".into());
+            }
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "File".into());
+            add_pic(state, crate::images::doc_from_bytes(&name, &std::fs::read(&path).map_err(|e| e.to_string())?)?)?;
+        }
+        Ok(pic_infos(state))
+    })
+    .await
+}
+
+/// A picture of the window in front (or the whole screen), taken with Jharoka's own cards out of the way.
+pub fn capture_pic(app: &AppHandle, whole: bool) -> Result<crate::images::Pic, String> {
+    let overlay = app.get_webview_window("voice").filter(|w| w.is_visible().unwrap_or(false));
+    if let Some(o) = &overlay {
+        let _ = o.hide();
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    let shot = actions::capture_screen(whole);
+    if let Some(o) = &overlay {
+        let _ = o.show();
+    }
+    let (bytes, title) = shot?;
+    let name = if whole || title.is_empty() { "Screenshot of the screen".to_string() } else { format!("Screenshot of {title}") };
+    crate::images::pic_from_bytes(&name, "screen", &bytes)
+}
+
+#[tauri::command]
+pub async fn voice_attach_screen(app: AppHandle, whole: bool) -> Result<Vec<crate::images::PicInfo>, String> {
+    let handle = app.clone();
+    blocking(app, move |state| add_pic(state, capture_pic(&handle, whole)?)).await
+}
+
+#[derive(Serialize)]
+pub struct PicPreview {
+    name: String,
+    kind: &'static str,
+    size: usize,
+    image: Option<String>,
+    text: Option<String>,
+}
+
+/// What a waiting file looks like: the picture itself, the start of a text file, or just its size.
+#[tauri::command]
+pub fn voice_pic_preview(state: TauriState<'_, AppState>, index: usize) -> Option<PicPreview> {
+    let pics = state.pics.lock().ok()?;
+    let p = pics.get(index)?;
+    let is_picture = p.image.media_type.starts_with("image/");
+    Some(PicPreview {
+        name: p.name.clone(),
+        kind: p.kind,
+        size: p.image.data.len() / 4 * 3 + p.text.as_ref().map_or(0, String::len),
+        image: is_picture.then(|| format!("data:{};base64,{}", p.image.media_type, p.image.data)),
+        text: p.text.as_ref().map(|t| t.chars().take(2000).collect()),
+    })
+}
+
+#[tauri::command]
+pub fn voice_detach(state: TauriState<'_, AppState>, index: usize) -> Vec<crate::images::PicInfo> {
+    if let Ok(mut p) = state.pics.lock() {
+        if index < p.len() {
+            p.remove(index);
+        }
+    }
+    sync_screen(&state);
+    pic_infos(&state)
+}
+
 pub fn run_intent(app: &AppHandle, intent: Intent) -> Result<String, String> {
     let state = app.state::<AppState>();
     match intent {
@@ -233,19 +388,37 @@ pub fn run_intent(app: &AppHandle, intent: Intent) -> Result<String, String> {
             let background = state.settings.lock().is_ok_and(|s| s.voice.auto_start);
             let preferred = state.voice.take_chosen(&project);
             let candidates = session_candidates(&state, &project, preferred.as_deref().and_then(|p| p.strip_prefix("session:")));
+            let pics: Vec<crate::images::Pic> = state.pics.lock().map(|mut p| std::mem::take(&mut *p)).unwrap_or_default();
+            sync_screen(&state);
+            let images: Vec<Image> = pics.iter().filter(|p| p.text.is_none()).map(|p| p.image.clone()).collect();
+            let files: String = pics.iter().filter_map(|p| p.text.as_ref().map(|t| format!("\n\n{}{}\">\n{t}\n{}", workspace::FILE_OPEN, p.name.replace('"', "'"), workspace::FILE_CLOSE))).collect();
+            let prompt = format!("{prompt}{files}");
+            let prompt = prompt.as_str();
             let outcome = match pick_session(&project, &state.tasks.list(), &candidates, &prompt, preferred.as_deref()) {
-                Target::Task(id) => state.tasks.send(&id, &prompt, &[]).map(|_| format!("Sent to the open chat in {project}.")),
-                Target::Queue(id) => state.tasks.queue(&id, &prompt).map(|_| format!("The chat in {project} is still working. I'll send it when it finishes.")),
+                Target::Task(id) => state.tasks.send(&id, &prompt, &images).map(|_| format!("Sent to the open chat in {project}.")),
+                Target::Queue(id) if images.is_empty() => state.tasks.queue(&id, &prompt).map(|_| format!("The chat in {project} is still working. I'll send it when it finishes.")),
+                Target::Queue(_) => start_task(app, &state, &project, &prompt, None, None, None, &images).map(|_| format!("Started a new chat in {project}: the open one is still working and can't take pictures later.")),
                 Target::Waiting => {
                     if let Ok(mut f) = state.follow.lock() {
                         *f = Some(project.clone());
                     }
                     Err(format!("{project} is waiting for your OK on something first. Answer that, then say this again."))
                 }
-                Target::Resume { session, fork } => start_task(app, &state, &project, &prompt, Some((&session, fork)), None, None, &[]).map(|_| format!("Continued the latest chat in {project}{}.", if fork { " as a copy" } else { "" })),
-                Target::Busy { place } => start_task(app, &state, &project, &prompt, None, None, None, &[]).map(|_| format!("Started a new chat in {project}: the latest one is busy in {place}.")),
-                Target::New => start_task(app, &state, &project, &prompt, None, None, None, &[]).map(|_| format!("Started a task in {project}.")),
-            }?;
+                Target::Resume { session, .. } if candidates.iter().any(|c| c.id == session && c.tokens > BIG_CHAT_TOKENS) => {
+                    let tokens = candidates.iter().find(|c| c.id == session).map_or(0, |c| c.tokens);
+                    start_task(app, &state, &project, &prompt, None, None, None, &images).map(|_| format!("Started a new chat in {project}: the latest one already holds {}K tokens, and every step of a new task would read all of it again.", tokens / 1000))
+                }
+                Target::Resume { session, fork } => start_task(app, &state, &project, &prompt, Some((&session, fork)), None, None, &images).map(|_| format!("Continued the latest chat in {project}{}.", if fork { " as a copy" } else { "" })),
+                Target::Busy { place } => start_task(app, &state, &project, &prompt, None, None, None, &images).map(|_| format!("Started a new chat in {project}: the latest one is busy in {place}.")),
+                Target::New => start_task(app, &state, &project, &prompt, None, None, None, &images).map(|_| format!("Started a task in {project}.")),
+            };
+            if outcome.is_err() && !pics.is_empty() {
+                if let Ok(mut p) = state.pics.lock() {
+                    *p = pics;
+                }
+                sync_screen(&state);
+            }
+            let outcome = outcome?;
             if background {
                 if let Ok(mut f) = state.follow.lock() {
                     *f = Some(project.clone());
@@ -314,6 +487,8 @@ pub struct Candidate {
     pub busy: bool,
     pub place: String,
     pub open_somewhere: bool,
+    /// How much of the model's context this conversation already fills.
+    pub tokens: u64,
 }
 
 #[derive(Debug, PartialEq)]
@@ -368,6 +543,8 @@ pub fn pick_session(project: &str, tasks: &[workspace::Task], sessions: &[Candid
 }
 
 const OPEN_WINDOW_SECS: i64 = 600;
+/// A conversation this long is not continued by a spoken task on its own: each step would re-read it.
+const BIG_CHAT_TOKENS: u64 = 200_000;
 
 /// A project whose newest conversation is with an agent Jharoka can read and open but not send to.
 /// Saying "Claude" in the sentence, or asking for a new chat, overrides it.
@@ -406,7 +583,8 @@ fn session_candidates(state: &AppState, project: &str, wanted: Option<&str>) -> 
         .map(|r| {
             let busy = live.get(&r.id).is_some_and(|s| matches!(*s, "working" | "needs_you"));
             let recent = r.last_active.parse::<jiff::Timestamp>().is_ok_and(|t| now.duration_since(t) < jiff::SignedDuration::from_secs(OPEN_WINDOW_SECS));
-            Candidate { id: r.id.clone(), busy, place: place(&r.entrypoint), open_somewhere: recent }
+            let tokens = state.cache.lock().ok().and_then(|c| c.meta().get(r.id.as_str()).map(|m| m.context_tokens)).unwrap_or(0);
+            Candidate { id: r.id.clone(), busy, place: place(&r.entrypoint), open_somewhere: recent, tokens }
         })
         .collect()
 }
@@ -531,7 +709,8 @@ fn smart_context(app: &AppHandle) -> crate::smart::Ctx {
             }
         }
     }
-    crate::smart::Ctx { screen: state.voice.screen_project(), last_result, recent }
+    let attached = state.pics.lock().map(|p| p.iter().map(|x| x.name.clone()).collect()).unwrap_or_default();
+    crate::smart::Ctx { screen: state.voice.screen_project(), last_result, recent, attached }
 }
 
 const CHAT_WINDOW_DAYS: f32 = 14.0;
@@ -624,7 +803,18 @@ pub fn callbacks(app: &AppHandle) -> Callbacks {
     let answerer = app.clone();
     let picker = app.clone();
     Callbacks {
-        refine: Arc::new(move |text, names| crate::smart::interpret(&refiner, text, names, &smart_context(&refiner))),
+        refine: Arc::new(move |text, names| {
+            if let Some(whole) = crate::intent::screen_request(text) {
+                let state = refiner.state::<AppState>();
+                let has_screen = state.pics.lock().is_ok_and(|p| p.iter().any(|x| x.kind == "screen"));
+                if !has_screen {
+                    if let Err(e) = capture_pic(&refiner, whole).and_then(|pic| add_pic(&state, pic)) {
+                        return Some(Intent::Say { text: format!("I couldn't look at your screen, so I haven't done anything. {e}") });
+                    }
+                }
+            }
+            crate::smart::interpret(&refiner, text, names, &smart_context(&refiner))
+        }),
         execute: Arc::new(move |intent| {
             let app = executor.clone();
             std::thread::spawn(move || {
@@ -702,6 +892,63 @@ fn follow_of(state: &AppState) -> Option<Follow> {
     Some(Follow { task: task.id, project, state: label, line, asks, reply })
 }
 
+/// The card only takes the keyboard while its message box is on screen, so showing it never pulls
+/// typing away from the program in front.
+#[tauri::command]
+pub fn voice_chat(state: TauriState<'_, AppState>, project: Option<String>) {
+    state.voice.set_chat(project.filter(|p| project_names(&state).contains(p)));
+}
+
+/// More projects the next chat may also read and change, chosen on the voice card.
+#[tauri::command]
+pub fn voice_chat_extra(state: TauriState<'_, AppState>, names: Vec<String>) {
+    let known = project_names(&state);
+    if let Ok(mut extra) = state.chat_extra.lock() {
+        *extra = names.into_iter().filter(|n| known.contains(n)).take(4).collect();
+    }
+}
+
+#[tauri::command]
+pub fn voice_focusable(app: AppHandle, on: bool) {
+    if let Some(overlay) = app.get_webview_window("voice") {
+        let _ = overlay.set_focusable(on);
+    }
+}
+
+#[tauri::command]
+pub fn voice_draft(state: TauriState<'_, AppState>) -> String {
+    state.draft.lock().map(|d| d.clone()).unwrap_or_default()
+}
+
+#[tauri::command]
+pub fn voice_set_draft(state: TauriState<'_, AppState>, text: String) {
+    if let Ok(mut d) = state.draft.lock() {
+        *d = text;
+    }
+}
+
+#[tauri::command]
+pub fn voice_surface(state: TauriState<'_, AppState>, on: bool) {
+    state.home_box.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Keeps the voice card and the app window from showing the same message twice: while the app's
+/// Home page is in front the card steps aside (the text is in the Home box), and when the app is
+/// minimized or behind another window the card comes back with the same text and files.
+#[tauri::command]
+pub fn voice_keep(app: AppHandle, state: TauriState<'_, AppState>, open: bool) {
+    let Some(overlay) = app.get_webview_window("voice") else { return };
+    let main_in_front = app.get_webview_window("main").is_some_and(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false) && w.is_focused().unwrap_or(false));
+    let covered = main_in_front && state.home_box.load(std::sync::atomic::Ordering::Relaxed);
+    let content = state.draft.lock().is_ok_and(|d| !d.trim().is_empty()) || state.pics.lock().is_ok_and(|p| !p.is_empty());
+    let shown = overlay.is_visible().unwrap_or(false);
+    if covered && shown && state.voice.view().phase == crate::voice::Phase::Idle {
+        let _ = overlay.hide();
+    } else if !main_in_front && open && content && !shown {
+        crate::show_voice_overlay(&app);
+    }
+}
+
 #[tauri::command]
 pub fn voice_follow(app: AppHandle, state: TauriState<'_, AppState>) -> Option<Follow> {
     let main_in_front = app.get_webview_window("main").is_some_and(|w| w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false));
@@ -716,6 +963,16 @@ pub fn voice_follow(app: AppHandle, state: TauriState<'_, AppState>) -> Option<F
         }
     }
     follow.filter(|_| !main_in_front)
+}
+
+/// Opens the followed chat in the app.
+#[tauri::command]
+pub fn voice_follow_open(app: AppHandle, state: TauriState<'_, AppState>) -> Result<(), String> {
+    let follow = follow_of(&state).ok_or("Nothing is being followed.")?;
+    let session = state.tasks.list().into_iter().find(|t| t.id == follow.task).and_then(|t| t.session_id).unwrap_or_default();
+    request_nav(&state, Nav { page: "work".into(), project: follow.project, task: follow.task, session, ..Nav::default() });
+    crate::show_main(&app);
+    Ok(())
 }
 
 #[tauri::command]
@@ -780,6 +1037,11 @@ pub async fn task_changes(app: AppHandle, id: String) -> Result<actions::Changes
 }
 
 #[tauri::command]
+pub fn voice_pause(state: TauriState<'_, AppState>) {
+    state.voice.pause_hold();
+}
+
+#[tauri::command]
 pub async fn voice_submit_text(app: AppHandle, text: String) -> Result<(), String> {
     let handle = app.clone();
     blocking(app, move |state| {
@@ -802,7 +1064,20 @@ pub fn take_nav(state: TauriState<'_, AppState>) -> Option<Nav> {
 
 #[tauri::command]
 pub async fn workspace_projects(app: AppHandle) -> Result<Vec<Project>, String> {
-    blocking(app, |state| Ok(known_projects(state))).await
+    blocking(app, |state| {
+        let groups = crate::groups::load(&state.groups_path);
+        let mut latest: HashMap<String, i64> = HashMap::new();
+        if let Ok(cache) = state.cache.lock() {
+            for meta in cache.meta().values().filter(|m| !m.cwd.is_empty()) {
+                if let Some(ts) = meta.last_ts {
+                    let slot = latest.entry(logs::project_name(&meta.cwd)).or_insert(0);
+                    *slot = (*slot).max(ts.as_millisecond());
+                }
+            }
+        }
+        Ok(known_projects(state).into_iter().map(|p| Project { group: crate::groups::group_of(&groups, &p.name, Path::new(&p.path)), last: latest.get(&p.name).copied().unwrap_or(0), ..p }).collect())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -908,8 +1183,8 @@ mod tests {
         waiting.id = "t3".into();
         waiting.project = "docs".into();
         let tasks = vec![idle, working, waiting];
-        let old = Candidate { id: "s1".into(), busy: false, place: "VS Code".into(), open_somewhere: true };
-        let busy = Candidate { id: "s2".into(), busy: true, place: "a terminal".into(), open_somewhere: false };
+        let old = Candidate { id: "s1".into(), busy: false, place: "VS Code".into(), open_somewhere: true, tokens: 0 };
+        let busy = Candidate { id: "s2".into(), busy: true, place: "a terminal".into(), open_somewhere: false, tokens: 0 };
         assert_eq!(super::pick_session("web", &tasks, &[], "fix it", None), Target::Task("t1".into()));
         assert_eq!(super::pick_session("api", &tasks, &[], "fix it", None), Target::Queue("t2".into()));
         assert_eq!(super::pick_session("docs", &tasks, &[], "fix it", None), Target::Waiting);

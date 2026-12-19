@@ -109,7 +109,7 @@ function TaskCard({ t }: { t: AgentTask }) {
       {t.status === "idle" && (
         <form className={`work-reply-form ${drop.over ? "drop-over" : ""}`} {...drop.handlers} onSubmit={(e) => { e.preventDefault(); if (message.trim()) send(); }}>
           <div className="work-reply">
-            <textarea rows={2} maxLength={20000} value={message} onChange={(e) => setMessage(e.target.value)} placeholder="Reply, or give the next step" aria-label="Your next message" />
+            <textarea rows={2} value={message} onChange={(e) => setMessage(e.target.value)} placeholder="Reply, or give the next step" aria-label="Your next message" />
             <button type="submit" className="primary" disabled={busy || !message.trim()}>Send</button>
           </div>
           <AttachmentBar attachments={attachments} disabled={busy} />
@@ -208,7 +208,7 @@ export function WorkspaceView({ tasks, onChange, focus }: { tasks: AgentTask[]; 
           </div>
         )}
         <label className="work-field">The task
-          <textarea rows={4} maxLength={20000} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder={resume ? "What should Claude do next?" : "What should Claude do in this project?"} />
+          <textarea rows={4} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder={resume ? "What should Claude do next?" : "What should Claude do in this project?"} />
         </label>
         <AttachmentBar attachments={attachments} disabled={busy} />
         {error && <p className="callout callout-error" role="alert">{error}</p>}

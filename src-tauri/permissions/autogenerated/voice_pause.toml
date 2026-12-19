@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-voice-pause"
+description = "Enables the voice_pause command without any pre-configured scope."
+commands.allow = ["voice_pause"]
+
+[[permission]]
+identifier = "deny-voice-pause"
+description = "Denies the voice_pause command without any pre-configured scope."
+commands.deny = ["voice_pause"]

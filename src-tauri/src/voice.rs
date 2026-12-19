@@ -69,12 +69,15 @@ pub enum Step {
     Dismiss,
 }
 
-const MAX_TEXT_CHARS: usize = 4_000;
 const MAX_FOLLOW_UPS: u8 = 2;
 const SILENCE_STEP: Duration = Duration::from_millis(60);
 const HOLD: Duration = Duration::from_secs(4);
 const PREVIEW_EVERY: Duration = Duration::from_millis(300);
 const PREVIEW_MIN_SAMPLES: usize = 12_000;
+/// While the last moments are silent there is nothing new to hear, and the engine only invents words.
+const PREVIEW_TAIL_SAMPLES: usize = 12_000;
+/// The live words are heard in chunks of about 20 seconds, so a long dictation neither slows down nor loses its start.
+const PREVIEW_CHUNK_SAMPLES: usize = 16_000 * 20;
 
 pub type Refine = Arc<dyn Fn(&str, &[String]) -> Option<Intent> + Send + Sync>;
 pub type Execute = Arc<dyn Fn(Intent) + Send + Sync>;
@@ -106,6 +109,8 @@ struct Inner {
     pending: Option<Intent>,
     view: View,
     context: Context,
+    /// A screenshot waits to be sent, so the task is never started without a confirm.
+    screen: bool,
 }
 
 #[derive(Clone, Default)]
@@ -116,6 +121,14 @@ struct Context {
     auto: bool,
     hold: Duration,
     recent: Option<String>,
+    /// The open voice card is a running conversation: words naming no project continue the last one.
+    sticky: bool,
+    /// The words are for the message box on the voice card, not a command.
+    compose: bool,
+    /// A conversation with this project's chat is open: every sentence goes to it word for word.
+    chat: Option<String>,
+    /// The words were typed, not heard.
+    typed: bool,
     /// Jharoka's own window had the keyboard when the key went down.
     focused: bool,
 }
@@ -251,6 +264,21 @@ fn pick_by_words(picks: &[PickOption], heard: &str) -> Option<String> {
     crate::assistant::pick_option(&labels, heard).map(|i| picks[i].id.clone())
 }
 
+/// A sentence in an open chat is a message to that chat, never a command for Jharoka to interpret.
+fn settled_chat(seq: u64, outcome: Result<String, String>, took_ms: u64, project: &str) -> (View, Step) {
+    let raw = match outcome {
+        Err(error) => return (failed(seq, error, Some(took_ms)), Step::Show),
+        Ok(raw) => raw,
+    };
+    let transcript = intent::clean_transcript(&raw);
+    if transcript.is_empty() {
+        return (failed(seq, "I didn't catch anything. Hold the key, speak, then let go.".into(), Some(took_ms)), Step::Show);
+    }
+    let heard = Intent::Run { project: project.to_string(), prompt: transcript.clone() };
+    let step = plan(&heard, None);
+    (View { phase: Phase::Ready, transcript, intent: Some(heard), confirm: true, took_ms: Some(took_ms), ..blank(seq) }, step)
+}
+
 fn settled(seq: u64, outcome: Result<String, String>, projects: &[String], took_ms: u64, refine: &Refine, pending: Option<&Intent>) -> (View, Step) {
     let raw = match outcome {
         Err(error) => return (failed(seq, error, Some(took_ms)), Step::Show),
@@ -278,7 +306,7 @@ fn settled(seq: u64, outcome: Result<String, String>, projects: &[String], took_
 
 impl Default for Voice {
     fn default() -> Self {
-        Voice(Arc::new(Mutex::new(Inner { chosen: None, follow_ups: 0, saved: None, recorder: None, since: None, pending: None, view: blank(0), context: Context { hold: HOLD, ..Context::default() } })))
+        Voice(Arc::new(Mutex::new(Inner { chosen: None, follow_ups: 0, saved: None, recorder: None, since: None, pending: None, view: blank(0), context: Context { hold: HOLD, ..Context::default() }, screen: false })))
     }
 }
 
@@ -316,6 +344,8 @@ impl Voice {
     fn preview(&self, seq: u64, live: Live) {
         let shared = self.clone();
         std::thread::spawn(move || {
+            // Words already settled in chunks, where the next chunk starts, and the words of the open chunk.
+            let (mut settled, mut from, mut open) = (String::new(), 0usize, String::new());
             loop {
                 std::thread::sleep(PREVIEW_EVERY);
                 let samples = {
@@ -325,17 +355,24 @@ impl Voice {
                         _ => return,
                     }
                 };
-                if samples.len() < PREVIEW_MIN_SAMPLES || !audio::has_speech(&samples) {
+                let window = &samples[from.min(samples.len())..];
+                let tail = &window[window.len().saturating_sub(PREVIEW_TAIL_SAMPLES)..];
+                if window.len() < PREVIEW_MIN_SAMPLES || !audio::has_speech(window) || !audio::has_speech(tail) {
                     continue;
                 }
-                let text = live(&samples);
+                let text = live(window);
                 let mut inner = shared.lock();
                 if inner.view.seq != seq || inner.view.phase != Phase::Listening {
                     return;
                 }
-                if let Some(text) = text.filter(|t| !t.is_empty()) {
-                    inner.view.partial = text;
+                let Some(text) = text.filter(|t| !t.is_empty() && (open.chars().count() < 20 || t.chars().count() * 2 >= open.chars().count())) else { continue };
+                open = text;
+                if window.len() > PREVIEW_CHUNK_SAMPLES {
+                    settled = format!("{settled} {open}").trim().to_string();
+                    open.clear();
+                    from = samples.len();
                 }
+                inner.view.partial = format!("{settled} {open}").trim().to_string();
             }
         });
     }
@@ -443,14 +480,20 @@ impl Voice {
             }
         }
         let earlier_suggestion = self.lock().view.suggest.clone();
-        let refine: Refine = if context.dictate && context.focused { Arc::new(|_, _| None) } else { callbacks.refine.clone() };
-        let (mut view, mut step) = settled(seq, outcome, projects, started.elapsed().as_millis() as u64, &refine, pending);
+        let refine: Refine = if (context.dictate && context.focused) || context.compose { Arc::new(|_, _| None) } else { callbacks.refine.clone() };
+        let chat = context.chat.as_ref().filter(|p| projects.contains(p) && pending.is_none() && !context.compose && !(context.dictate && context.focused));
+        let took = started.elapsed().as_millis() as u64;
+        let (mut view, mut step) = match chat {
+            Some(project) => settled_chat(seq, outcome, took, project),
+            None => settled(seq, outcome, projects, took, &refine, pending),
+        };
+        let straight = chat.is_some() && context.typed;
         if matches!(view.intent, Some(Intent::Unknown { .. })) && view.phase == Phase::Ready {
             let text = match &view.intent {
                 Some(Intent::Unknown { text }) => text.clone(),
                 _ => String::new(),
             };
-            if context.dictate && context.focused {
+            if (context.dictate && context.focused) || context.compose {
                 view = View { dictate: true, confirm: false, choices: Vec::new(), ..view };
             } else if let (crate::names::Match::Maybe(close), _) = crate::names::find_in_sentence(&text, projects) {
                 let mut ordered: Vec<String> = close.iter().map(|i| projects[*i].clone()).collect();
@@ -458,7 +501,7 @@ impl Voice {
                 ordered.extend(rest);
                 view.suggest = ordered[0].clone();
                 view.choices = ordered;
-            } else if let Some(project) = context.recent.as_ref().filter(|p| projects.contains(p) && crate::context::refers_back(&text)) {
+            } else if let Some(project) = context.recent.as_ref().filter(|p| projects.contains(p) && (context.sticky || crate::context::refers_back(&text))) {
                 view.suggest = project.clone();
             } else if let Some(project) = context.project.as_ref().filter(|p| projects.contains(p)) {
                 view.suggest = project.clone();
@@ -490,6 +533,10 @@ impl Voice {
                         view.note = format!("Starting a new chat ({why}).");
                         self.lock().chosen = Some((project, "new".into()));
                     }
+                    Some(PickPlan::Ask { options }) if chat.is_some() && !options.is_empty() => {
+                        view.note = format!("Continuing \"{}\".", options[0].label);
+                        self.lock().chosen = Some((project, options[0].id.clone()));
+                    }
                     Some(PickPlan::Ask { options }) => {
                         view.picks = options;
                         view.confirm = true;
@@ -499,7 +546,7 @@ impl Voice {
                 }
             }
         }
-        if context.auto && !asking && step == Step::Show && view.phase == Phase::Ready && !view.dictate {
+        if (context.auto || straight) && !self.lock().screen && !asking && step == Step::Show && view.phase == Phase::Ready && !view.dictate {
             let task = match &view.intent {
                 Some(Intent::Run { project, prompt }) => Some((project.clone(), prompt.clone())),
                 Some(Intent::Unknown { text }) if !view.suggest.is_empty() && !text.is_empty() => Some((view.suggest.clone(), text.clone())),
@@ -535,7 +582,7 @@ impl Voice {
             Step::Show => {
                 (callbacks.announce)(&view);
                 if view.hold {
-                    self.send_after_hold(seq, context.hold, callbacks.clone());
+                    self.send_after_hold(seq, if straight { Duration::from_millis(400) } else { context.hold }, callbacks.clone());
                 }
             }
             Step::Dismiss => {}
@@ -561,8 +608,8 @@ impl Voice {
 
     pub fn submit_text(&self, text: &str, projects: Vec<String>, callbacks: Callbacks) -> Result<(), String> {
         let text = text.trim();
-        if text.is_empty() || text.chars().count() > MAX_TEXT_CHARS {
-            return Err("Write between 1 and 4,000 characters.".into());
+        if text.is_empty() {
+            return Err("Write something first.".into());
         }
         let (seq, pending, context) = {
             let mut inner = self.lock();
@@ -571,7 +618,7 @@ impl Voice {
             }
             let seq = inner.view.seq + 1;
             inner.view = View { phase: Phase::Working, busy: "Understanding…".into(), transcript: text.to_string(), ..blank(seq) };
-            (seq, inner.pending.clone(), Context { dictate: false, ..inner.context.clone() })
+            (seq, inner.pending.clone(), Context { dictate: false, typed: true, ..inner.context.clone() })
         };
         let shared = self.clone();
         let (text, started) = (text.to_string(), Instant::now());
@@ -618,6 +665,18 @@ impl Voice {
         let mut inner = self.lock();
         inner.context.project = project;
         inner.context.local = local;
+    }
+
+    /// Stops the countdown of a held task so its words can be edited; the confirm card stays.
+    pub fn pause_hold(&self) {
+        let mut inner = self.lock();
+        if inner.view.phase == Phase::Ready {
+            inner.view.hold = false;
+        }
+    }
+
+    pub fn set_screen(&self, on: bool) {
+        self.lock().screen = on;
     }
 
     pub fn set_auto_start(&self, on: bool) {
@@ -668,6 +727,18 @@ impl Voice {
 
     pub fn set_recent(&self, project: Option<String>) {
         self.lock().context.recent = project;
+    }
+
+    pub fn set_chat(&self, project: Option<String>) {
+        self.lock().context.chat = project;
+    }
+
+    pub fn set_compose(&self, on: bool) {
+        self.lock().context.compose = on;
+    }
+
+    pub fn set_sticky(&self, on: bool) {
+        self.lock().context.sticky = on;
     }
 
     pub fn set_dictation(&self, on: bool) {
@@ -774,6 +845,52 @@ mod tests {
         let context = other.lock().context.clone();
         other.complete(1, Ok("add dark mode to the settings page".into()), &names(), Instant::now(), &quiet_callbacks(), None, &context);
         assert_eq!(other.view().suggest, "web");
+    }
+
+    #[test]
+    fn an_open_conversation_continues_in_the_last_project_without_naming_it() {
+        let voice = Voice::default();
+        voice.set_context(Some("web".into()), false);
+        voice.set_recent(Some("Jharoka".into()));
+        voice.set_sticky(true);
+        let context = voice.lock().context.clone();
+        voice.complete(1, Ok("add dark mode to the settings page".into()), &names(), Instant::now(), &quiet_callbacks(), None, &context);
+        assert_eq!(voice.view().suggest, "Jharoka");
+    }
+
+    #[test]
+    fn in_an_open_chat_every_sentence_goes_to_that_chat_word_for_word() {
+        let voice = Voice::default();
+        voice.set_chat(Some("Jharoka".into()));
+        let context = voice.lock().context.clone();
+        voice.complete(1, Ok("open the settings page and what was the context of the last answer".into()), &names(), Instant::now(), &quiet_callbacks(), None, &context);
+        let view = voice.view();
+        assert_eq!(view.intent, Some(Intent::Run { project: "Jharoka".into(), prompt: "open the settings page and what was the context of the last answer".into() }));
+        assert!(view.confirm);
+    }
+
+    #[test]
+    fn a_typed_message_in_an_open_chat_is_held_only_briefly() {
+        let voice = Voice::default();
+        voice.set_chat(Some("Jharoka".into()));
+        voice.lock().context.hold = Duration::from_millis(60);
+        let sent = Arc::new(Mutex::new(0));
+        let counter = sent.clone();
+        let mut callbacks = quiet_callbacks();
+        callbacks.execute = Arc::new(move |_| *counter.lock().unwrap() += 1);
+        voice.submit_text("please continue", names(), callbacks).unwrap();
+        std::thread::sleep(Duration::from_millis(900));
+        assert_eq!(*sent.lock().unwrap(), 1);
+    }
+
+    #[test]
+    fn words_for_the_message_box_are_never_routed() {
+        let voice = Voice::default();
+        voice.set_compose(true);
+        let context = voice.lock().context.clone();
+        voice.complete(1, Ok("and also mention the tests".into()), &names(), Instant::now(), &quiet_callbacks(), None, &context);
+        let view = voice.view();
+        assert!(view.dictate && !view.confirm && view.transcript == "and also mention the tests");
     }
 
     fn options() -> Vec<PickOption> {
@@ -1033,7 +1150,7 @@ mod tests {
         assert_eq!(view.transcript, "Ask Claude in Jharoka to fix it");
         assert_eq!(voice.pending(), Some(Intent::Run { project: "Jharoka".into(), prompt: "fix it".into() }));
         assert_eq!(seen.lock().unwrap().len(), 1);
-        for bad in ["", "   ", &"x".repeat(MAX_TEXT_CHARS + 1)] {
+        for bad in ["", "   "] {
             assert!(voice.submit_text(bad, names(), callbacks.clone()).is_err());
         }
         voice.lock().view.phase = Phase::Listening;

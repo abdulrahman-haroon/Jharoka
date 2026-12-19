@@ -19,6 +19,7 @@ mod intent;
 mod library;
 mod limits;
 mod logs;
+mod groups;
 mod mutes;
 mod names;
 mod picker;
@@ -101,6 +102,13 @@ struct AppState {
     /// Muted / snoozed sessions and projects.
     mutes: Mutex<mutes::Mutes>,
     mutes_path: PathBuf,
+    groups_path: PathBuf,
+    pics: Mutex<Vec<images::Pic>>,
+    /// The message being written for a spoken task, shared by the voice card and the Home box.
+    draft: Mutex<String>,
+    chat_extra: Mutex<Vec<String>>,
+    /// Whether the Home page, which has its own message box, is on screen.
+    home_box: std::sync::atomic::AtomicBool,
     /// Saved conversation copies ("Keep history").
     saved_dir: PathBuf,
     /// Bake-offs the user started (one task, several agents, one git worktree each).
@@ -824,7 +832,15 @@ async fn continue_after_limit(app: AppHandle, id: String) -> Result<(), String> 
 /// agent (widget row click, Codex/Copilot cards). The folder comes from our log index, never from the UI.
 #[tauri::command]
 async fn focus_session(app: AppHandle, id: String) -> Result<(), String> {
-    blocking(app, move |s| focus(s, &id)).await
+    let handle = app.clone();
+    blocking(app, move |s| {
+        focus(s, &id)?;
+        if s.nav.lock().is_ok_and(|n| n.is_some()) {
+            show_main(&handle);
+        }
+        Ok(())
+    })
+    .await
 }
 
 /// Send a follow-up to a finished/idle session via Claude Code's headless mode.
@@ -850,7 +866,8 @@ fn dismiss_reply(state: TauriState<'_, AppState>, id: String) {
     state.replies.dismiss(&id);
 }
 
-const VOICE_MAX_HOLD: Duration = Duration::from_secs(audio::MAX_SECONDS as u64 + 2);
+/// Only a safety net for a microphone left open by mistake; a dictation can last as long as needed.
+const VOICE_MAX_HOLD: Duration = Duration::from_secs(3600);
 
 fn ensure_voice_overlay(app: &AppHandle) -> Option<tauri::WebviewWindow> {
     if let Some(existing) = app.get_webview_window("voice") {
@@ -1086,6 +1103,51 @@ fn open_microphone_settings() -> Result<(), String> {
 #[tauri::command]
 fn voice_context(state: TauriState<'_, AppState>, project: Option<String>, local: bool) {
     state.voice.set_context(project, local);
+}
+
+#[tauri::command]
+fn voice_compose(state: TauriState<'_, AppState>, on: bool) {
+    state.voice.set_compose(on);
+}
+
+#[tauri::command]
+fn voice_sticky(state: TauriState<'_, AppState>, on: bool) {
+    state.voice.set_sticky(on);
+}
+
+#[derive(serde::Serialize)]
+struct VoiceSession {
+    project: String,
+    minutes: i64,
+}
+
+/// The project a spoken conversation would continue in, if one finished lately.
+#[tauri::command]
+fn voice_session(state: TauriState<'_, AppState>) -> Option<VoiceSession> {
+    let now = Timestamp::now();
+    state.memory.lock().ok().and_then(|m| m.last(now).map(|r| VoiceSession { project: r.project.clone(), minutes: now.duration_since(r.at).as_secs() / 60 }))
+}
+
+/// Starts over: forgets the picture list, what was said and what finished, and stops speaking.
+#[tauri::command]
+fn voice_new_session(app: AppHandle) {
+    if let Some(state) = app.try_state::<AppState>() {
+        state.voice.cancel();
+        state.voice.set_recent(None);
+        state.tts.stop();
+        assistant::clear_pics(&state);
+        smart::forget();
+        if let Ok(mut d) = state.draft.lock() {
+            d.clear();
+        }
+        if let Ok(mut e) = state.chat_extra.lock() {
+            e.clear();
+        }
+        state.voice.set_chat(None);
+        if let Ok(mut m) = state.memory.lock() {
+            m.clear();
+        }
+    }
 }
 
 #[tauri::command]
@@ -1448,6 +1510,27 @@ fn is_muted(state: &AppState, alert: &events::Alert) -> bool {
     state.mutes.lock().is_ok_and(|m| keys.iter().any(|k| mutes::active(&m, k, Timestamp::now())))
 }
 
+#[tauri::command]
+fn project_groups(state: TauriState<'_, AppState>) -> groups::Groups {
+    groups::load(&state.groups_path)
+}
+
+#[tauri::command]
+fn group_rename(state: TauriState<'_, AppState>, key: String, label: String) -> Result<groups::Groups, String> {
+    let mut g = groups::load(&state.groups_path);
+    groups::rename(&mut g, &key, &label)?;
+    write_atomic(&state.groups_path, &serde_json::to_string(&g).map_err(|e| e.to_string())?)?;
+    Ok(g)
+}
+
+#[tauri::command]
+fn group_move(state: TauriState<'_, AppState>, project: String, key: String) -> Result<groups::Groups, String> {
+    let mut g = groups::load(&state.groups_path);
+    groups::assign(&mut g, &project, &key)?;
+    write_atomic(&state.groups_path, &serde_json::to_string(&g).map_err(|e| e.to_string())?)?;
+    Ok(g)
+}
+
 /// Mutes (`minutes` 0 = until unmuted) or unmutes (`minutes` null) a session or project.
 #[tauri::command]
 fn set_mute(state: TauriState<'_, AppState>, key: String, minutes: Option<u32>) -> Result<(), String> {
@@ -1517,7 +1600,7 @@ fn logged_folder(state: &AppState, project: &str) -> Result<Option<String>, Stri
     Ok(cache
         .meta()
         .values()
-        .filter(|m| !m.cwd.is_empty() && project != "unknown" && logs::project_name(&m.cwd) == project)
+        .filter(|m| !m.cwd.is_empty() && project != "unknown" && logs::project_name(&m.cwd) == project && std::path::Path::new(&m.cwd).is_dir())
         .max_by_key(|m| m.last_ts)
         .map(|m| m.cwd.clone()))
 }
@@ -1683,7 +1766,7 @@ fn jump_to_waiting(app: &AppHandle) {
         let Ok(d) = build_dashboard(&state) else { return };
         let unchecked: HashSet<String> = d.unchecked.iter().cloned().collect();
         if let Some(id) = stats::next_waiting(&d.sessions, &unchecked) {
-            if focus(&state, id).is_err() {
+            if focus(&state, id).is_err() || state.nav.lock().is_ok_and(|n| n.is_some()) {
                 show_main(&app);
             }
         }
@@ -1696,6 +1779,12 @@ fn focus(state: &AppState, id: &str) -> Result<(), String> {
     mark_checked(state, id);
     if m.entrypoint == copilot::VISUAL_STUDIO {
         return actions::focus_visual_studio(&m.cwd);
+    }
+    if m.entrypoint == "sdk-cli" {
+        // A chat Jharoka started itself lives in Jharoka: open it here, not in VS Code.
+        let task = state.tasks.list().into_iter().find(|t| t.session_id.as_deref() == Some(id)).map(|t| t.id).unwrap_or_default();
+        assistant::request_nav(state, assistant::Nav { page: "work".into(), project: logs::project_name(&m.cwd), task, session: id.to_string(), ..Default::default() });
+        return Ok(());
     }
     let terminal = state.live.lock().map_err(|e| e.to_string())?.get(id).and_then(|l| l.terminal);
     if let Some((window, pid)) = terminal.filter(|_| m.entrypoint == "cli") {
@@ -1722,7 +1811,8 @@ fn toast(app: &AppHandle, alert: &events::Alert) {
         .on_activated(move |_| {
             let (app, session) = (handle.clone(), session.clone());
             std::thread::spawn(move || {
-                if session.is_empty() || focus(&app.state::<AppState>(), &session).is_err() {
+                let state = app.state::<AppState>();
+                if session.is_empty() || focus(&state, &session).is_err() || state.nav.lock().is_ok_and(|n| n.is_some()) {
                     show_main(&app);
                 }
             });
@@ -2359,6 +2449,9 @@ pub fn run() {
             stop_session,
             mark_session_idle,
             github_accounts,
+            project_groups,
+            group_rename,
+            group_move,
             test_push,
             test_sound,
             set_sound,
@@ -2423,7 +2516,19 @@ pub fn run() {
             voice_context,
             voice_dictation,
             voice_clear,
+            voice_compose,
+            voice_sticky,
+            voice_session,
+            voice_new_session,
+            assistant::voice_pic_preview,
+            assistant::voice_pics,
+            assistant::voice_attach,
+            assistant::voice_attach_clipboard,
+            assistant::voice_attach_file,
+            assistant::voice_attach_screen,
+            assistant::voice_detach,
             assistant::voice_follow,
+            assistant::voice_follow_open,
             assistant::voice_follow_decide,
             assistant::voice_follow_allow_all,
             assistant::voice_follow_clear,
@@ -2431,6 +2536,14 @@ pub fn run() {
             assistant::voice_confirm,
             assistant::voice_pick,
             assistant::voice_submit_text,
+            assistant::voice_pause,
+            assistant::voice_chat,
+            assistant::voice_chat_extra,
+            assistant::voice_focusable,
+            assistant::voice_draft,
+            assistant::voice_set_draft,
+            assistant::voice_surface,
+            assistant::voice_keep,
             assistant::voice_overlay_height,
             assistant::take_nav,
             tts_voices,
@@ -2441,6 +2554,7 @@ pub fn run() {
             tts_remove,
             task_read_aloud,
             assistant::workspace_projects,
+            assistant::project_missing,
             assistant::workspace_roots,
             assistant::workspace_add_root,
             assistant::workspace_remove_root,
@@ -2481,9 +2595,15 @@ pub fn run() {
             let widget_flag = data.join("widget-visible");
             let (voice_keys, voice_keys_rx) = std::sync::mpsc::channel::<bool>();
             let mutes_path = data.join("mutes.json");
+            let groups_path = data.join("groups.json");
             app.manage(AppState {
                 mutes: Mutex::new(mutes::load(&mutes_path)),
                 mutes_path,
+                groups_path,
+                pics: Mutex::new(Vec::new()),
+                draft: Mutex::new(String::new()),
+                chat_extra: Mutex::new(Vec::new()),
+                home_box: std::sync::atomic::AtomicBool::new(false),
                 claude_dir: logs::claude_dir(&home),
                 roots: logs::roots(&home),
                 cache: Mutex::new(logs::LogCache::default()),

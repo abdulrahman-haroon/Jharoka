@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-voice-attach-screen"
+description = "Enables the voice_attach_screen command without any pre-configured scope."
+commands.allow = ["voice_attach_screen"]
+
+[[permission]]
+identifier = "deny-voice-attach-screen"
+description = "Denies the voice_attach_screen command without any pre-configured scope."
+commands.deny = ["voice_attach_screen"]

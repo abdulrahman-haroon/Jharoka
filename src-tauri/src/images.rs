@@ -5,6 +5,7 @@ use serde::Deserialize;
 pub const MAX_IMAGES: usize = 4;
 pub const MAX_IMAGE_BYTES: usize = 5 * 1024 * 1024;
 pub const MAX_TOTAL_BYTES: usize = 12 * 1024 * 1024;
+pub const MAX_DOC_BYTES: usize = 32 * 1024 * 1024;
 
 #[derive(Deserialize, Debug, Clone)]
 pub struct Attachment {
@@ -16,6 +17,86 @@ pub struct Attachment {
 pub struct Image {
     pub media_type: &'static str,
     pub data: String,
+}
+
+/// A picture waiting to travel with the next spoken task.
+#[derive(Debug, Clone)]
+pub struct Pic {
+    pub name: String,
+    pub kind: &'static str,
+    pub image: Image,
+    /// A text document: its words travel inside the message instead of as an image block.
+    pub text: Option<String>,
+}
+
+#[derive(serde::Serialize, Debug, Clone, PartialEq)]
+pub struct PicInfo {
+    pub name: String,
+    pub kind: &'static str,
+}
+
+pub fn pic_from_bytes(name: &str, kind: &'static str, bytes: &[u8]) -> Result<Pic, String> {
+    if bytes.len() > MAX_IMAGE_BYTES {
+        return Err(format!("{} is larger than 5 MB.", display(name)));
+    }
+    let media_type = media_type(bytes).ok_or_else(|| format!("{} isn't a PNG, JPEG, GIF or WebP image.", display(name)))?;
+    Ok(Pic { name: name.chars().filter(|c| !c.is_control()).take(80).collect(), kind, image: Image { media_type, data: STANDARD.encode(bytes) }, text: None })
+}
+
+fn unescape(s: &str) -> String {
+    s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
+}
+
+/// The words of a Word document: the text runs of `word/document.xml`, one line per paragraph.
+pub fn docx_text(bytes: &[u8]) -> Result<String, String> {
+    use std::io::Read;
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|_| "That isn't a readable Word document.".to_string())?;
+    let mut xml = String::new();
+    zip.by_name("word/document.xml").map_err(|_| "That isn't a readable Word document.".to_string())?.take(MAX_DOC_BYTES as u64 * 4).read_to_string(&mut xml).map_err(|_| "That Word document couldn't be read.".to_string())?;
+    let (mut out, mut rest) = (String::new(), xml.as_str());
+    while let Some(i) = rest.find('<') {
+        rest = &rest[i + 1..];
+        let Some(j) = rest.find('>') else { break };
+        let tag = &rest[..j];
+        rest = &rest[j + 1..];
+        if (tag == "w:t" || tag.starts_with("w:t ")) && !tag.ends_with('/') {
+            let end = rest.find("</w:t>").unwrap_or(rest.len());
+            out.push_str(&unescape(&rest[..end]));
+            rest = &rest[end..];
+        } else if tag == "/w:p" || tag.starts_with("w:br") {
+            out.push('\n');
+        } else if tag.starts_with("w:tab/") || tag == "w:tab" {
+            out.push('\t');
+        }
+    }
+    Ok(out.trim().to_string())
+}
+
+/// A file picked for a spoken task: a picture, a PDF (sent as a document block), a Word document or
+/// any text file (its words are put into the message).
+pub fn doc_from_bytes(name: &str, bytes: &[u8]) -> Result<Pic, String> {
+    if media_type(bytes).is_some_and(|m| m.starts_with("image/")) {
+        return pic_from_bytes(name, "image", bytes);
+    }
+    if bytes.len() > MAX_DOC_BYTES {
+        return Err(format!("{} is larger than 32 MB.", display(name)));
+    }
+    let clean: String = name.chars().filter(|c| !c.is_control()).take(80).collect();
+    if bytes.starts_with(b"%PDF-") {
+        return Ok(Pic { name: clean, kind: "file", image: Image { media_type: "application/pdf", data: STANDARD.encode(bytes) }, text: None });
+    }
+    let text = if bytes.starts_with(b"PK") && name.to_lowercase().ends_with(".docx") {
+        docx_text(bytes)?
+    } else {
+        match std::str::from_utf8(bytes) {
+            Ok(t) if !t.contains('\0') => t.to_string(),
+            _ => return Err(format!("{} can't be read. Pictures, PDF, Word (.docx) and text files work.", display(name))),
+        }
+    };
+    if text.trim().is_empty() {
+        return Err(format!("{} has no text in it.", display(name)));
+    }
+    Ok(Pic { name: clean, kind: "file", image: Image { media_type: "text/plain", data: String::new() }, text: Some(text) })
 }
 
 pub fn media_type(bytes: &[u8]) -> Option<&'static str> {
@@ -56,6 +137,34 @@ fn display(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn documents_become_text_or_a_pdf_block() {
+        use std::io::Write;
+        let mut buf = std::io::Cursor::new(Vec::new());
+        {
+            let mut zip = zip::ZipWriter::new(&mut buf);
+            zip.start_file("word/document.xml", zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(b"<w:document><w:body><w:p><w:r><w:t>Hello &amp; welcome</w:t></w:r></w:p><w:p><w:r><w:t xml:space=\"preserve\">Second line</w:t></w:r></w:p></w:body></w:document>").unwrap();
+            zip.finish().unwrap();
+        }
+        let docx = doc_from_bytes("brief.docx", &buf.into_inner()).unwrap();
+        assert_eq!((docx.kind, docx.text.as_deref()), ("file", Some("Hello & welcome\nSecond line")));
+        let pdf = doc_from_bytes("a.pdf", b"%PDF-1.7 data").unwrap();
+        assert_eq!((pdf.image.media_type, pdf.text), ("application/pdf", None));
+        assert_eq!(doc_from_bytes("notes.md", b"# Title\nbody").unwrap().text.as_deref(), Some("# Title\nbody"));
+        assert!(doc_from_bytes("x.bin", &[0, 1, 2, 255]).is_err());
+        assert!(doc_from_bytes("empty.txt", b"   ").is_err());
+    }
+
+    #[test]
+    fn a_waiting_picture_must_be_a_real_small_image() {
+        let png = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 1, 2];
+        let pic = pic_from_bytes("shot\n.png", "image", &png).unwrap();
+        assert_eq!((pic.image.media_type, pic.name.as_str()), ("image/png", "shot.png"));
+        assert!(pic_from_bytes("a", "image", b"not an image").is_err());
+        assert!(pic_from_bytes("a", "image", &vec![0u8; MAX_IMAGE_BYTES + 1]).is_err());
+    }
+
     use super::*;
 
     const PNG: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0];
