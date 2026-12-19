@@ -427,7 +427,7 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
               onChange={(e) => setText(e.target.value)}
               placeholder={`Ask Claude in ${target} to …`}
               aria-label="Tell Jharoka what to do"
-              maxLength={20000}
+             
               onPaste={pasted}
               spellCheck
             />

@@ -97,7 +97,7 @@ export function Composer({ placeholder, canSend, working, commands, voice, label
         ref={area}
         rows={1}
         value={text}
-        maxLength={20000}
+       
         onChange={(e) => { setText(e.target.value); setMenuClosed(false); setMenuAt(0); }}
         onKeyDown={onKeyDown}
         placeholder={placeholder}

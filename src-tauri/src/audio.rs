@@ -7,7 +7,6 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 pub const TARGET_RATE: u32 = 16_000;
-pub const MAX_SECONDS: usize = 300;
 const MIN_SAMPLES: usize = TARGET_RATE as usize * 3 / 10;
 const SPEECH_PEAK: i16 = 300;
 const TARGET_PEAK: f32 = 0.9;
@@ -15,13 +14,12 @@ const MAX_GAIN: f32 = 20.0;
 const HANDSHAKE: Duration = Duration::from_secs(5);
 
 struct Capture {
-    samples: Vec<f32>,
+    samples: Vec<i16>,
     rate: u32,
-    channels: u16,
 }
 
 pub struct Recorder {
-    buffer: Arc<Mutex<Vec<f32>>>,
+    buffer: Arc<Mutex<Vec<i16>>>,
     format: (u32, u16),
     level: Arc<AtomicU32>,
     stop: Sender<()>,
@@ -29,29 +27,37 @@ pub struct Recorder {
     thread: JoinHandle<()>,
 }
 
-fn collect<T: SizedSample + Copy>(buffer: Arc<Mutex<Vec<f32>>>, level: Arc<AtomicU32>, limit: usize, convert: fn(T) -> f32) -> impl FnMut(&[T], &InputCallbackInfo) {
+/// Keeps the recording as 16-bit mono at the microphone's own rate, so a long dictation stays small
+/// (about 6 MB a minute at 48 kHz) and nothing needs a time limit.
+fn collect<T: SizedSample + Copy>(buffer: Arc<Mutex<Vec<i16>>>, level: Arc<AtomicU32>, channels: u16, convert: fn(T) -> f32) -> impl FnMut(&[T], &InputCallbackInfo) {
+    let width = usize::from(channels.max(1));
     move |data, _| {
         let peak = data.iter().fold(0.0f32, |p, s| p.max(convert(*s).abs()));
         level.store(peak.min(1.0).to_bits(), Ordering::Relaxed);
         if let Ok(mut samples) = buffer.lock() {
-            let room = limit.saturating_sub(samples.len());
-            samples.extend(data.iter().take(room).map(|s| convert(*s)));
+            samples.extend(data.chunks_exact(width).map(|frame| {
+                let mean = frame.iter().map(|s| convert(*s)).sum::<f32>() / width as f32;
+                (mean.clamp(-1.0, 1.0) * 32767.0) as i16
+            }));
         }
     }
 }
 
-fn open(buffer: &Arc<Mutex<Vec<f32>>>, level: &Arc<AtomicU32>) -> Result<(cpal::Stream, u32, u16), String> {
+fn to_float(samples: &[i16]) -> Vec<f32> {
+    samples.iter().map(|s| f32::from(*s) / 32768.0).collect()
+}
+
+fn open(buffer: &Arc<Mutex<Vec<i16>>>, level: &Arc<AtomicU32>) -> Result<(cpal::Stream, u32, u16), String> {
     let device = cpal::default_host().default_input_device().ok_or("No microphone was found.")?;
     let supported = device.default_input_config().map_err(|e| format!("Couldn't use the microphone: {e}"))?;
     let config = StreamConfig { channels: supported.channels(), sample_rate: supported.sample_rate(), buffer_size: BufferSize::Default };
     let (rate, channels) = (config.sample_rate, config.channels);
-    let limit = rate as usize * channels as usize * MAX_SECONDS;
     let report = |e: cpal::Error| eprintln!("[agentpulse] microphone error: {e}");
     let (shared, meter) = (buffer.clone(), level.clone());
     let stream = match supported.sample_format() {
-        SampleFormat::F32 => device.build_input_stream(config, collect(shared, meter, limit, |s: f32| s), report, None),
-        SampleFormat::I16 => device.build_input_stream(config, collect(shared, meter, limit, |s: i16| f32::from(s) / 32768.0), report, None),
-        SampleFormat::U16 => device.build_input_stream(config, collect(shared, meter, limit, |s: u16| (f32::from(s) - 32768.0) / 32768.0), report, None),
+        SampleFormat::F32 => device.build_input_stream(config, collect(shared, meter, channels, |s: f32| s), report, None),
+        SampleFormat::I16 => device.build_input_stream(config, collect(shared, meter, channels, |s: i16| f32::from(s) / 32768.0), report, None),
+        SampleFormat::U16 => device.build_input_stream(config, collect(shared, meter, channels, |s: u16| (f32::from(s) - 32768.0) / 32768.0), report, None),
         other => return Err(format!("This microphone's audio format ({other:?}) isn't supported.")),
     }
     .map_err(|e| format!("Couldn't open the microphone: {e}"))?;
@@ -81,7 +87,7 @@ impl Recorder {
             let _ = stop_signal.recv();
             drop(stream);
             let samples = buffer.lock().map(|mut b| std::mem::take(&mut *b)).unwrap_or_default();
-            let _ = done_sender.send(Capture { samples, rate, channels });
+            let _ = done_sender.send(Capture { samples, rate });
         });
         let format = ready.recv_timeout(HANDSHAKE).map_err(|_| "The microphone didn't start in time.".to_string())??;
         Ok(Recorder { buffer, format, level, stop, done, thread })
@@ -94,14 +100,14 @@ impl Recorder {
     /// What has been heard so far, without stopping the recording.
     pub fn snapshot(&self) -> Vec<i16> {
         let samples = self.buffer.lock().map(|b| b.clone()).unwrap_or_default();
-        to_speech_samples(&samples, self.format.0, self.format.1)
+        to_speech_samples(&to_float(&samples), self.format.0, 1)
     }
 
     pub fn finish(self) -> Result<Vec<i16>, String> {
         let _ = self.stop.send(());
         let capture = self.done.recv_timeout(HANDSHAKE).map_err(|_| "The microphone didn't stop in time.".to_string())?;
         let _ = self.thread.join();
-        Ok(to_speech_samples(&capture.samples, capture.rate, capture.channels))
+        Ok(to_speech_samples(&to_float(&capture.samples), capture.rate, 1))
     }
 }
 

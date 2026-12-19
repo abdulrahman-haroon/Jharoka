@@ -855,7 +855,8 @@ fn dismiss_reply(state: TauriState<'_, AppState>, id: String) {
 
 /// The live words only follow the last 20 seconds, so a long dictation does not slow them down.
 const PREVIEW_WINDOW_SAMPLES: usize = 16_000 * 20;
-const VOICE_MAX_HOLD: Duration = Duration::from_secs(audio::MAX_SECONDS as u64 + 2);
+/// Only a safety net for a microphone left open by mistake; a dictation can last as long as needed.
+const VOICE_MAX_HOLD: Duration = Duration::from_secs(3600);
 
 fn ensure_voice_overlay(app: &AppHandle) -> Option<tauri::WebviewWindow> {
     if let Some(existing) = app.get_webview_window("voice") {

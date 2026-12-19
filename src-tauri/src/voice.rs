@@ -69,7 +69,6 @@ pub enum Step {
     Dismiss,
 }
 
-const MAX_TEXT_CHARS: usize = 20_000;
 const MAX_FOLLOW_UPS: u8 = 2;
 const SILENCE_STEP: Duration = Duration::from_millis(60);
 const HOLD: Duration = Duration::from_secs(4);
@@ -563,8 +562,8 @@ impl Voice {
 
     pub fn submit_text(&self, text: &str, projects: Vec<String>, callbacks: Callbacks) -> Result<(), String> {
         let text = text.trim();
-        if text.is_empty() || text.chars().count() > MAX_TEXT_CHARS {
-            return Err("Write between 1 and 20,000 characters.".into());
+        if text.is_empty() {
+            return Err("Write something first.".into());
         }
         let (seq, pending, context) = {
             let mut inner = self.lock();
@@ -1039,7 +1038,7 @@ mod tests {
         assert_eq!(view.transcript, "Ask Claude in Jharoka to fix it");
         assert_eq!(voice.pending(), Some(Intent::Run { project: "Jharoka".into(), prompt: "fix it".into() }));
         assert_eq!(seen.lock().unwrap().len(), 1);
-        for bad in ["", "   ", &"x".repeat(MAX_TEXT_CHARS + 1)] {
+        for bad in ["", "   "] {
             assert!(voice.submit_text(bad, names(), callbacks.clone()).is_err());
         }
         voice.lock().view.phase = Phase::Listening;

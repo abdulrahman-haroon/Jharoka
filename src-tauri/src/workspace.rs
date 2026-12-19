@@ -9,7 +9,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin};
 use std::sync::{Arc, Mutex};
 
-pub const MAX_PROMPT_CHARS: usize = 20_000;
 pub const MAX_RUNNING: usize = 4;
 const MAX_ITEMS: usize = 300;
 const MAX_TEXT_CHARS: usize = 20_000;
@@ -146,9 +145,9 @@ fn user_line(text: &str, images: &[Image]) -> String {
 
 fn shown_text(text: &str, images: &[Image]) -> String {
     match images.len() {
-        0 => cap(text, MAX_TEXT_CHARS),
-        1 => format!("{}\n[1 image attached]", cap(text, MAX_TEXT_CHARS)),
-        n => format!("{}\n[{n} images attached]", cap(text, MAX_TEXT_CHARS)),
+        0 => text.to_string(),
+        1 => format!("{text}\n[1 image attached]"),
+        n => format!("{text}\n[{n} images attached]"),
     }
 }
 
@@ -564,7 +563,7 @@ impl Tasks {
 
     pub fn start(&self, project: &str, folder: &Path, resume: Option<(&str, bool)>, model: Option<&str>, effort: Option<&str>, prompt: &str, images: &[Image], on_ask: OnAsk) -> Result<String, String> {
         let prompt = prompt.trim();
-        if prompt.is_empty() || prompt.chars().count() > MAX_PROMPT_CHARS {
+        if prompt.is_empty() {
             return Err("The task must be between 1 and 20,000 characters.".into());
         }
         let id = {
@@ -639,7 +638,7 @@ impl Tasks {
     /// Holds one message for a working task and sends it the moment the task is ready again.
     pub fn queue(&self, id: &str, message: &str) -> Result<(), String> {
         let message = message.trim();
-        if message.is_empty() || message.chars().count() > MAX_PROMPT_CHARS {
+        if message.is_empty() {
             return Err("The message must be between 1 and 20,000 characters.".into());
         }
         self.with(id, |e| {
@@ -653,7 +652,7 @@ impl Tasks {
 
     pub fn send(&self, id: &str, message: &str, images: &[Image]) -> Result<(), String> {
         let message = message.trim();
-        if message.is_empty() || message.chars().count() > MAX_PROMPT_CHARS {
+        if message.is_empty() {
             return Err("The message must be between 1 and 20,000 characters.".into());
         }
         let (line, stdin) = self.with(id, |e| {
