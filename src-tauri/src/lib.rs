@@ -917,13 +917,8 @@ fn open_follow_up(app: &AppHandle, seq: u64) {
         if !state.tts.wait_quiet(Duration::from_secs(20)) || state.voice.view().seq != seq || !state.voice.start_follow_up() {
             return;
         }
-        let keys = state.voice_keys.clone();
-        let stop: voice::Stop = Arc::new(move || {
-            let _ = keys.send(true);
-            let _ = keys.send(false);
-        });
         let focused = handle.get_webview_window("main").is_some_and(|w| w.is_focused().unwrap_or(false));
-        if state.voice.begin(true, focused, None, Some(stop)).is_ok() {
+        if state.voice.begin(true, focused, voice_live(&state), voice_auto_stop(&state)).is_ok() {
             show_voice_overlay(&handle);
         }
     });
@@ -995,24 +990,8 @@ fn spawn_voice_worker(app: AppHandle, keys: std::sync::mpsc::Receiver<bool>) {
                             state.tts.stop();
                             state.voice.key_pressed();
                             let focused = app.get_webview_window("main").is_some_and(|w| w.is_focused().unwrap_or(false));
-                            let small = state.speech.has_model("preview");
-                            let live: Option<voice::Live> = (small || state.speech.has_model("fast")).then(|| {
-                                let (speech, projects) = (state.speech.clone(), assistant::project_names(&state));
-                                Arc::new(move |samples: &[i16]| {
-                                    let text = speech.transcribe(if small { "preview" } else { "fast" }, samples, &projects).ok().map(|t| intent::clean_transcript(&t));
-                                    if !small {
-                                        std::thread::sleep(Duration::from_millis(600));
-                                    }
-                                    text
-                                }) as voice::Live
-                            });
-                            let stop: Option<voice::Stop> = (toggle && state.settings.lock().is_ok_and(|s| s.voice.auto_end)).then(|| {
-                                let keys = state.voice_keys.clone();
-                                Arc::new(move || {
-                                    let _ = keys.send(true);
-                                    let _ = keys.send(false);
-                                }) as voice::Stop
-                            });
+                            let live = voice_live(&state);
+                            let stop = if toggle { voice_auto_stop(&state) } else { None };
                             let _ = state.voice.begin(toggle, focused, live, stop);
                             show_voice_overlay(&app);
                         }
@@ -1142,6 +1121,32 @@ fn notify_task_waiting(app: &AppHandle, project: &str, pending: &workspace::Pend
     }
 }
 
+/// The live preview of the words heard so far, or nothing when no speech model is installed.
+fn voice_live(state: &AppState) -> Option<voice::Live> {
+    let small = state.speech.has_model("preview");
+    (small || state.speech.has_model("fast")).then(|| {
+        let (speech, projects) = (state.speech.clone(), assistant::project_names(state));
+        Arc::new(move |samples: &[i16]| {
+            let text = speech.transcribe(if small { "preview" } else { "fast" }, samples, &projects).ok().map(|t| intent::clean_transcript(&t));
+            if !small {
+                std::thread::sleep(Duration::from_millis(600));
+            }
+            text
+        }) as voice::Live
+    })
+}
+
+/// Ends a recording by itself after a pause, only when the owner turned that on.
+fn voice_auto_stop(state: &AppState) -> Option<voice::Stop> {
+    state.settings.lock().is_ok_and(|s| s.voice.auto_end).then(|| {
+        let keys = state.voice_keys.clone();
+        Arc::new(move || {
+            let _ = keys.send(true);
+            let _ = keys.send(false);
+        }) as voice::Stop
+    })
+}
+
 /// After the "needs your OK" line has been spoken, the microphone opens once for "allow" or "deny".
 pub(crate) fn open_answer(app: &AppHandle, needs_speech: bool) {
     let handle = app.clone();
@@ -1155,13 +1160,8 @@ pub(crate) fn open_answer(app: &AppHandle, needs_speech: bool) {
         if !state.tts.wait_quiet(Duration::from_secs(20)) || !assistant::still_asked(&handle, needs_speech) || !state.voice.arm_answer() {
             return;
         }
-        let keys = state.voice_keys.clone();
-        let stop: voice::Stop = Arc::new(move || {
-            let _ = keys.send(true);
-            let _ = keys.send(false);
-        });
         let focused = handle.get_webview_window("main").is_some_and(|w| w.is_focused().unwrap_or(false));
-        if state.voice.begin(true, focused, None, Some(stop)).is_ok() {
+        if state.voice.begin(true, focused, voice_live(&state), voice_auto_stop(&state)).is_ok() {
             show_voice_overlay(&handle);
         }
     });

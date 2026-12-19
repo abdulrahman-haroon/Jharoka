@@ -151,7 +151,7 @@ export default function VoiceOverlay() {
           </header>
           <div className="vcard-body">
             {view.question && <p className="vcard-line">{view.question}</p>}
-            <p className={view.partial ? "vcard-quote" : "vcard-dim"}>{view.partial ? `“${view.partial}”` : view.question ? "Say your answer. I stop when you pause, or click Done." : "Go ahead, I'm listening. Click Done when you have finished."}</p>
+            <p className={view.partial ? "vcard-quote" : "vcard-dim"}>{view.partial ? `“${view.partial}”` : view.question ? "Say your answer, then click Done." : "Go ahead, I'm listening. Click Done when you have finished."}</p>
             {error && <p className="vcard-err" role="alert">{error}</p>}
           </div>
           <footer className="vcard-foot">

@@ -293,10 +293,9 @@ impl Voice {
     }
 
     fn stop_on_silence(&self, seq: u64, stop: Stop) {
-        let answering = self.lock().saved.is_some();
         let shared = self.clone();
         std::thread::spawn(move || {
-            let mut endpoint = if answering { audio::Endpointer::answering() } else { audio::Endpointer::default() };
+            let mut endpoint = audio::Endpointer::default();
             loop {
                 std::thread::sleep(SILENCE_STEP);
                 let level = {

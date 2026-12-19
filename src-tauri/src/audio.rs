@@ -144,7 +144,6 @@ pub fn to_speech_samples(input: &[f32], rate: u32, channels: u16) -> Vec<i16> {
 }
 
 const ENDS_AFTER_SPEECH: Duration = Duration::from_millis(3000);
-const ANSWER_PAUSE_MS: u64 = 1200;
 const ENDS_WITHOUT_SPEECH: Duration = Duration::from_secs(6);
 const MIN_SPEECH_LEVEL: f32 = 0.02;
 const MIN_KEEP_LEVEL: f32 = 0.012;
@@ -162,14 +161,9 @@ pub struct Endpointer {
     loudest: f32,
     heard: bool,
     quiet: Duration,
-    pause_ms: u64,
 }
 
 impl Endpointer {
-    /// For a short answer to a question: the turn ends after a brief pause.
-    pub fn answering() -> Endpointer {
-        Endpointer { pause_ms: ANSWER_PAUSE_MS, ..Endpointer::default() }
-    }
 
     pub fn feed(&mut self, level: f32, step: Duration) -> bool {
         self.elapsed += step;
@@ -184,7 +178,7 @@ impl Endpointer {
         } else {
             self.quiet += step;
         }
-        if self.heard { self.quiet >= if self.pause_ms == 0 { ENDS_AFTER_SPEECH } else { Duration::from_millis(self.pause_ms) } } else { self.elapsed >= ENDS_WITHOUT_SPEECH }
+        if self.heard { self.quiet >= ENDS_AFTER_SPEECH } else { self.elapsed >= ENDS_WITHOUT_SPEECH }
     }
 }
 
@@ -296,15 +290,6 @@ mod endpoint_tests {
         levels.extend(vec![0.3; 10]);
         levels.extend(vec![0.01; 40]);
         assert_eq!(run(&levels), Some(5 + 10 + 29));
-    }
-
-    #[test]
-    fn an_answer_ends_after_a_short_pause() {
-        let mut levels = vec![0.01; 5];
-        levels.extend(vec![0.3; 6]);
-        levels.extend(vec![0.01; 30]);
-        let mut e = Endpointer::answering();
-        assert_eq!(levels.iter().position(|l| e.feed(*l, Duration::from_millis(100))), Some(5 + 6 + 11));
     }
 
     #[test]
