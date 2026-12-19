@@ -1229,6 +1229,7 @@ pub fn spawn_claude_task(dir: &Path, resume: Option<(&str, bool)>, model: Option
         }
         cmd.args(["--effort", effort]);
     }
+    cmd.env("JHAROKA_TASK", "1");
     for folder in extra.iter().filter(|f| f.is_dir() && f.as_path() != dir) {
         cmd.arg("--add-dir").arg(folder);
     }

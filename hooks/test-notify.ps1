@@ -78,6 +78,13 @@ try {
     $ev = Get-Content (Join-Path $data 'events.jsonl') | Select-Object -Last 1 | ConvertFrom-Json
     Assert 'session start: recorded, nothing printed' (-not $out -and $ev.event -eq 'SessionStart' -and $ev.session_id -eq 's2') "$out $($ev | ConvertTo-Json -Compress)"
 
+    $before = (Get-Content (Join-Path $data 'events.jsonl')).Count
+    $env:JHAROKA_TASK = '1'
+    $out = '{"hook_event_name":"PermissionRequest","session_id":"s3","cwd":"C:\\code\\demo","tool_name":"Bash","tool_input":{"command":"ls"}}' | powershell -NoProfile -ExecutionPolicy Bypass -File $script
+    Remove-Item Env:\JHAROKA_TASK
+    $after = (Get-Content (Join-Path $data 'events.jsonl')).Count
+    Assert 'a chat started inside the app: nothing recorded, nothing printed' (-not $out -and $before -eq $after) "$out $before $after"
+
     $left = @(Get-ChildItem (Join-Path $data 'decisions')).Count
     Assert 'no leftover answer files' ($left -eq 0) "$left left"
 } finally {
