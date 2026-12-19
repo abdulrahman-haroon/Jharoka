@@ -155,12 +155,28 @@ fn clone_by_voice(app: &AppHandle, state: &AppState, repo: &str) -> Result<Strin
     Ok(format!("Cloned {name}."))
 }
 
-fn launch(state: &AppState, tool: &str, project: Option<&str>) -> Result<String, String> {
+fn project_or_context(state: &AppState, project: Option<&str>) -> Result<String, String> {
     let now = jiff::Timestamp::now();
-    let name = match project {
-        Some(p) => p.to_string(),
-        None => state.memory.lock().map_err(|e| e.to_string())?.last(now).map(|r| r.project.clone()).or_else(|| state.voice.screen_project()).ok_or("Tell me which project, for example “open it in VS Code” right after a chat finishes, or say its name.")?,
-    };
+    match project {
+        Some(p) => Ok(p.to_string()),
+        None => state.memory.lock().map_err(|e| e.to_string())?.last(now).map(|r| r.project.clone()).or_else(|| state.voice.screen_project()).ok_or("Tell me which project, for example “open it in VS Code” right after a chat finishes, or say its name.".into()),
+    }
+}
+
+fn explore(state: &AppState, what: &str, project: Option<&str>, query: &str) -> Result<String, String> {
+    let name = project_or_context(state, project)?;
+    let folder = folder_of(state, &name).ok_or_else(|| format!("I don't know where {name} is."))?;
+    match what {
+        "about" => Ok(crate::explore::about(&name, &project_root(state, &name)?)),
+        "commits" => crate::explore::commits(&folder),
+        "branch" => crate::explore::branch(&folder),
+        "find" => Ok(crate::explore::files(&project_root(state, &name)?, query)),
+        _ => Err("I can't look that up yet.".into()),
+    }
+}
+
+fn launch(state: &AppState, tool: &str, project: Option<&str>) -> Result<String, String> {
+    let name = project_or_context(state, project)?;
     let folder = folder_of(state, &name).ok_or_else(|| format!("I don't know where {name} is."))?;
     match tool {
         "vscode" => actions::open_folder_in_vscode(&folder).map(|_| format!("Opened {name} in VS Code.")),
@@ -256,6 +272,7 @@ pub fn run_intent(app: &AppHandle, intent: Intent) -> Result<String, String> {
         Intent::Status => Ok(status_text(&state)),
         Intent::Recall { what, project } => recall(app, &state, &what, project.as_deref()),
         Intent::Launch { tool, project } => launch(&state, &tool, project.as_deref()),
+        Intent::Explore { what, project, query } => explore(&state, &what, project.as_deref(), &query),
         Intent::Unknown { .. } | Intent::Confirm | Intent::Cancel => Err("That isn't something I can do yet.".into()),
     }
 }
@@ -691,6 +708,7 @@ mod tests {
                 Intent::Status => ("status", None),
                 Intent::Recall { project, .. } => ("recall", project.as_deref()),
                 Intent::Launch { project, .. } => ("launch", project.as_deref()),
+                Intent::Explore { project, .. } => ("explore", project.as_deref()),
                 Intent::Confirm => ("confirm", None),
                 Intent::Cancel => ("cancel", None),
                 Intent::Unknown { .. } => ("unknown", None),

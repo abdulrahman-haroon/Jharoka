@@ -177,7 +177,7 @@ pub fn needs_confirmation(intent: &Intent) -> bool {
     match intent {
         Intent::Run { .. } | Intent::Clone { .. } | Intent::Stop { .. } | Intent::Compare { .. } => true,
         Intent::Unknown { text } => !text.is_empty(),
-        Intent::Open { .. } | Intent::Status | Intent::Recall { .. } | Intent::Launch { .. } | Intent::Confirm | Intent::Cancel => false,
+        Intent::Open { .. } | Intent::Status | Intent::Recall { .. } | Intent::Launch { .. } | Intent::Explore { .. } | Intent::Confirm | Intent::Cancel => false,
     }
 }
 
@@ -200,7 +200,7 @@ pub fn plan(intent: &Intent, pending: Option<&Intent>) -> Step {
     match intent {
         Intent::Confirm => pending.map_or(Step::Show, |p| Step::Execute(p.clone())),
         Intent::Cancel => if pending.is_some() { Step::Dismiss } else { Step::Show },
-        Intent::Open { .. } | Intent::Status | Intent::Recall { .. } | Intent::Launch { .. } => Step::Execute(intent.clone()),
+        Intent::Open { .. } | Intent::Status | Intent::Recall { .. } | Intent::Launch { .. } | Intent::Explore { .. } => Step::Execute(intent.clone()),
         _ => Step::Show,
     }
 }

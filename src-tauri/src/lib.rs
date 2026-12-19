@@ -10,6 +10,7 @@ mod context;
 mod copilot;
 mod download;
 mod events;
+mod explore;
 mod folders;
 mod github;
 mod hooks;

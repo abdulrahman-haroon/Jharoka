@@ -22,6 +22,7 @@ pub enum Intent {
     Status,
     Recall { what: String, project: Option<String> },
     Launch { tool: String, project: Option<String> },
+    Explore { what: String, project: Option<String>, query: String },
     Unknown { text: String },
 }
 
@@ -142,6 +143,42 @@ fn recall(ws: &[Word], whole: &str, project_names: &[String]) -> Option<Intent> 
     Some(Intent::Recall { what: what.into(), project })
 }
 
+const QUERY_FILLER: [&str; 17] = ["the", "a", "an", "file", "files", "folder", "called", "named", "for", "my", "in", "inside", "of", "project", "is", "where", "wheres"];
+
+fn explore(ws: &[Word], whole: &str, project_names: &[String]) -> Option<Intent> {
+    let first = ws.first().map(|w| w.key.as_str()).unwrap_or_default();
+    let has = |k: &str| ws.iter().any(|w| w.key == k);
+    let last = ws.last().map(|w| w.key.as_str()).unwrap_or_default();
+    let (what, query_from) = if (whole.starts_with("what is") && has("about")) || whole.starts_with("tell me about") || (whole.starts_with("what does") && last == "do") || (matches!(first, "describe" | "summarize" | "explain") && ws.len() > 1 && ws.len() <= 6) {
+        ("about", None)
+    } else if whole.contains("last commit") || whole.contains("latest commit") || whole.contains("recent commits") || whole.contains("what did i commit") {
+        ("commits", None)
+    } else if whole.starts_with("what branch") || whole.starts_with("which branch") || whole.contains("branch am i on") || whole.contains("branch is it on") {
+        ("branch", None)
+    } else if whole.starts_with("where is") || whole.starts_with("wheres") || whole.starts_with("locate") || (first == "find" && (has("file") || has("files") || has("folder"))) {
+        ("find", Some(1))
+    } else {
+        return None;
+    };
+    let text = words_text(ws);
+    let (project, span) = match crate::names::find_in_sentence(&text, project_names) {
+        (crate::names::Match::Sure(i), span) => (Some(project_names[i].clone()), span),
+        _ => (None, None),
+    };
+    let query = query_from.map_or(String::new(), |from| {
+        ws.iter()
+            .enumerate()
+            .filter(|(i, w)| *i >= from && span.is_none_or(|(a, b)| *i < a || *i >= b) && !QUERY_FILLER.contains(&w.key.as_str()))
+            .map(|(_, w)| w.shown.as_str())
+            .collect::<Vec<_>>()
+            .join(" ")
+    });
+    if what == "find" && query.is_empty() {
+        return None;
+    }
+    Some(Intent::Explore { what: what.into(), project, query })
+}
+
 fn words_text(ws: &[Word]) -> String {
     ws.iter().map(|w| w.shown.as_str()).collect::<Vec<_>>().join(" ")
 }
@@ -237,7 +274,7 @@ pub fn parse(transcript: &str, project_names: &[String]) -> Intent {
         return Intent::Cancel;
     }
     let lead = strip_leading(&ws, &["please", "can", "could", "you"]);
-    if let Some(found) = launch(&ws[lead..], &whole, project_names).or_else(|| recall(&ws[lead..], &whole, project_names)) {
+    if let Some(found) = launch(&ws[lead..], &whole, project_names).or_else(|| recall(&ws[lead..], &whole, project_names)).or_else(|| explore(&ws[lead..], &whole, project_names)) {
         return found;
     }
     if ws.get(lead).is_some_and(|w| w.key == "clone") {
@@ -436,5 +473,18 @@ mod tests {
         assert_eq!(distance("kitten", "sitting"), 3);
         assert_eq!(distance("", "abc"), 3);
         assert_eq!(distance("same", "same"), 0);
+    }
+
+    #[test]
+    fn questions_about_a_project_are_explored_not_run() {
+        let ex = |what: &str, project: Option<&str>, query: &str| Intent::Explore { what: what.into(), project: project.map(String::from), query: query.into() };
+        assert_eq!(parse("what is api server about", &names()), ex("about", Some("api-server"), ""));
+        assert_eq!(parse("tell me about agent pulse", &names()), ex("about", Some("AgentPulse"), ""));
+        assert_eq!(parse("what was the last commit in api server", &names()), ex("commits", Some("api-server"), ""));
+        assert_eq!(parse("which branch is api server on", &names()), ex("branch", Some("api-server"), ""));
+        assert_eq!(parse("where is the login file in api server", &names()), ex("find", Some("api-server"), "login"));
+        assert_eq!(parse("find the settings file", &names()), ex("find", None, "settings"));
+        assert!(matches!(parse("find the bug in api server", &names()), Intent::Run { .. } | Intent::Unknown { .. }));
+        assert_eq!(parse("whats running", &names()), Intent::Status);
     }
 }
