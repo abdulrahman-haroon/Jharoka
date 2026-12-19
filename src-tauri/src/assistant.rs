@@ -220,10 +220,15 @@ fn recall(app: &AppHandle, state: &AppState, what: &str, project: Option<&str>) 
     }
 }
 
+fn sync_screen(state: &AppState) {
+    state.voice.set_screen(state.pics.lock().is_ok_and(|p| p.iter().any(|x| x.kind == "screen")));
+}
+
 pub fn clear_pics(state: &AppState) {
     if let Ok(mut p) = state.pics.lock() {
         p.clear();
     }
+    sync_screen(state);
 }
 
 fn pic_infos(state: &AppState) -> Vec<crate::images::PicInfo> {
@@ -241,6 +246,7 @@ fn add_pic(state: &AppState, pic: crate::images::Pic) -> Result<Vec<crate::image
         }
         pics.push(pic);
     }
+    sync_screen(state);
     Ok(pic_infos(state))
 }
 
@@ -307,6 +313,7 @@ pub fn voice_detach(state: TauriState<'_, AppState>, index: usize) -> Vec<crate:
             p.remove(index);
         }
     }
+    sync_screen(&state);
     pic_infos(&state)
 }
 
@@ -325,6 +332,7 @@ pub fn run_intent(app: &AppHandle, intent: Intent) -> Result<String, String> {
             let preferred = state.voice.take_chosen(&project);
             let candidates = session_candidates(&state, &project, preferred.as_deref().and_then(|p| p.strip_prefix("session:")));
             let pics: Vec<crate::images::Pic> = state.pics.lock().map(|mut p| std::mem::take(&mut *p)).unwrap_or_default();
+            sync_screen(&state);
             let images: Vec<Image> = pics.iter().map(|p| p.image.clone()).collect();
             let outcome = match pick_session(&project, &state.tasks.list(), &candidates, &prompt, preferred.as_deref()) {
                 Target::Task(id) => state.tasks.send(&id, &prompt, &images).map(|_| format!("Sent to the open chat in {project}.")),
@@ -344,6 +352,7 @@ pub fn run_intent(app: &AppHandle, intent: Intent) -> Result<String, String> {
                 if let Ok(mut p) = state.pics.lock() {
                     *p = pics;
                 }
+                sync_screen(&state);
             }
             let outcome = outcome?;
             if background {
@@ -631,7 +640,8 @@ fn smart_context(app: &AppHandle) -> crate::smart::Ctx {
             }
         }
     }
-    crate::smart::Ctx { screen: state.voice.screen_project(), last_result, recent }
+    let attached = state.pics.lock().map(|p| p.iter().map(|x| x.name.clone()).collect()).unwrap_or_default();
+    crate::smart::Ctx { screen: state.voice.screen_project(), last_result, recent, attached }
 }
 
 const CHAT_WINDOW_DAYS: f32 = 14.0;
@@ -724,7 +734,18 @@ pub fn callbacks(app: &AppHandle) -> Callbacks {
     let answerer = app.clone();
     let picker = app.clone();
     Callbacks {
-        refine: Arc::new(move |text, names| crate::smart::interpret(&refiner, text, names, &smart_context(&refiner))),
+        refine: Arc::new(move |text, names| {
+            if let Some(whole) = crate::intent::screen_request(text) {
+                let state = refiner.state::<AppState>();
+                let has_screen = state.pics.lock().is_ok_and(|p| p.iter().any(|x| x.kind == "screen"));
+                if !has_screen {
+                    if let Err(e) = capture_pic(&refiner, whole).and_then(|pic| add_pic(&state, pic)) {
+                        return Some(Intent::Say { text: format!("I couldn't look at your screen, so I haven't done anything. {e}") });
+                    }
+                }
+            }
+            crate::smart::interpret(&refiner, text, names, &smart_context(&refiner))
+        }),
         execute: Arc::new(move |intent| {
             let app = executor.clone();
             std::thread::spawn(move || {

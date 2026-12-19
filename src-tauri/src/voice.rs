@@ -106,6 +106,8 @@ struct Inner {
     pending: Option<Intent>,
     view: View,
     context: Context,
+    /// A screenshot waits to be sent, so the task is never started without a confirm.
+    screen: bool,
 }
 
 #[derive(Clone, Default)]
@@ -278,7 +280,7 @@ fn settled(seq: u64, outcome: Result<String, String>, projects: &[String], took_
 
 impl Default for Voice {
     fn default() -> Self {
-        Voice(Arc::new(Mutex::new(Inner { chosen: None, follow_ups: 0, saved: None, recorder: None, since: None, pending: None, view: blank(0), context: Context { hold: HOLD, ..Context::default() } })))
+        Voice(Arc::new(Mutex::new(Inner { chosen: None, follow_ups: 0, saved: None, recorder: None, since: None, pending: None, view: blank(0), context: Context { hold: HOLD, ..Context::default() }, screen: false })))
     }
 }
 
@@ -499,7 +501,7 @@ impl Voice {
                 }
             }
         }
-        if context.auto && !asking && step == Step::Show && view.phase == Phase::Ready && !view.dictate {
+        if context.auto && !self.lock().screen && !asking && step == Step::Show && view.phase == Phase::Ready && !view.dictate {
             let task = match &view.intent {
                 Some(Intent::Run { project, prompt }) => Some((project.clone(), prompt.clone())),
                 Some(Intent::Unknown { text }) if !view.suggest.is_empty() && !text.is_empty() => Some((view.suggest.clone(), text.clone())),
@@ -618,6 +620,10 @@ impl Voice {
         let mut inner = self.lock();
         inner.context.project = project;
         inner.context.local = local;
+    }
+
+    pub fn set_screen(&self, on: bool) {
+        self.lock().screen = on;
     }
 
     pub fn set_auto_start(&self, on: bool) {
