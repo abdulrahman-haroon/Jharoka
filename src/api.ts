@@ -379,7 +379,7 @@ export type Attachment = { name: string; data: string };
 export const taskStart = (project: string, prompt: string, resume: string | null, images: Attachment[] = [], model: string | null = null, effort: string | null = null) => invoke<string>("task_start", { project, prompt, resume, images, model, effort });
 export const taskSetModel = (id: string, model: string) => invoke("task_set_model", { id, model });
 export type ProjectFolder = { name: string; path: string };
-export type Project = { name: string; path: string; source: "added" | "recent" | "found"; group: string };
+export type Project = { name: string; path: string; source: "added" | "recent" | "found"; group: string; last: number };
 export type Groups = { labels: Record<string, string>; moves: Record<string, string> };
 export type Nav = { page: string; project: string; prompt: string; task: string; session: string };
 export const projectGroups = () => invoke<Groups>("project_groups");

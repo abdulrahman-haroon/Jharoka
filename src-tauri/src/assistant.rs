@@ -24,13 +24,15 @@ pub struct Project {
     pub path: String,
     pub source: &'static str,
     pub group: String,
+    /// When a chat last ran in this project (any agent), in milliseconds; 0 when unknown.
+    pub last: i64,
 }
 
 pub fn merge_projects(added: Vec<folders::Folder>, recent: Vec<(String, String)>, found: Vec<folders::Folder>) -> Vec<Project> {
     let mut out: Vec<Project> = Vec::new();
     let mut take = |name: String, path: String, source: &'static str| {
         if !out.iter().any(|p| p.name == name) {
-            out.push(Project { name, path, source, group: String::new() });
+            out.push(Project { name, path, source, group: String::new(), last: 0 });
         }
     };
     for f in added {
@@ -963,8 +965,6 @@ pub fn voice_follow(app: AppHandle, state: TauriState<'_, AppState>) -> Option<F
     follow.filter(|_| !main_in_front)
 }
 
-#[tauri::command]
-pub fn voice_follow_decide(state: TauriState<'_, AppState>, request_id: String, allow: bool) -> Result<(), String> {
 /// Opens the followed chat in the app.
 #[tauri::command]
 pub fn voice_follow_open(app: AppHandle, state: TauriState<'_, AppState>) -> Result<(), String> {
@@ -975,6 +975,8 @@ pub fn voice_follow_open(app: AppHandle, state: TauriState<'_, AppState>) -> Res
     Ok(())
 }
 
+#[tauri::command]
+pub fn voice_follow_decide(state: TauriState<'_, AppState>, request_id: String, allow: bool) -> Result<(), String> {
     let task = follow_of(&state).ok_or("Nothing is being followed.")?;
     state.tasks.decide(&task.task, &request_id, allow)?;
     state.voice.cancel_answer();
@@ -1064,7 +1066,16 @@ pub fn take_nav(state: TauriState<'_, AppState>) -> Option<Nav> {
 pub async fn workspace_projects(app: AppHandle) -> Result<Vec<Project>, String> {
     blocking(app, |state| {
         let groups = crate::groups::load(&state.groups_path);
-        Ok(known_projects(state).into_iter().map(|p| Project { group: crate::groups::group_of(&groups, &p.name, Path::new(&p.path)), ..p }).collect())
+        let mut latest: HashMap<String, i64> = HashMap::new();
+        if let Ok(cache) = state.cache.lock() {
+            for meta in cache.meta().values().filter(|m| !m.cwd.is_empty()) {
+                if let Some(ts) = meta.last_ts {
+                    let slot = latest.entry(logs::project_name(&meta.cwd)).or_insert(0);
+                    *slot = (*slot).max(ts.as_millisecond());
+                }
+            }
+        }
+        Ok(known_projects(state).into_iter().map(|p| Project { group: crate::groups::group_of(&groups, &p.name, Path::new(&p.path)), last: latest.get(&p.name).copied().unwrap_or(0), ..p }).collect())
     })
     .await
 }
