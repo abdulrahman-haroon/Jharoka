@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-voice-detach"
+description = "Enables the voice_detach command without any pre-configured scope."
+commands.allow = ["voice_detach"]
+
+[[permission]]
+identifier = "deny-voice-detach"
+description = "Denies the voice_detach command without any pre-configured scope."
+commands.deny = ["voice_detach"]

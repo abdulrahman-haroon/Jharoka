@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-voice-pics"
+description = "Enables the voice_pics command without any pre-configured scope."
+commands.allow = ["voice_pics"]
+
+[[permission]]
+identifier = "deny-voice-pics"
+description = "Denies the voice_pics command without any pre-configured scope."
+commands.deny = ["voice_pics"]

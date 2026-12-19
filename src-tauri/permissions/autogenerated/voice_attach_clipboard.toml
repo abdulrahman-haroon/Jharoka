@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-voice-attach-clipboard"
+description = "Enables the voice_attach_clipboard command without any pre-configured scope."
+commands.allow = ["voice_attach_clipboard"]
+
+[[permission]]
+identifier = "deny-voice-attach-clipboard"
+description = "Denies the voice_attach_clipboard command without any pre-configured scope."
+commands.deny = ["voice_attach_clipboard"]

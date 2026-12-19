@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-voice-compose"
+description = "Enables the voice_compose command without any pre-configured scope."
+commands.allow = ["voice_compose"]
+
+[[permission]]
+identifier = "deny-voice-compose"
+description = "Denies the voice_compose command without any pre-configured scope."
+commands.deny = ["voice_compose"]

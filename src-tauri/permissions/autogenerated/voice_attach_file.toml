@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-voice-attach-file"
+description = "Enables the voice_attach_file command without any pre-configured scope."
+commands.allow = ["voice_attach_file"]
+
+[[permission]]
+identifier = "deny-voice-attach-file"
+description = "Denies the voice_attach_file command without any pre-configured scope."
+commands.deny = ["voice_attach_file"]
