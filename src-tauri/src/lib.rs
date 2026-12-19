@@ -1093,6 +1093,44 @@ fn voice_context(state: TauriState<'_, AppState>, project: Option<String>, local
 }
 
 #[tauri::command]
+fn voice_compose(state: TauriState<'_, AppState>, on: bool) {
+    state.voice.set_compose(on);
+}
+
+#[tauri::command]
+fn voice_sticky(state: TauriState<'_, AppState>, on: bool) {
+    state.voice.set_sticky(on);
+}
+
+#[derive(serde::Serialize)]
+struct VoiceSession {
+    project: String,
+    minutes: i64,
+}
+
+/// The project a spoken conversation would continue in, if one finished lately.
+#[tauri::command]
+fn voice_session(state: TauriState<'_, AppState>) -> Option<VoiceSession> {
+    let now = Timestamp::now();
+    state.memory.lock().ok().and_then(|m| m.last(now).map(|r| VoiceSession { project: r.project.clone(), minutes: now.duration_since(r.at).as_secs() / 60 }))
+}
+
+/// Starts over: forgets the picture list, what was said and what finished, and stops speaking.
+#[tauri::command]
+fn voice_new_session(app: AppHandle) {
+    if let Some(state) = app.try_state::<AppState>() {
+        state.voice.cancel();
+        state.voice.set_recent(None);
+        state.tts.stop();
+        assistant::clear_pics(&state);
+        smart::forget();
+        if let Ok(mut m) = state.memory.lock() {
+            m.clear();
+        }
+    }
+}
+
+#[tauri::command]
 fn voice_dictation(state: TauriState<'_, AppState>, on: bool) {
     state.voice.set_dictation(on);
 }
@@ -1102,7 +1140,6 @@ fn voice_clear(app: AppHandle) {
     if let Some(state) = app.try_state::<AppState>() {
         state.voice.cancel();
         state.tts.stop();
-        assistant::clear_pics(&state);
     }
 }
 
@@ -2452,6 +2489,11 @@ pub fn run() {
             voice_context,
             voice_dictation,
             voice_clear,
+            voice_compose,
+            voice_sticky,
+            voice_session,
+            voice_new_session,
+            assistant::voice_pic_preview,
             assistant::voice_pics,
             assistant::voice_attach,
             assistant::voice_attach_clipboard,

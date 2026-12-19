@@ -121,6 +121,10 @@ struct Context {
     auto: bool,
     hold: Duration,
     recent: Option<String>,
+    /// The open voice card is a running conversation: words naming no project continue the last one.
+    sticky: bool,
+    /// The words are for the message box on the voice card, not a command.
+    compose: bool,
     /// Jharoka's own window had the keyboard when the key went down.
     focused: bool,
 }
@@ -457,14 +461,14 @@ impl Voice {
             }
         }
         let earlier_suggestion = self.lock().view.suggest.clone();
-        let refine: Refine = if context.dictate && context.focused { Arc::new(|_, _| None) } else { callbacks.refine.clone() };
+        let refine: Refine = if (context.dictate && context.focused) || context.compose { Arc::new(|_, _| None) } else { callbacks.refine.clone() };
         let (mut view, mut step) = settled(seq, outcome, projects, started.elapsed().as_millis() as u64, &refine, pending);
         if matches!(view.intent, Some(Intent::Unknown { .. })) && view.phase == Phase::Ready {
             let text = match &view.intent {
                 Some(Intent::Unknown { text }) => text.clone(),
                 _ => String::new(),
             };
-            if context.dictate && context.focused {
+            if (context.dictate && context.focused) || context.compose {
                 view = View { dictate: true, confirm: false, choices: Vec::new(), ..view };
             } else if let (crate::names::Match::Maybe(close), _) = crate::names::find_in_sentence(&text, projects) {
                 let mut ordered: Vec<String> = close.iter().map(|i| projects[*i].clone()).collect();
@@ -472,7 +476,7 @@ impl Voice {
                 ordered.extend(rest);
                 view.suggest = ordered[0].clone();
                 view.choices = ordered;
-            } else if let Some(project) = context.recent.as_ref().filter(|p| projects.contains(p) && crate::context::refers_back(&text)) {
+            } else if let Some(project) = context.recent.as_ref().filter(|p| projects.contains(p) && (context.sticky || crate::context::refers_back(&text))) {
                 view.suggest = project.clone();
             } else if let Some(project) = context.project.as_ref().filter(|p| projects.contains(p)) {
                 view.suggest = project.clone();
@@ -696,6 +700,14 @@ impl Voice {
         self.lock().context.recent = project;
     }
 
+    pub fn set_compose(&self, on: bool) {
+        self.lock().context.compose = on;
+    }
+
+    pub fn set_sticky(&self, on: bool) {
+        self.lock().context.sticky = on;
+    }
+
     pub fn set_dictation(&self, on: bool) {
         self.lock().context.dictate = on;
     }
@@ -800,6 +812,27 @@ mod tests {
         let context = other.lock().context.clone();
         other.complete(1, Ok("add dark mode to the settings page".into()), &names(), Instant::now(), &quiet_callbacks(), None, &context);
         assert_eq!(other.view().suggest, "web");
+    }
+
+    #[test]
+    fn an_open_conversation_continues_in_the_last_project_without_naming_it() {
+        let voice = Voice::default();
+        voice.set_context(Some("web".into()), false);
+        voice.set_recent(Some("Jharoka".into()));
+        voice.set_sticky(true);
+        let context = voice.lock().context.clone();
+        voice.complete(1, Ok("add dark mode to the settings page".into()), &names(), Instant::now(), &quiet_callbacks(), None, &context);
+        assert_eq!(voice.view().suggest, "Jharoka");
+    }
+
+    #[test]
+    fn words_for_the_message_box_are_never_routed() {
+        let voice = Voice::default();
+        voice.set_compose(true);
+        let context = voice.lock().context.clone();
+        voice.complete(1, Ok("and also mention the tests".into()), &names(), Instant::now(), &quiet_callbacks(), None, &context);
+        let view = voice.view();
+        assert!(view.dictate && !view.confirm && view.transcript == "and also mention the tests");
     }
 
     fn options() -> Vec<PickOption> {

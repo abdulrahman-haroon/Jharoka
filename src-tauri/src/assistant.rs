@@ -312,6 +312,30 @@ pub async fn voice_attach_screen(app: AppHandle, whole: bool) -> Result<Vec<crat
     blocking(app, move |state| add_pic(state, capture_pic(&handle, whole)?)).await
 }
 
+#[derive(Serialize)]
+pub struct PicPreview {
+    name: String,
+    kind: &'static str,
+    size: usize,
+    image: Option<String>,
+    text: Option<String>,
+}
+
+/// What a waiting file looks like: the picture itself, the start of a text file, or just its size.
+#[tauri::command]
+pub fn voice_pic_preview(state: TauriState<'_, AppState>, index: usize) -> Option<PicPreview> {
+    let pics = state.pics.lock().ok()?;
+    let p = pics.get(index)?;
+    let is_picture = p.image.media_type.starts_with("image/");
+    Some(PicPreview {
+        name: p.name.clone(),
+        kind: p.kind,
+        size: p.image.data.len() / 4 * 3 + p.text.as_ref().map_or(0, String::len),
+        image: is_picture.then(|| format!("data:{};base64,{}", p.image.media_type, p.image.data)),
+        text: p.text.as_ref().map(|t| t.chars().take(2000).collect()),
+    })
+}
+
 #[tauri::command]
 pub fn voice_detach(state: TauriState<'_, AppState>, index: usize) -> Vec<crate::images::PicInfo> {
     if let Ok(mut p) = state.pics.lock() {

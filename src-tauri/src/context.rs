@@ -34,6 +34,11 @@ impl Memory {
         self.last = Some(result);
     }
 
+    pub fn clear(&mut self) {
+        self.last = None;
+        self.by_project.clear();
+    }
+
     pub fn last(&self, now: Timestamp) -> Option<&Finished> {
         self.last.as_ref().filter(|r| now.duration_since(r.at) < FADE)
     }
