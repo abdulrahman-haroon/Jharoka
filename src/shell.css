@@ -845,7 +845,7 @@ html, body, #root { height: 100%; overflow: hidden; }
 .mp-chip { height: 26px; padding: 0 11px; border: 1px solid var(--sh-hair2); border-radius: 999px; background: transparent; color: var(--sh-t2); font: 600 12px/16px var(--sh-font); user-select: none; }
 .mp-chip:hover { background: var(--sh-hover); }
 .mp-chip-on, .mp-chip-on:hover { border-color: var(--sh-accent); background: color-mix(in srgb, var(--sh-accent) 14%, transparent); color: var(--sh-accent); }
-.mp-note { margin: 12px 2px 4px; font-size: 12px; line-height: 16px; color: var(--sh-t3); }
+.mp-pop .mp-note { margin: 0; padding: 14px 2px 4px; font-size: 12px; line-height: 16px; color: var(--sh-t3); }
 
 .ck-strip-btn { border: 0; padding: 0; background: transparent; color: var(--sh-t2); font: inherit; text-decoration: underline; text-decoration-color: var(--sh-hair2); text-underline-offset: 3px; }
 .ck-strip-btn:hover { color: var(--sh-accent); }
