@@ -10,7 +10,7 @@ import { VoicePics } from "../components/VoicePics";
 import { intentQuestion } from "../components/VoiceCard";
 import { busyText, clock, initials, isBusy, limitLabel, sameProject, taskActivity, taskTitle, taskTone, type ProjectInfo, type Tone } from "../features/projects";
 import { Level, MicButton, hotkeyLabel, type VoiceInfo } from "../features/voice";
-import { buckets, lastReply, layout, moonsOf, reviewKey, reviewQueue } from "../features/workspace";
+import { bigChats, buckets, lastReply, layout, moonsOf, reviewKey, reviewQueue } from "../features/workspace";
 import { useReviewed } from "../features/reviewed";
 import { ReviewPanel } from "../components/orbit/ReviewPanel";
 import { Moons, moonSummary } from "../components/orbit/Moons";
@@ -261,6 +261,7 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
     () => (w > 0 ? layout(buckets(projects, moons), { cx, cy, rIn, rOut: R, spacing: 128 }) : { placed: [], chips: [] }),
     [projects, moons, w, cx, cy, rIn, R],
   );
+  const heavy = useMemo(() => bigChats(moons), [moons]);
   const infoOf = new Map(projects.map((p) => [p.name, p]));
   const nodes = arranged.placed.flatMap((n) => {
     const p = infoOf.get(n.name);
@@ -326,6 +327,20 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
             </button>
           ))}
         </section>
+        {heavy.length > 0 && (
+          <section className="orbit-sec" aria-labelledby="orbit-heavy">
+            <h2 id="orbit-heavy" className="sh-cap">Getting expensive</h2>
+            {heavy.map((m) => (
+              <button key={m.id} type="button" className="orbit-run" onClick={() => (m.session ? onChat(m.project, m.session) : onProject(m.project))}>
+                <span className="sh-dot sh-need" aria-hidden="true" />
+                <span className="orbit-run-body">
+                  <span className="orbit-row-top"><span className="orbit-name">{m.project}</span><span className="sh-s sh-t3">{m.contextPct}% full</span></span>
+                  <span className="sh-s sh-t3 orbit-summary">Every turn re-reads all of it. A new chat with a summary costs less.</span>
+                </span>
+              </button>
+            ))}
+          </section>
+        )}
         <section className="orbit-sec orbit-try" aria-labelledby="orbit-try">
           <h2 id="orbit-try" className="sh-cap">Try saying</h2>
           {[

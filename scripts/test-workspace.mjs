@@ -1,5 +1,5 @@
 import assert from "node:assert";
-import { BIG_CONTEXT_PCT, buckets, layout, lastReply, moonsOf, queues, reviewKey, reviewQueue } from "../src/features/workspace.ts";
+import { BIG_CONTEXT_PCT, buckets, layout, bigChats, lastReply, moonsOf, queues, reviewKey, reviewQueue } from "../src/features/workspace.ts";
 
 const NOW = Date.parse("2026-06-15T12:00:00Z");
 const ago = (min) => new Date(NOW - min * 60000).toISOString();
@@ -45,6 +45,11 @@ const grown = { ...rq[2], items: [...rq[2].items, { kind: "agent", text: "More" 
 assert.equal(reviewQueue([grown], new Set([reviewKey(rq[2])])).length, 1);
 assert.equal(lastReply(rq[0]), "Final answer");
 assert.equal(lastReply(task({ items: [] })), "");
+
+const heavy = moonsOf([task({ id: "x", context_pct: 80, session_id: "sx" }), task({ id: "y", context_pct: 95, session_id: "sy" }), task({ id: "z", context_pct: 90, session_id: null }), task({ id: "w", context_pct: 10, session_id: "sw" })], [session({ id: "q", context_pct: 78 })], NOW);
+assert.deepEqual(bigChats(heavy).map((m) => m.id), ["task:y", "task:x", "session:q"]);
+assert.equal(bigChats(heavy, 1).length, 1);
+assert.deepEqual(bigChats([]), []);
 
 const frame = { cx: 400, cy: 300, rIn: 140, rOut: 230 };
 const dist = (p) => Math.hypot(p.x - frame.cx, p.y - frame.cy);

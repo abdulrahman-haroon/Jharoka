@@ -172,3 +172,10 @@ export function reviewQueue(tasks: AgentTask[], reviewed: ReadonlySet<string>): 
 export function lastReply(t: AgentTask): string {
   return [...t.items].reverse().find((i) => i.kind === "agent")?.text.trim() ?? "";
 }
+
+export function bigChats(moons: Moon[], limit = 3): Moon[] {
+  return moons
+    .filter((m) => m.big && m.session !== null)
+    .sort((a, b) => (b.contextPct ?? 0) - (a.contextPct ?? 0))
+    .slice(0, limit);
+}
