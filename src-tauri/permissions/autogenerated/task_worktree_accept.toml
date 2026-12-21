@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-task-worktree-accept"
+description = "Enables the task_worktree_accept command without any pre-configured scope."
+commands.allow = ["task_worktree_accept"]
+
+[[permission]]
+identifier = "deny-task-worktree-accept"
+description = "Denies the task_worktree_accept command without any pre-configured scope."
+commands.deny = ["task_worktree_accept"]

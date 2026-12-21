@@ -16,6 +16,7 @@ mod github;
 mod hooks;
 mod images;
 mod intent;
+mod isolation;
 mod library;
 mod limits;
 mod logs;
@@ -1233,9 +1234,49 @@ pub(crate) fn open_answer(app: &AppHandle, needs_speech: bool) {
 /// Starts a Claude Code task in a project's folder. The UI sends the project name and the task;
 /// the folder comes from our log index, never from the UI.
 #[tauri::command]
-async fn task_start(app: AppHandle, project: String, prompt: String, resume: Option<String>, model: Option<String>, effort: Option<String>, images: Vec<images::Attachment>) -> Result<String, String> {
+async fn task_start(app: AppHandle, project: String, prompt: String, resume: Option<String>, model: Option<String>, effort: Option<String>, images: Vec<images::Attachment>, isolate: Option<bool>) -> Result<String, String> {
     let handle = app.clone();
-    blocking(app, move |s| assistant::start_task(&handle, s, &project, &prompt, resume.as_deref().map(|r| (r, false)), model.as_deref().filter(|m| !m.is_empty()), effort.as_deref().filter(|e| !e.is_empty()), &images::check(images)?)).await
+    blocking(app, move |s| {
+        let (model, effort) = (model.as_deref().filter(|m| !m.is_empty()), effort.as_deref().filter(|e| !e.is_empty()));
+        if isolate == Some(true) {
+            if resume.is_some() {
+                return Err("An isolated copy can only be made for a new chat.".into());
+            }
+            return assistant::start_isolated_task(&handle, s, &project, &prompt, model, effort, &images::check(images)?);
+        }
+        assistant::start_task(&handle, s, &project, &prompt, resume.as_deref().map(|r| (r, false)), model, effort, &images::check(images)?)
+    })
+    .await
+}
+
+fn finished_copy(state: &AppState, id: &str) -> Result<(isolation::Worktree, String), String> {
+    let (copy, title, status) = state.tasks.copy_of(id)?;
+    if matches!(status, workspace::Status::Working | workspace::Status::Waiting) {
+        return Err("Wait until the task has finished, or stop it first.".into());
+    }
+    state.tasks.stop(id)?;
+    Ok((copy, title))
+}
+
+#[tauri::command]
+async fn task_worktree_accept(app: AppHandle, id: String) -> Result<String, String> {
+    blocking(app, move |s| {
+        let (copy, title) = finished_copy(s, &id)?;
+        let message = isolation::accept(&copy, &title)?;
+        s.tasks.forget(&id)?;
+        Ok(message)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn task_worktree_discard(app: AppHandle, id: String) -> Result<(), String> {
+    blocking(app, move |s| {
+        let (copy, _) = finished_copy(s, &id)?;
+        isolation::discard(&copy)?;
+        s.tasks.forget(&id)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -2521,6 +2562,8 @@ pub fn run() {
             task_set_model,
             task_stop,
             task_dismiss,
+            task_worktree_accept,
+            task_worktree_discard,
             voice_status,
             voice_install,
             voice_remove,

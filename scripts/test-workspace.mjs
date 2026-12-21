@@ -1,5 +1,5 @@
 import assert from "node:assert";
-import { BIG_CONTEXT_PCT, buckets, layout, bigChats, lastReply, moonsOf, queues, reviewKey, reviewQueue } from "../src/features/workspace.ts";
+import { BIG_CONTEXT_PCT, baseProject, buckets, layout, bigChats, lastReply, moonsOf, queues, reviewKey, reviewQueue } from "../src/features/workspace.ts";
 
 const NOW = Date.parse("2026-06-15T12:00:00Z");
 const ago = (min) => new Date(NOW - min * 60000).toISOString();
@@ -40,9 +40,12 @@ assert.equal(g.find((x) => x.key === "personal").quiet.length, 1);
 const done = (o) => task({ status: "idle", items: [{ kind: "you", text: "Go" }, { kind: "agent", text: "  First  " }, { kind: "tool", text: "Edit a" }, { kind: "agent", text: "  Final answer \n" }], ...o });
 const rq = [done({ id: "old", started: ago(90) }), done({ id: "new", started: ago(3) }), done({ id: "seen", started: ago(10) }), task({ id: "busy" }), task({ id: "quiet", status: "idle", items: [{ kind: "you", text: "Go" }] })];
 assert.deepEqual(reviewQueue(rq, new Set()).map((x) => x.id), ["new", "seen", "old"]);
+const stopped = (o) => done({ status: "stopped", ...o });
+assert.deepEqual(reviewQueue([stopped({ id: "plain" }), stopped({ id: "copy", worktree: { branch: "b" } })], new Set()).map((x) => x.id), ["copy"]);
 assert.deepEqual(reviewQueue(rq, new Set([reviewKey(rq[2])])).map((x) => x.id), ["new", "old"]);
 const grown = { ...rq[2], items: [...rq[2].items, { kind: "agent", text: "More" }] };
 assert.equal(reviewQueue([grown], new Set([reviewKey(rq[2])])).length, 1);
+assert.notEqual(reviewKey(done({ id: "same", started: ago(5) })), reviewKey(done({ id: "same", started: ago(500) })));
 assert.equal(lastReply(rq[0]), "Final answer");
 assert.equal(lastReply(task({ items: [] })), "");
 
@@ -50,6 +53,10 @@ const heavy = moonsOf([task({ id: "x", context_pct: 80, session_id: "sx" }), tas
 assert.deepEqual(bigChats(heavy).map((m) => m.id), ["task:y", "task:x", "session:q"]);
 assert.equal(bigChats(heavy, 1).length, 1);
 assert.deepEqual(bigChats([]), []);
+
+assert.equal(baseProject("shop-api-jharoka-0a1b2c3d-chat"), "shop-api");
+assert.equal(baseProject("shop-api"), "shop-api");
+assert.equal(baseProject("a-jharoka-xyz-chat"), "a-jharoka-xyz-chat");
 
 const frame = { cx: 400, cy: 300, rIn: 140, rOut: 230 };
 const dist = (p) => Math.hypot(p.x - frame.cx, p.y - frame.cy);

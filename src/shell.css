@@ -1000,3 +1000,8 @@ html, body, #root { height: 100%; overflow: hidden; }
 .orbit-review-actions { display: flex; align-items: center; gap: 8px; }
 .orbit-review-actions kbd { margin-left: 6px; padding: 0 5px; border: 1px solid var(--sh-hair2); border-radius: 4px; font: 600 10px/16px var(--sh-font); opacity: 0.75; }
 .orbit-review-actions .sh-pri kbd { border-color: currentColor; opacity: 0.9; }
+.orbit-review-tag { padding: 1px 8px; border: 1px solid var(--sh-hair2); border-radius: 999px; color: var(--sh-t2); font: 600 11px/16px var(--sh-font); }
+.orbit-review-explain, .orbit-review-note { margin: 0; }
+.orbit-review-note { color: var(--sh-danger); overflow-wrap: anywhere; }
+.orbit-review-danger { border-color: var(--sh-danger); color: var(--sh-danger); }
+.ck-new-check { flex-direction: row; align-items: center; gap: 8px; }

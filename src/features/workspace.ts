@@ -161,11 +161,11 @@ export function layout(groups: GroupBucket[], frame: Frame): Layout {
   return { placed, chips };
 }
 
-export const reviewKey = (t: AgentTask) => `${t.id}:${t.items.length}`;
+export const reviewKey = (t: AgentTask) => `${t.id}:${t.started}:${t.items.length}`;
 
 export function reviewQueue(tasks: AgentTask[], reviewed: ReadonlySet<string>): AgentTask[] {
   return tasks
-    .filter((t) => t.status === "idle" && t.items.some((i) => i.kind === "agent") && !reviewed.has(reviewKey(t)))
+    .filter((t) => (t.status === "idle" || (t.status === "stopped" && !!t.worktree)) && t.items.some((i) => i.kind === "agent") && !reviewed.has(reviewKey(t)))
     .sort((a, b) => Date.parse(b.started) - Date.parse(a.started));
 }
 
@@ -179,3 +179,5 @@ export function bigChats(moons: Moon[], limit = 3): Moon[] {
     .sort((a, b) => (b.contextPct ?? 0) - (a.contextPct ?? 0))
     .slice(0, limit);
 }
+
+export const baseProject = (name: string) => name.replace(/-jharoka-[0-9a-f]{8}-[a-z]+$/, "");

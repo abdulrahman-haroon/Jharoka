@@ -32,6 +32,8 @@ fn main() {
         "read_session",
         "read_session_thread",
         "session_images",
+        "task_worktree_accept",
+        "task_worktree_discard",
         "read_agent_thread",
         "last_reply",
         "search_conversations",

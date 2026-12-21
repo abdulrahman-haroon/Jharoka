@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { decidePermission, taskDecide, voiceClear, voiceConfirm, voicePick, voiceSubmitText, voiceAttach, voicePics, voiceSurface, type Pic, type AgentTask, type Approval, type Dashboard, type Session } from "../api";
+import { decidePermission, taskDecide, taskWorktreeAccept, taskWorktreeDiscard, voiceClear, voiceConfirm, voicePick, voiceSubmitText, voiceAttach, voicePics, voiceSurface, type Pic, type AgentTask, type Approval, type Dashboard, type Session } from "../api";
 import { ApprovalCard } from "../components/ApprovalCard";
 import { GroupTabs } from "../components/GroupTabs";
 import type { GroupInfo } from "../features/groups";
@@ -10,7 +10,7 @@ import { VoicePics } from "../components/VoicePics";
 import { intentQuestion } from "../components/VoiceCard";
 import { busyText, clock, initials, isBusy, limitLabel, sameProject, taskActivity, taskTitle, taskTone, type ProjectInfo, type Tone } from "../features/projects";
 import { Level, MicButton, hotkeyLabel, type VoiceInfo } from "../features/voice";
-import { bigChats, buckets, lastReply, layout, moonsOf, reviewKey, reviewQueue } from "../features/workspace";
+import { baseProject, bigChats, buckets, lastReply, layout, moonsOf, reviewKey, reviewQueue } from "../features/workspace";
 import { useReviewed } from "../features/reviewed";
 import { ReviewPanel } from "../components/orbit/ReviewPanel";
 import { Moons, moonSummary } from "../components/orbit/Moons";
@@ -172,10 +172,10 @@ function activity(tasks: AgentTask[], sessions: Session[]): Event[] {
     const at = Date.parse(s.state_since ?? s.last_active);
     const who = providerName(s.provider);
     const title = s.title ? ` “${s.title}”` : "";
-    if (s.state === "needs_you") out.push({ at, project: s.project, text: `${who} needs you${title ? ` in${title}` : ""}` });
-    else if (s.state === "working") out.push({ at: Date.parse(s.state_since ?? s.started), project: s.project, text: `${who} started working${title ? ` on${title}` : ""}` });
-    else if (s.state === "done") out.push({ at, project: s.project, text: `finished${title}` });
-    else out.push({ at: Date.parse(s.last_active), project: s.project, text: s.closed ? "session closed" : "went quiet" });
+    if (s.state === "needs_you") out.push({ at, project: baseProject(s.project), text: `${who} needs you${title ? ` in${title}` : ""}` });
+    else if (s.state === "working") out.push({ at: Date.parse(s.state_since ?? s.started), project: baseProject(s.project), text: `${who} started working${title ? ` on${title}` : ""}` });
+    else if (s.state === "done") out.push({ at, project: baseProject(s.project), text: `finished${title}` });
+    else out.push({ at: Date.parse(s.last_active), project: baseProject(s.project), text: s.closed ? "session closed" : "went quiet" });
   }
   return out.filter((e) => Number.isFinite(e.at)).sort((a, b) => b.at - a.at).slice(0, 14);
 }
@@ -200,6 +200,8 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
   const [openChip, setOpenChip] = useState<string | null>(null);
   const [reviewed, markReviewed] = useReviewed();
   const [picked, setPicked] = useState<string | null>(null);
+  const [copyBusy, setCopyBusy] = useState(false);
+  const [copyNote, setCopyNote] = useState("");
   const [text, setText] = useSharedDraft();
   useEffect(() => { voiceSurface(true).catch(() => {}); return () => { voiceSurface(false).catch(() => {}); }; }, []);
   const [error, setError] = useState("");
@@ -245,8 +247,17 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
   const queue = useMemo(() => reviewQueue(tasks, reviewed), [tasks, reviewed]);
   const finished = queue.slice(0, 5);
   const current = queue.find((t) => t.id === picked) ?? null;
+  useEffect(() => setCopyNote(""), [picked]);
   const currentIndex = current ? queue.indexOf(current) : -1;
   const step = (from: number) => queue[(from + 1) % queue.length]?.id ?? null;
+  const finishCopy = (work: Promise<unknown>) => {
+    setCopyBusy(true);
+    setCopyNote("");
+    work
+      .then(() => { setPicked(null); onChange(); })
+      .catch((e) => setCopyNote(String(e)))
+      .finally(() => setCopyBusy(false));
+  };
   const events = useMemo(() => activity(tasks, sessions), [tasks, sessions]);
 
   const { w, h } = size;
@@ -430,11 +441,15 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
             task={current}
             index={currentIndex}
             total={queue.length}
+            busy={copyBusy}
+            note={copyNote}
             onOpen={() => onTask(current)}
             onAsk={() => { setText(`Ask Claude in ${current.project} to `); input.current?.focus(); }}
             onReviewed={() => { markReviewed(reviewKey(current)); setPicked(queue.length > 1 ? step(currentIndex) : null); }}
             onNext={() => setPicked(step(currentIndex))}
             onClose={() => setPicked(null)}
+            onAccept={() => finishCopy(taskWorktreeAccept(current.id))}
+            onDiscard={() => finishCopy(taskWorktreeDiscard(current.id))}
           />
         )}
         <div className="orbit-dock">

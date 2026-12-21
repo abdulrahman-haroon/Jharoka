@@ -122,6 +122,7 @@ pub struct Task {
     stopped_by_user: bool,
     pub allow_all: bool,
     pub effort: String,
+    pub worktree: Option<crate::isolation::Worktree>,
 }
 
 #[derive(Default, Debug, PartialEq)]
@@ -275,6 +276,7 @@ impl Task {
             stopped_by_user: false,
             allow_all: false,
             effort: String::new(),
+            worktree: None,
         })
     }
 
@@ -706,6 +708,23 @@ impl Tasks {
     pub fn set_model(&self, id: &str, model: &str) -> Result<(), String> {
         let (line, stdin) = self.with(id, |e| e.task.set_model_line(model).map(|l| (l, e.stdin.clone())))??;
         write_line(&stdin, &line)
+    }
+
+    pub fn set_worktree(&self, id: &str, copy: crate::isolation::Worktree) -> Result<(), String> {
+        self.with(id, |e| e.task.worktree = Some(copy))
+    }
+
+    pub fn copy_of(&self, id: &str) -> Result<(crate::isolation::Worktree, String, Status), String> {
+        self.with(id, |e| {
+            let title = e.task.items.iter().find(|i| i.kind == "you").map(|i| i.text.clone()).unwrap_or_default();
+            e.task.worktree.clone().map(|w| (w, title, e.task.status))
+        })?
+        .ok_or_else(|| "This task has no isolated copy.".to_string())
+    }
+
+    pub fn forget(&self, id: &str) -> Result<(), String> {
+        let mut inner = self.0.lock().map_err(|e| e.to_string())?;
+        inner.entries.remove(id).map(|_| ()).ok_or_else(|| "Unknown task.".to_string())
     }
 
     pub fn stop(&self, id: &str) -> Result<(), String> {

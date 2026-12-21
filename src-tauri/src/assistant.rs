@@ -2,7 +2,7 @@ use crate::images::Image;
 use crate::intent::Intent;
 use crate::voice::Callbacks;
 use crate::workspace::{self, Status};
-use crate::{AppState, actions, blocking, folders, logs, starter};
+use crate::{AppState, actions, blocking, folders, isolation, logs, starter};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -31,7 +31,7 @@ pub struct Project {
 pub fn merge_projects(added: Vec<folders::Folder>, recent: Vec<(String, String)>, found: Vec<folders::Folder>) -> Vec<Project> {
     let mut out: Vec<Project> = Vec::new();
     let mut take = |name: String, path: String, source: &'static str| {
-        if !out.iter().any(|p| p.name == name) {
+        if !crate::bakeoff::is_run_folder(&name) && !out.iter().any(|p| p.name == name) {
             out.push(Project { name, path, source, group: String::new(), last: 0 });
         }
     };
@@ -91,7 +91,7 @@ pub fn missing_projects(state: &AppState) -> Vec<Missing> {
     let mut seen = std::collections::BTreeSet::new();
     for meta in cache.meta().values().filter(|m| !m.cwd.is_empty()) {
         let name = logs::project_name(&meta.cwd);
-        if name != "unknown" && !Path::new(&meta.cwd).is_dir() && !Path::new(&meta.cwd).starts_with(std::env::temp_dir()) {
+        if name != "unknown" && !crate::bakeoff::is_run_folder(&name) && !Path::new(&meta.cwd).is_dir() && !Path::new(&meta.cwd).starts_with(std::env::temp_dir()) {
             seen.insert((name, meta.cwd.trim_end_matches(['/', '\\']).to_string()));
         }
     }
@@ -161,10 +161,26 @@ pub fn start_task(app: &AppHandle, state: &AppState, project: &str, prompt: &str
         None => folder_of(state, project).ok_or("This project's folder is unknown.")?,
     };
     let dir = starter::existing_dir(&folder)?;
+    start_in(app, state, project, &dir, prompt, resume, model, effort, images)
+}
+
+pub fn start_isolated_task(app: &AppHandle, state: &AppState, project: &str, prompt: &str, model: Option<&str>, effort: Option<&str>, images: &[Image]) -> Result<String, String> {
+    let folder = folder_of(state, project).ok_or("This project's folder is unknown.")?;
+    let copy = isolation::prepare(&starter::existing_dir(&folder)?)?;
+    match start_in(app, state, project, Path::new(&copy.path), prompt, None, model, effort, images) {
+        Ok(id) => state.tasks.set_worktree(&id, copy).map(|_| id),
+        Err(e) => {
+            let _ = isolation::discard(&copy);
+            Err(e)
+        }
+    }
+}
+
+fn start_in(app: &AppHandle, state: &AppState, project: &str, dir: &Path, prompt: &str, resume: Option<(&str, bool)>, model: Option<&str>, effort: Option<&str>, images: &[Image]) -> Result<String, String> {
     let handle = app.clone();
     let on_ask: workspace::OnAsk = Arc::new(move |project, pending| crate::notify_task_waiting(&handle, project, pending));
     let extra: Vec<PathBuf> = state.chat_extra.lock().map(|names| names.iter().filter(|n| n.as_str() != project).filter_map(|n| folder_of(state, n)).map(PathBuf::from).collect()).unwrap_or_default();
-    state.tasks.start(project, &dir, resume, model, effort, prompt, images, &extra, on_ask)
+    state.tasks.start(project, dir, resume, model, effort, prompt, images, &extra, on_ask)
 }
 
 fn clone_by_voice(app: &AppHandle, state: &AppState, repo: &str) -> Result<String, String> {

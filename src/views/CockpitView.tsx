@@ -113,6 +113,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
   const [newModel, setNewModel] = useState("");
   const [modelPick, setModelPick] = useState("");
   const [newEffort, setNewEffort] = useState("");
+  const [newIsolate, setNewIsolate] = useState(false);
   const [effortPick, setEffortPick] = useState("");
   const [pluginsOpen, setPluginsOpen] = useState(false);
   const [editorMenu, setEditorMenu] = useState(false);
@@ -222,7 +223,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
   };
   const commands = task?.commands.length ? task.commands : own.find((t) => t.commands.length)?.commands ?? tasks.find((t) => t.commands.length)?.commands ?? [];
   const startTask = (name: string, text: string, resume: string | null, images: Parameters<typeof taskStart>[3]) =>
-    taskStart(name, text, resume, images, (sel.kind === "new" ? newModel : modelPick) || null, (sel.kind === "new" ? newEffort : effortPick) || null).then((id) => {
+    taskStart(name, text, resume, images, (sel.kind === "new" ? newModel : modelPick) || null, (sel.kind === "new" ? newEffort : effortPick) || null, sel.kind === "new" && newIsolate && !resume).then((id) => {
       onChange();
       if (!sameProject(name, project)) onProject(name);
       setSel({ kind: "task", id });
@@ -387,6 +388,10 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
                 <label className="ck-new-field">
                   <span className="sh-cap">Model and effort</span>
                   <ModelSelect model="" picked={newModel} allowDefault effort={newEffort} pickedEffort={newEffort} onPick={setNewModel} onEffort={setNewEffort} />
+                </label>
+                <label className="ck-new-field ck-new-check" title="Edits happen on a separate branch in a folder next to your project. You merge them back, or throw them away, when you review.">
+                  <input type="checkbox" checked={newIsolate} onChange={(e) => setNewIsolate(e.target.checked)} />
+                  <span>Work in an isolated copy</span>
                 </label>
               </div>
             </div>
