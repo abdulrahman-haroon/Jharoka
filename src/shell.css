@@ -301,12 +301,8 @@ select.sh-input { padding-right: 6px; }
 .orbit-moon-big .orbit-moon-arc { stroke: var(--sh-danger); }
 .orbit-moon-need .orbit-moon-core { animation: sh-pulse 1.6s ease-in-out infinite; }
 .orbit-moon-more { position: absolute; min-width: 20px; font: 700 10px/14px var(--sh-font); color: var(--sh-t2); text-align: center; }
-.orbit-pills { position: absolute; left: 14px; right: 190px; bottom: 10px; z-index: 3; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px; }
 .orbit-pill-wrap { position: relative; }
-.orbit-pill { padding: 4px 10px; border: 1px dashed var(--sh-hair2); border-radius: 999px; background: var(--sh-raise); color: var(--sh-t2); font: 500 12px/16px var(--sh-font); cursor: pointer; }
-.orbit-pill:hover, .orbit-pill[aria-expanded="true"] { border-color: var(--sh-accent); color: var(--sh-t1); }
-.orbit-pill:focus-visible { outline: 2px solid var(--sh-accent); outline-offset: 1px; }
-.orbit-chip-list { position: absolute; left: 0; bottom: 32px; display: flex; flex-direction: column; min-width: 168px; max-height: 240px; overflow: auto; padding: 4px; border: 1px solid var(--sh-hair2); border-radius: 10px; background: var(--sh-raise); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); z-index: 5; }
+.orbit-chip-list { position: absolute; right: 0; bottom: 40px; display: flex; flex-direction: column; min-width: 168px; max-height: 240px; overflow: auto; padding: 4px; border: 1px solid var(--sh-hair2); border-radius: 10px; background: var(--sh-raise); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); z-index: 5; }
 .orbit-chip-item { padding: 6px 10px; border: 0; border-radius: 6px; background: transparent; color: var(--sh-t2); font: inherit; font-size: 12px; line-height: 16px; text-align: left; cursor: pointer; }
 .orbit-chip-item:hover, .orbit-chip-item:focus-visible { background: var(--sh-hover); color: var(--sh-t1); outline: none; }
 .orbit-tools { position: absolute; bottom: 10px; right: 14px; z-index: 3; display: flex; align-items: center; gap: 2px; padding: 3px; border: 1px solid var(--sh-hair); border-radius: 10px; background: var(--sh-raise); }
@@ -1005,3 +1001,5 @@ html, body, #root { height: 100%; overflow: hidden; }
 .orbit-review-note { color: var(--sh-danger); overflow-wrap: anywhere; }
 .orbit-review-danger { border-color: var(--sh-danger); color: var(--sh-danger); }
 .ck-new-check { flex-direction: row; align-items: center; gap: 8px; }
+.orbit-chip-head { padding: 6px 10px 2px; }
+.orbit-chip-list > [role="group"] { display: flex; flex-direction: column; }

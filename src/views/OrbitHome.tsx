@@ -420,15 +420,9 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
               {projects.length === 0 && <p className="orbit-hint-empty sh-s sh-t3" style={{ top: cy + orb / 2 + 28 }}>Add a folder or clone a repository to see it here.</p>}
             </div>
           )}
-          {arranged.chips.length > 0 && (
-            <div className="orbit-pills" data-no-zoom>
-              {arranged.chips.map((c) => (
-                <QuietChip key={c.group} label={groups.find((g) => g.key === c.group)?.label ?? c.group} names={c.names} open={openChip === c.group} onToggle={() => setOpenChip(openChip === c.group ? null : c.group)} onClose={() => setOpenChip(null)} onPick={onProject} />
-              ))}
-            </div>
-          )}
           <div className="orbit-tools" data-no-zoom role="group" aria-label="Add a project and zoom">
             <button type="button" className="orbit-tool" onClick={onAdd} aria-label="Add or clone a project"><PlusIcon size={14} /><span>Add</span></button>
+            <QuietChip groups={arranged.chips.map((c) => ({ label: groups.find((g) => g.key === c.group)?.label ?? c.group, names: c.names }))} open={openChip === "quiet"} onToggle={() => setOpenChip(openChip === "quiet" ? null : "quiet")} onClose={() => setOpenChip(null)} onPick={onProject} />
             <span className="orbit-tools-sep" aria-hidden="true" />
             <button type="button" className="orbit-tool" onClick={zoom.zoomOut} aria-label="Zoom out">−</button>
             <button type="button" className="orbit-tool orbit-tool-pct" onClick={zoom.reset} aria-label="Reset zoom">{Math.round(zoom.view.scale * 100)}%</button>
