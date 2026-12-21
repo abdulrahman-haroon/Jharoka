@@ -1,3 +1,4 @@
+mod acp;
 mod actions;
 mod alerts;
 mod assistant;
@@ -1261,14 +1262,14 @@ pub(crate) fn open_answer(app: &AppHandle, needs_speech: bool) {
 /// Starts a Claude Code task in a project's folder. The UI sends the project name and the task;
 /// the folder comes from our log index, never from the UI.
 #[tauri::command]
-async fn task_start(app: AppHandle, project: String, prompt: String, resume: Option<String>, model: Option<String>, effort: Option<String>, images: Vec<images::Attachment>, isolate: Option<bool>, lean: Option<bool>) -> Result<String, String> {
+async fn task_start(app: AppHandle, project: String, prompt: String, resume: Option<String>, model: Option<String>, effort: Option<String>, images: Vec<images::Attachment>, isolate: Option<bool>, lean: Option<bool>, agent: Option<String>) -> Result<String, String> {
     let handle = app.clone();
     blocking(app, move |s| {
         let (model, effort) = (model.as_deref().filter(|m| !m.is_empty()), effort.as_deref().filter(|e| !e.is_empty()));
-        let options = assistant::NewChat { isolate: isolate == Some(true), lean: lean == Some(true) };
-        if options.isolate || options.lean {
+        let options = assistant::NewChat { isolate: isolate == Some(true), lean: lean == Some(true), copilot: agent.as_deref() == Some("copilot") };
+        if options.isolate || options.lean || options.copilot {
             if resume.is_some() {
-                return Err("An isolated copy or a lean start only works for a new chat.".into());
+                return Err("An isolated copy, a lean start or another agent only works for a new chat.".into());
             }
             return assistant::start_new_task(&handle, s, &project, &prompt, model, effort, options, &images::check(images)?);
         }

@@ -118,13 +118,13 @@ function NeedTask({ t, onOpen, onError, onDone }: { t: AgentTask; onOpen: () => 
             <div className="orbit-row-top"><span className="orbit-name">{t.project}</span><span className="sh-s sh-t3">{since(t.started)}</span></div>
             {r.kind === "question" ? (
               <>
-                <div className="sh-s sh-t2">Claude has a question</div>
+                <div className="sh-s sh-t2">{t.agent === "copilot" ? "Copilot" : "Claude"} has a question</div>
                 {r.questions[0] && <div className="orbit-quote">{r.questions[0].question}</div>}
                 <div className="orbit-actions"><button type="button" className="sh-btn sh-pri" onClick={onOpen}>Answer</button></div>
               </>
             ) : (
               <>
-                <div className="sh-s sh-t2">Claude wants to {lower(r.summary)}{r.destructive && <span className="orbit-danger"> · can delete files</span>}</div>
+                <div className="sh-s sh-t2">{t.agent === "copilot" ? "Copilot" : "Claude"} wants to {lower(r.summary)}{r.destructive && <span className="orbit-danger"> · can delete files</span>}</div>
                 <pre className="orbit-cmd sh-mono">{r.detail.split("\n").slice(0, 4).join("\n")}</pre>
                 <div className="orbit-actions">
                   <button type="button" className="sh-btn sh-pri" disabled={busy} onClick={() => decide(true)}>Allow once</button>
@@ -240,7 +240,7 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
   const needing = projects.some((p) => p.tone === "need") || approvals.length > 0;
 
   const running = [
-    ...tasks.filter((t) => t.status === "working" || t.status === "idle").map((t) => ({ key: t.id, tone: taskTone(t.status), name: t.project, time: since(t.started), sub: `Claude · ${taskActivity(t)}`, open: () => onTask(t), working: t.status === "working" })),
+    ...tasks.filter((t) => t.status === "working" || t.status === "idle").map((t) => ({ key: t.id, tone: taskTone(t.status), name: t.project, time: since(t.started), sub: `${t.agent === "copilot" ? "Copilot" : "Claude"} · ${taskActivity(t)}`, open: () => onTask(t), working: t.status === "working" })),
     ...outsideSessions.filter((s) => isBusy(s) || s.state === "done").map((s) => ({ key: s.id, tone: (isBusy(s) ? "work" : "done") as Tone, name: s.project, time: isBusy(s) ? since(s.state_since ?? s.started) : `${since(s.last_active)} ago`, sub: `${providerName(s.provider)} · ${s.state === "working" ? (s.message || s.title || "working") : s.agents_running > 0 ? busyText(s) : s.title ? `done: ${s.title}` : "done"}`, open: () => onChat(s.project, s.id), working: isBusy(s) })),
   ].sort((a, b) => Number(b.working) - Number(a.working)).slice(0, 6);
 

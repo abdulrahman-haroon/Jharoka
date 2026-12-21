@@ -174,12 +174,12 @@ export function TaskThread({ t, onChange, onError }: { t: AgentTask; onChange: (
           ? <div key={i} className="ck-note sh-s sh-t3"><span>{b.text}</span></div>
           : (
             <div key={i} className="ck-agent">
-              {(i === 0 || list[i - 1].kind !== "agent") && <Who name="Claude" />}
+              {(i === 0 || list[i - 1].kind !== "agent") && <Who name={t.agent === "copilot" ? "Copilot" : "Claude"} />}
               {b.text && <Prose text={b.text} />}
               <Steps steps={b.steps} />
             </div>
           )))}
-      {t.status === "working" && t.pending.length === 0 && <div className="ck-typing sh-s sh-t3" role="status"><span className="ck-pulse" aria-hidden="true" />Claude is working</div>}
+      {t.status === "working" && t.pending.length === 0 && <div className="ck-typing sh-s sh-t3" role="status"><span className="ck-pulse" aria-hidden="true" />{t.agent === "copilot" ? "Copilot" : "Claude"} is working</div>}
       {t.pending.map((r) => (r.kind === "question"
         ? <QuestionCard key={r.request_id} taskId={t.id} r={r} onDone={onChange} onError={onError} />
         : <Approval key={r.request_id} taskId={t.id} r={r} onDone={onChange} onError={onError} />))}

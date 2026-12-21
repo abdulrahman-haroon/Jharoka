@@ -110,6 +110,16 @@ fn find_code() -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
+pub fn spawn_copilot_acp(dir: &Path) -> Result<Child, String> {
+    if !dir.is_dir() {
+        return Err("This project's folder no longer exists.".into());
+    }
+    let exe = agent_exe("copilot").ok_or("The GitHub Copilot command-line tool isn't installed.")?;
+    let mut cmd = command(&exe);
+    cmd.args(["--acp", "--stdio"]).env("JHAROKA_TASK", "1").current_dir(dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    flags(&mut cmd, CREATE_NO_WINDOW).spawn().map_err(|e| format!("Couldn't start Copilot: {e}"))
+}
+
 pub fn claude_available() -> bool {
     claude_exe().is_ok()
 }

@@ -167,22 +167,36 @@ pub fn start_task(app: &AppHandle, state: &AppState, project: &str, prompt: &str
 pub struct NewChat {
     pub isolate: bool,
     pub lean: bool,
+    pub copilot: bool,
 }
 
 pub fn start_new_task(app: &AppHandle, state: &AppState, project: &str, prompt: &str, model: Option<&str>, effort: Option<&str>, options: NewChat, images: &[Image]) -> Result<String, String> {
     let folder = folder_of(state, project).ok_or("This project's folder is unknown.")?;
     let dir = starter::existing_dir(&folder)?;
+    let launch = |at: &Path| {
+        if options.copilot {
+            start_copilot_in(app, state, project, at, prompt, images)
+        } else {
+            start_in(app, state, project, at, prompt, None, model, effort, options.lean, images)
+        }
+    };
     if !options.isolate {
-        return start_in(app, state, project, &dir, prompt, None, model, effort, options.lean, images);
+        return launch(&dir);
     }
     let copy = isolation::prepare(&dir)?;
-    match start_in(app, state, project, Path::new(&copy.path), prompt, None, model, effort, options.lean, images) {
+    match launch(Path::new(&copy.path)) {
         Ok(id) => state.tasks.set_worktree(&id, copy).map(|_| id),
         Err(e) => {
             let _ = isolation::discard(&copy);
             Err(e)
         }
     }
+}
+
+fn start_copilot_in(app: &AppHandle, state: &AppState, project: &str, dir: &Path, prompt: &str, images: &[Image]) -> Result<String, String> {
+    let handle = app.clone();
+    let on_ask: workspace::OnAsk = Arc::new(move |project, pending| crate::notify_task_waiting(&handle, project, pending));
+    state.tasks.start_copilot(project, dir, prompt, images, on_ask)
 }
 
 fn start_in(app: &AppHandle, state: &AppState, project: &str, dir: &Path, prompt: &str, resume: Option<(&str, bool)>, model: Option<&str>, effort: Option<&str>, lean: bool, images: &[Image]) -> Result<String, String> {

@@ -1,3 +1,4 @@
+use crate::acp;
 use crate::actions;
 use crate::images::Image;
 use crate::policy::{self, Verdict};
@@ -6,7 +7,7 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin};
+use std::process::Child;
 use std::sync::{Arc, Mutex};
 
 pub const MAX_RUNNING: usize = 4;
@@ -124,6 +125,7 @@ pub struct Task {
     pub effort: String,
     pub worktree: Option<crate::isolation::Worktree>,
     pub lean: bool,
+    pub agent: &'static str,
 }
 
 #[derive(Default, Debug, PartialEq)]
@@ -279,6 +281,7 @@ impl Task {
             effort: String::new(),
             worktree: None,
             lean: false,
+            agent: "claude",
         })
     }
 
@@ -538,7 +541,7 @@ impl Task {
             let tail: Vec<char> = stderr.trim().chars().collect();
             let start = tail.len().saturating_sub(MAX_ERROR_CHARS);
             let text: String = tail[start..].iter().collect();
-            self.error = if text.is_empty() { "Claude Code ended without a result.".into() } else { text };
+            self.error = if text.is_empty() { format!("{} ended without a result.", if self.agent == "copilot" { "Copilot" } else { "Claude Code" }) } else { text };
         }
     }
 }
@@ -546,7 +549,7 @@ impl Task {
 struct Entry {
     task: Task,
     pid: u32,
-    stdin: Arc<Mutex<ChildStdin>>,
+    stdin: Writer,
     queued: Option<String>,
 }
 
@@ -563,9 +566,11 @@ pub type OnAsk = Arc<dyn Fn(&str, &Pending) + Send + Sync>;
 #[derive(Default, Clone)]
 pub struct Tasks(Arc<Mutex<Inner>>);
 
-fn write_line(stdin: &Mutex<ChildStdin>, line: &str) -> Result<(), String> {
+pub type Writer = Arc<Mutex<Box<dyn Write + Send>>>;
+
+fn write_line(stdin: &Mutex<Box<dyn Write + Send>>, line: &str) -> Result<(), String> {
     let mut stdin = stdin.lock().map_err(|e| e.to_string())?;
-    stdin.write_all(line.as_bytes()).and_then(|_| stdin.write_all(b"\n")).and_then(|_| stdin.flush()).map_err(|e| format!("Claude Code is no longer listening: {e}"))
+    stdin.write_all(line.as_bytes()).and_then(|_| stdin.write_all(b"\n")).and_then(|_| stdin.flush()).map_err(|e| format!("The agent is no longer listening: {e}"))
 }
 
 impl Tasks {
@@ -581,41 +586,76 @@ impl Tasks {
         tasks.into_iter().map(|(_, t)| t).collect()
     }
 
+    fn next_id(&self) -> Result<String, String> {
+        let mut inner = self.0.lock().map_err(|e| e.to_string())?;
+        let live = inner.entries.values().filter(|e| matches!(e.task.status, Status::Working | Status::Waiting | Status::Idle)).count();
+        if live >= MAX_RUNNING {
+            return Err(format!("{MAX_RUNNING} tasks are already open. Stop or dismiss one first."));
+        }
+        inner.next += 1;
+        Ok(format!("t{}", inner.next))
+    }
+
     pub fn start(&self, project: &str, folder: &Path, resume: Option<(&str, bool)>, model: Option<&str>, effort: Option<&str>, lean: bool, prompt: &str, images: &[Image], extra: &[PathBuf], on_ask: OnAsk) -> Result<String, String> {
         let prompt = prompt.trim();
         if prompt.is_empty() {
             return Err("The task must be between 1 and 20,000 characters.".into());
         }
-        let id = {
-            let mut inner = self.0.lock().map_err(|e| e.to_string())?;
-            let live = inner.entries.values().filter(|e| matches!(e.task.status, Status::Working | Status::Waiting | Status::Idle)).count();
-            if live >= MAX_RUNNING {
-                return Err(format!("{MAX_RUNNING} tasks are already open. Stop or dismiss one first."));
-            }
-            inner.next += 1;
-            format!("t{}", inner.next)
-        };
+        let id = self.next_id()?;
         let mut task = Task::new(id.clone(), project.to_string(), folder)?;
         task.effort = effort.unwrap_or("").to_string();
         task.lean = lean;
         let first = task.add_user(prompt, images);
         let mut child = actions::spawn_claude_task(folder, resume, model, effort, lean, extra)?;
-        let pid = child.id();
         let (Some(stdin), Some(stdout), Some(stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else {
             let _ = child.kill();
             return Err("Couldn't connect to Claude Code.".into());
         };
-        let stdin = Arc::new(Mutex::new(stdin));
-        if let Err(e) = write_line(&stdin, &first) {
+        let writer: Writer = Arc::new(Mutex::new(Box::new(stdin)));
+        self.run(id, task, child, writer, BufReader::new(stdout).lines().map_while(Result::ok), stderr, &first, on_ask)
+    }
+
+    pub fn start_copilot(&self, project: &str, folder: &Path, prompt: &str, images: &[Image], on_ask: OnAsk) -> Result<String, String> {
+        let prompt = prompt.trim();
+        if prompt.is_empty() {
+            return Err("The task must be between 1 and 20,000 characters.".into());
+        }
+        let id = self.next_id()?;
+        let mut task = Task::new(id.clone(), project.to_string(), folder)?;
+        task.agent = "copilot";
+        let first = task.add_user(prompt, images);
+        task.push("note", "Copilot decides what to ask about. Its own settings can allow some actions without asking, which Jharoka cannot see.".into());
+        if !images.is_empty() {
+            task.push("note", "Pictures and files are not sent to Copilot yet, only the text.".into());
+        }
+        let mut child = actions::spawn_copilot_acp(folder)?;
+        let (Some(stdin), Some(stdout), Some(stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else {
+            let _ = child.kill();
+            return Err("Couldn't connect to Copilot.".into());
+        };
+        let raw = Arc::new(Mutex::new(stdin));
+        let (bridge, initialize) = acp::Bridge::new(&folder.to_string_lossy());
+        let bridge: acp::Shared = Arc::new(Mutex::new(bridge));
+        if let Err(e) = raw.lock().map_err(|e| e.to_string()).and_then(|mut w| w.write_all(format!("{initialize}\n").as_bytes()).and_then(|_| w.flush()).map_err(|e| e.to_string())) {
+            let _ = child.kill();
+            return Err(format!("Copilot is no longer listening: {e}"));
+        }
+        let writer: Writer = Arc::new(Mutex::new(Box::new(acp::Translator::new(raw.clone(), bridge.clone()))));
+        self.run(id, task, child, writer, acp::Feed::new(BufReader::new(stdout), raw, bridge), stderr, &first, on_ask)
+    }
+
+    fn run(&self, id: String, task: Task, mut child: Child, writer: Writer, lines: impl Iterator<Item = String> + Send + 'static, stderr: impl Read + Send + 'static, first: &str, on_ask: OnAsk) -> Result<String, String> {
+        let pid = child.id();
+        if let Err(e) = write_line(&writer, first) {
             let _ = child.kill();
             return Err(e);
         }
-        self.0.lock().map_err(|e| e.to_string())?.entries.insert(id.clone(), Entry { task, pid, stdin: stdin.clone(), queued: None });
-        self.watch(id.clone(), child, stdout, stderr, stdin, on_ask);
+        self.0.lock().map_err(|e| e.to_string())?.entries.insert(id.clone(), Entry { task, pid, stdin: writer.clone(), queued: None });
+        self.watch(id.clone(), child, lines, stderr, writer, on_ask);
         Ok(id)
     }
 
-    fn watch(&self, id: String, mut child: Child, stdout: impl Read + Send + 'static, mut stderr: impl Read + Send + 'static, stdin: Arc<Mutex<ChildStdin>>, on_ask: OnAsk) {
+    fn watch(&self, id: String, mut child: Child, lines: impl Iterator<Item = String> + Send + 'static, mut stderr: impl Read + Send + 'static, stdin: Writer, on_ask: OnAsk) {
         let tasks = self.clone();
         let errors = std::thread::spawn(move || {
             let mut text = String::new();
@@ -623,7 +663,7 @@ impl Tasks {
             text
         });
         std::thread::spawn(move || {
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            for line in lines {
                 let Ok((outcome, project)) = tasks.with(&id, |e| (e.task.apply_line(&line), e.task.project.clone())) else { break };
                 for reply in &outcome.replies {
                     let _ = write_line(&stdin, reply);
@@ -761,6 +801,7 @@ impl Tasks {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::acp::Feed;
 
     fn sandbox(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("jharoka-workspace-{name}-{}", std::process::id()));
@@ -934,6 +975,65 @@ mod tests {
         let out = t.apply_line(&request("q4", "AskUserQuestion", json!({ "questions": [] })));
         assert_eq!(behavior(&out.replies[0]), "deny");
         assert!(out.asked.is_none() && t.pending.is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_copilot_turn_goes_through_the_same_permission_policy() {
+        let dir = sandbox("copilot-turn");
+        let inside = dir.join("src").join("a.txt");
+        let mut t = task(&dir);
+        t.agent = "copilot";
+        let user = t.add_user("Make a file and run the tests", &[]);
+        let raw = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let (bridge, init) = acp::Bridge::new(&dir.to_string_lossy());
+        let bridge: acp::Shared = Arc::new(Mutex::new(bridge));
+        raw.lock().unwrap().extend_from_slice(format!("{init}\n").as_bytes());
+        let mut writer = acp::Translator::new(raw.clone(), bridge.clone());
+        writeln!(writer, "{user}").unwrap();
+        let ask = |id: u64, tool: &str, title: &str, kind: &str, extra: Value| {
+            let mut call = json!({ "toolCallId": tool, "title": title, "kind": kind });
+            call.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            json!({ "jsonrpc": "2.0", "id": id, "method": "session/request_permission", "params": { "toolCall": call, "options": [{ "optionId": "y", "kind": "allow_once" }, { "optionId": "n", "kind": "reject_once" }] } }).to_string()
+        };
+        let script = [
+            r#"{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":1}}"#.to_string(),
+            r#"{"jsonrpc":"2.0","id":2,"result":{"sessionId":"cp-1"}}"#.to_string(),
+            json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "update": { "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "Creating it." } } } }).to_string(),
+            ask(10, "w1", "Write a.txt", "edit", json!({ "locations": [{ "path": inside.to_string_lossy() }] })),
+            ask(11, "w2", "Edit outside", "edit", json!({ "locations": [{ "path": "/somewhere/else.txt" }] })),
+            ask(12, "b1", "Run tests", "execute", json!({ "rawInput": { "command": "npm test" } })),
+        ];
+        let mut asked = Vec::new();
+        for line in Feed::new(std::io::Cursor::new(script.join("\n")), raw.clone(), bridge.clone()) {
+            let out = t.apply_line(&line);
+            for reply in &out.replies {
+                writeln!(writer, "{reply}").unwrap();
+            }
+            asked.extend(out.asked);
+        }
+        assert_eq!(t.session_id.as_deref(), Some("cp-1"));
+        assert_eq!(t.files.iter().map(|f| f.replace('\\', "/")).collect::<Vec<_>>(), ["src/a.txt"]);
+        assert_eq!(asked.iter().map(|p| (p.tool.as_str(), p.detail.as_str())).collect::<Vec<_>>().len(), 2);
+        assert_eq!(t.pending.iter().map(|p| p.tool.as_str()).collect::<Vec<_>>(), ["Edit", "Bash"]);
+        assert_eq!(t.pending[1].detail, "npm test");
+        assert_eq!(t.status, Status::Waiting);
+        let sent: Vec<Value> = String::from_utf8(raw.lock().unwrap().clone()).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        let answer = |id: u64| sent.iter().find(|m| m["id"] == id && m.get("result").is_some()).map(|m| m["result"]["outcome"].clone());
+        assert_eq!(answer(10), Some(json!({ "outcome": "selected", "optionId": "y" })));
+        assert_eq!(answer(11), None);
+        let (edit_id, bash_id) = (t.pending[0].request_id.clone(), t.pending[1].request_id.clone());
+        writeln!(writer, "{}", t.decide(&edit_id, false).unwrap()).unwrap();
+        writeln!(writer, "{}", t.decide(&bash_id, true).unwrap()).unwrap();
+        let sent: Vec<Value> = String::from_utf8(raw.lock().unwrap().clone()).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        let answer = |id: u64| sent.iter().find(|m| m["id"] == id && m.get("result").is_some()).map(|m| m["result"]["outcome"]["optionId"].clone());
+        assert_eq!((answer(11), answer(12)), (Some(json!("n")), Some(json!("y"))));
+        let end = Feed::new(std::io::Cursor::new(r#"{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}"#), raw, bridge).collect::<Vec<_>>();
+        for line in end {
+            t.apply_line(&line);
+        }
+        assert_eq!(t.status, Status::Idle);
+        assert!(t.items.iter().any(|i| i.kind == "agent" && i.text == "Creating it."));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

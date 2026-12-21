@@ -47,7 +47,7 @@ export function moonsOf(tasks: AgentTask[], sessions: Session[], now = Date.now(
     id: `task:${t.id}`,
     project: t.project,
     title: t.items.find((i) => i.kind === "you")?.text.split("\n")[0].trim() || `Task in ${t.project}`,
-    provider: "claude",
+    provider: t.agent === "copilot" ? "copilot" : "claude",
     lane: taskLane(t),
     since: ms(t.started, now),
     contextPct: t.context_pct,
