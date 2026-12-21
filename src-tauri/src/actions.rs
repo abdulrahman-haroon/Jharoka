@@ -110,6 +110,10 @@ fn find_code() -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
+pub fn claude_available() -> bool {
+    claude_exe().is_ok()
+}
+
 fn claude_exe() -> Result<PathBuf, String> {
     let names: &[&str] = if cfg!(windows) { &["claude.exe", "claude.cmd"] } else { &["claude"] };
     find_on_path(names).ok_or_else(|| "Couldn't find the `claude` command on PATH.".into())
@@ -1167,6 +1171,13 @@ pub fn claude_oneshot(model: &str, system: &str, input: &str, timeout: std::time
         return Err("Claude reported an error.".into());
     }
     value["result"].as_str().map(String::from).ok_or_else(|| "Claude gave no answer.".into())
+}
+
+pub fn claude_usage(timeout: std::time::Duration) -> Result<String, String> {
+    let mut cmd = command(&claude_exe()?);
+    cmd.args(["-p", "/usage", "--output-format", "json", "--no-session-persistence", "--settings", "{\"disableAllHooks\":true}"]).current_dir(std::env::temp_dir());
+    let output = exec_with_input(cmd, "", timeout).map(|f| f.stdout).map_err(|e| if e.contains("in time") { "Claude Code didn't answer in time.".to_string() } else { format!("Couldn't start Claude Code: {e}") })?;
+    crate::limits::usage_result(&output)
 }
 
 pub fn run_tool(exe: &Path, args: &[&str], timeout: std::time::Duration) -> Result<(bool, String, String), String> {

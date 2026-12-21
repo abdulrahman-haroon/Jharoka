@@ -261,7 +261,7 @@ export type PushSettings = {
 export type ApprovalSettings = { enabled: boolean; wait_seconds: number };
 export type SoundSettings = { enabled: boolean; on_done: boolean; on_needs_you: boolean };
 export type CopilotPlan = "" | "pro" | "pro_plus" | "max" | "custom";
-export type LimitSettings = { copilot_plan: CopilotPlan; copilot_custom_credits: number; claude_five_hour_usd: number; claude_week_reset: string | null; claude_weekly_usd: number };
+export type LimitSettings = { copilot_plan: CopilotPlan; copilot_custom_credits: number; claude_five_hour_usd: number; claude_week_reset: string | null; claude_weekly_usd: number; claude_probe_off: boolean };
 export type HistorySettings = { keep: boolean };
 export type AlertSettings = {
   stuck_minutes: number;

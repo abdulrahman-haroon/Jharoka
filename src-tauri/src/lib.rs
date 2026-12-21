@@ -82,6 +82,7 @@ struct AppState {
     script_path: PathBuf,
     /// Claude Code's plan-limit numbers, saved by the status-line wrapper.
     claude_limits_path: PathBuf,
+    claude_probe: Mutex<Vec<logs::PlanLimit>>,
     settings: Mutex<settings::Settings>,
     github: Mutex<Option<(std::time::Instant, github::GithubStats)>>,
     github_progress: github::Progress,
@@ -501,6 +502,32 @@ fn on_alert(app: &AppHandle, alert: &events::Alert) {
             }
         });
     }
+}
+
+const USAGE_EVERY: Duration = Duration::from_secs(15 * 60);
+
+fn spawn_usage_probe(app: AppHandle) {
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(20));
+        loop {
+            let state = app.state::<AppState>();
+            let wanted = state.settings.lock().map(|s| !s.limits.claude_probe_off).unwrap_or(false);
+            if wanted && actions::claude_available() {
+                match actions::claude_usage(Duration::from_secs(40)) {
+                    Ok(text) => {
+                        let found = limits::claude_usage(&text, Timestamp::now());
+                        if !found.is_empty() {
+                            if let Ok(mut slot) = state.claude_probe.lock() {
+                                *slot = found;
+                            }
+                        }
+                    }
+                    Err(e) => eprintln!("[agentpulse] Claude usage check skipped: {e}"),
+                }
+            }
+            std::thread::sleep(USAGE_EVERY);
+        }
+    });
 }
 
 /// Every 30 s: AgentPulse's own alerts. Nothing is evaluated during quiet hours, so a budget or
@@ -1473,6 +1500,10 @@ fn build_dashboard(state: &AppState) -> Result<stats::Dashboard, String> {
     d.limits = cache.limits(now.timestamp());
     if let Ok(snap) = std::fs::read_to_string(&state.claude_limits_path) {
         d.limits.extend(limits::claude(&snap, now.timestamp()));
+    }
+    if let Ok(probe) = state.claude_probe.lock() {
+        let live = |l: &&logs::PlanLimit| l.resets_at.as_deref().is_none_or(|r| r.parse::<Timestamp>().is_ok_and(|t| t > now.timestamp()));
+        d.limits.extend(probe.iter().filter(live).cloned());
     }
     d.limits = limits::one_per_window(std::mem::take(&mut d.limits));
     let cal = state.settings.lock().map(|s| s.limits.calibration()).unwrap_or_default();
@@ -2692,6 +2723,7 @@ pub fn run() {
                 states: Mutex::new(HashMap::new()),
                 script_path,
                 claude_limits_path: data.join("claude-limits.json"),
+                claude_probe: Mutex::new(Vec::new()),
                 settings: Mutex::new(settings::load(&data.join("settings.json"))),
                 github: Mutex::new(None),
                 github_progress: github::Progress::default(),
@@ -2776,6 +2808,7 @@ pub fn run() {
             spawn_github_refresher(app.handle().clone());
             spawn_keeper(app.handle().clone());
             spawn_alerter(app.handle().clone(), data.join("alerts-sent.json"));
+            spawn_usage_probe(app.handle().clone());
             Ok(())
         })
         // Closing a window hides it; "Quit" in the tray menu exits.

@@ -16,7 +16,7 @@ import { ReviewPanel } from "../components/orbit/ReviewPanel";
 import { Moons, moonSummary } from "../components/orbit/Moons";
 import { QuietChip } from "../components/orbit/QuietChip";
 import { useZoom } from "../components/orbit/useZoom";
-import { money, since, tokens } from "../format";
+import { money, since, staleNote, tokens } from "../format";
 
 type Props = {
   data: Dashboard | null;
@@ -510,7 +510,7 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
           {(data?.limits ?? []).map((l) => (
             <div key={`${l.provider}-${l.window}`} className="orbit-meter" title={l.estimate ? "Estimate from the logs on this PC" : l.detail ?? undefined}>
               <span>{providerName(l.provider)} · {l.window}</span>
-              <span className="sh-s sh-t2">{limitLabel(l)}{l.estimate ? " est." : ""}{l.resets_at ? ` · resets ${clock(l.resets_at)}` : ""}</span>
+              <span className="sh-s sh-t2">{limitLabel(l)}{l.estimate ? " est." : ""}{l.resets_at ? ` · resets ${clock(l.resets_at)}` : ""}{!l.estimate && staleNote(l.as_of, now) ? ` · ${staleNote(l.as_of, now)}` : ""}</span>
               <span className={`orbit-track ${l.used_percent >= 90 ? "orbit-track-high" : ""}`}><i style={{ width: `${Math.max(0, Math.min(100, l.used_percent))}%` }} /></span>
             </div>
           ))}
