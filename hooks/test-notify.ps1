@@ -9,7 +9,7 @@ $hookInput = '{"hook_event_name":"PermissionRequest","session_id":"s1","cwd":"C:
 $failed = 0
 $standIn = $null
 
-function Invoke-Hook {
+function Invoke-Hook($hookInput = $script:hookInput) {
     $env:LOCALAPPDATA = $root
     $sw = [Diagnostics.Stopwatch]::StartNew()
     $out = $hookInput | powershell -NoProfile -ExecutionPolicy Bypass -File $script
@@ -27,7 +27,7 @@ function Send-AnswerWhenAsked($json) {
             $ev = Get-Content (Join-Path $data 'events.jsonl') -ErrorAction SilentlyContinue | Select-Object -Last 1 | ConvertFrom-Json
             if ($ev.event -eq 'PermissionRequest') {
                 $tmp = Join-Path $data "decisions\$($ev.request_id).tmp"
-                Set-Content $tmp $json -NoNewline
+                Set-Content $tmp $json -NoNewline -Encoding UTF8
                 Move-Item $tmp (Join-Path $data "decisions\$($ev.request_id).json"); return
             }
         }
@@ -65,6 +65,15 @@ try {
     Send-AnswerWhenAsked '{"behavior":"allow-forever"}'
     $r = Invoke-Hook
     Assert 'unknown answer: no output (normal prompt)' ($r.out -eq '' -and $r.code -eq 0) $r.out
+
+    $ask = '{"hook_event_name":"PermissionRequest","session_id":"s4","cwd":"C:\\code\\demo","tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Which?","options":[{"label":"A"}]}]}}'
+    Send-AnswerWhenAsked '{"behavior":"allow","answers":{"Which?":"A"}}'
+    $r = Invoke-Hook $ask
+    Assert 'question: answers added to the original input' ($r.out -eq '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow","updatedInput":{"questions":[{"question":"Which?","options":[{"label":"A"}]}],"answers":{"Which?":"A"}}}}}') $r.out
+
+    Send-AnswerWhenAsked '{"behavior":"allow"}'
+    $r = Invoke-Hook $ask
+    Assert 'question allowed without answers: no output' ($r.out -eq '' -and $r.code -eq 0) $r.out
 
     $r = Invoke-Hook
     Assert 'timeout: no output after the wait' ($r.out -eq '' -and $r.code -eq 0 -and $r.secs -ge 14) "$($r | ConvertTo-Json -Compress)"

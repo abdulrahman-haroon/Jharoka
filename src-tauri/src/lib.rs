@@ -140,9 +140,9 @@ fn mark_all_checked(state: TauriState<'_, AppState>) {
 /// Answers a permission prompt that the hook is holding open. Only requests the hook actually
 /// sent (and that haven't expired) can be answered; the id is a UUID, so it's safe as a filename.
 #[tauri::command]
-fn decide_permission(state: TauriState<'_, AppState>, request_id: String, allow: bool, reason: String) -> Result<(), String> {
+fn decide_permission(state: TauriState<'_, AppState>, request_id: String, allow: bool, reason: String, answers: Option<HashMap<String, String>>) -> Result<(), String> {
     let mut approvals = state.approvals.lock().map_err(|e| e.to_string())?;
-    events::decide(&mut approvals, &state.decisions_dir, &request_id, allow, &reason, Timestamp::now())
+    events::decide(&mut approvals, &state.decisions_dir, &request_id, allow, &reason, &answers.unwrap_or_default(), Timestamp::now())
 }
 
 #[tauri::command]
@@ -1474,9 +1474,9 @@ fn build_dashboard(state: &AppState) -> Result<stats::Dashboard, String> {
             v.closed = Some("stopped");
         } else if busy && (agent_alive == Some(false) || (agent_alive.is_none() && window_open == Some(false))) {
             v.closed = Some("closed");
-        } else if busy && v.entrypoint == "sdk-cli" && !in_app.contains(&v.id) {
+        } else if busy && v.entrypoint == "sdk-cli" && v.agents_running == 0 && !in_app.contains(&v.id) {
             v.closed = Some("closed");
-        } else if busy && v.provider == logs::Provider::Claude && agent_alive.is_none() && window_open.is_none() && v.last_active.parse::<Timestamp>().is_ok_and(|t| stats::quiet_too_long(t, now.timestamp(), v.background)) {
+        } else if busy && v.provider == logs::Provider::Claude && agent_alive.is_none() && window_open.is_none() && v.last_active.parse::<Timestamp>().is_ok_and(|t| stats::quiet_too_long(t, now.timestamp(), v.background + v.agents_running)) {
             v.closed = Some("quiet");
         }
         let launched = meta.get(v.id.as_str()).is_some_and(|m| m.last_prompt.contains(starter::BRIEF_FILE));

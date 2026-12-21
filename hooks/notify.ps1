@@ -84,11 +84,19 @@ try {
         while ($true) {
             # Checked once more after the deadline, so a last-moment click isn't lost.
             if (Test-Path $decisionFile) {
-                $d = Get-Content $decisionFile -Raw | ConvertFrom-Json
+                $d = Get-Content $decisionFile -Raw -Encoding UTF8 | ConvertFrom-Json
                 Remove-Item $decisionFile -Force
                 $decision = $null
                 if ($d.behavior -eq 'allow') {
                     $decision = [ordered]@{ behavior = 'allow' }
+                    # A question is only answered by choosing: a bare allow would answer nothing.
+                    # The answers are added to Claude's own input; nothing else in it can change.
+                    if ($evt.tool_name -eq 'AskUserQuestion') {
+                        if ($d.answers) {
+                            $evt.tool_input | Add-Member -NotePropertyName answers -NotePropertyValue $d.answers -Force
+                            $decision['updatedInput'] = $evt.tool_input
+                        } else { $decision = $null }
+                    }
                 } elseif ($d.behavior -eq 'deny') {
                     $decision = [ordered]@{ behavior = 'deny'; message = ([string]$d.message) }
                 }
@@ -96,7 +104,7 @@ try {
                     Add-AgentPulseEvent ([ordered]@{ event = 'PermissionResolved'; session_id = [string]$evt.session_id; request_id = $id })
                     $out = [ordered]@{ hookSpecificOutput = [ordered]@{ hookEventName = 'PermissionRequest'; decision = $decision } }
                     [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-                    [Console]::Out.Write(($out | ConvertTo-Json -Compress -Depth 5))
+                    [Console]::Out.Write(($out | ConvertTo-Json -Compress -Depth 12))
                     exit 0
                 }
                 break  # unknown answer: fall back to the normal prompt

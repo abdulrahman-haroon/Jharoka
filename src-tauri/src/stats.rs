@@ -582,8 +582,12 @@ pub fn build<'a>(
             resets_at: h.resets_at.map(|t| t.to_string()),
             reset: h.resets_at.is_some_and(|t| t <= now_ts),
         });
-        let state = if limit.is_some() { "needs_you" } else { state };
-        let mut agents: Vec<AgentView> = agents_of.get(id).into_iter().flatten().map(|a| agent_view(a, now_ts)).collect();
+        let mine = agents_of.get(id).map(Vec::as_slice).unwrap_or_default();
+        // The main turn ended but a background agent is still at it: the session is not finished.
+        let background_since = mine.iter().filter(|a| a.background && agent_running(a, now_ts)).filter_map(|a| a.started.or(a.last)).min();
+        let waiting_on_agents = state == "done" && background_since.is_some() && limit.is_none();
+        let state = if limit.is_some() { "needs_you" } else if waiting_on_agents { "working" } else { state };
+        let mut agents: Vec<AgentView> = mine.iter().map(|a| agent_view(a, now_ts)).collect();
         agents.sort_by(|a, b| b.running.cmp(&a.running).then(b.last_active.cmp(&a.last_active)));
         let (agents_total, agents_running) = (agents.len(), agents.iter().filter(|a| a.running).count());
         agents.truncate(agents_running + 5);
@@ -603,7 +607,7 @@ pub fn build<'a>(
             started: agg.map(|a| a.first).unwrap_or(last).to_string(),
             last_active: last.to_string(),
             // When the current state began; only known when hooks report it.
-            state_since: hook.map(|h| h.since.to_string()),
+            state_since: if waiting_on_agents { background_since } else { hook.map(|h| h.since) }.map(|t| t.to_string()),
             cost: agg.map_or(0.0, |a| a.cost),
             requests: agg.map_or(0, |a| a.requests),
             ai_credits: agg.and_then(|a| a.credit_usage()),
@@ -950,6 +954,13 @@ mod tests {
         let s = &d.sessions[0];
         assert_eq!(s.agents.iter().map(|a| (a.id.as_str(), a.running)).collect::<Vec<_>>(), [("busy", true), ("done", false), ("crashed", false)]);
         assert_eq!((s.agents_running, s.agents_total, d.agents_running), (1, 3, 1));
+
+        // Finished turn, background agent still running: working, not done.
+        let hooks = HashMap::from([("s".to_string(), live(State::Done, ago(&now, 25)))]);
+        let d = build(reqs.iter(), &HashMap::new(), &HashMap::new(), &refs, &hooks, &now);
+        assert_eq!((d.sessions[0].state, d.working), ("working", 1));
+        let d = build(reqs.iter(), &HashMap::new(), &HashMap::new(), &refs[..1], &hooks, &now);
+        assert_eq!(d.sessions[0].state, "done");
     }
 
     #[test]

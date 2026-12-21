@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { decidePermission, taskDecide, voiceClear, voiceConfirm, voicePick, voiceSubmitText, voiceAttach, voicePics, voiceSurface, type Pic, type AgentTask, type Approval, type Dashboard, type Session } from "../api";
+import { ApprovalCard } from "../components/ApprovalCard";
 import { GroupTabs } from "../components/GroupTabs";
 import type { GroupInfo } from "../features/groups";
 import { providerName } from "../components/Agents";
@@ -275,7 +276,7 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
           <h2 id="orbit-needs" className="sh-cap">Needs you</h2>
           {needTasks.length + approvals.length + needSessions.length === 0 && <p className="sh-s sh-t3 orbit-empty">Nothing is waiting for you.</p>}
           {needTasks.map((t) => <NeedTask key={t.id} t={t} onOpen={() => onTask(t)} onError={setError} onDone={onChange} />)}
-          {approvals.map((a) => <NeedApproval key={a.request_id} a={a} now={now} onError={setError} />)}
+          {approvals.map((a) => a.tool_name === "AskUserQuestion" ? <ApprovalCard key={a.request_id} a={a} compact /> : <NeedApproval key={a.request_id} a={a} now={now} onError={setError} />)}
           {needSessions.map((s) => (
             <div key={s.id} className="orbit-need">
               <div className="orbit-row-top"><span className="orbit-name">{s.project}</span><span className="sh-s sh-t3">{since(s.state_since ?? s.last_active)}</span></div>

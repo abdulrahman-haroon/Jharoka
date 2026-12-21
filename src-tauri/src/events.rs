@@ -57,6 +57,7 @@ pub struct Approval {
 pub type Approvals = Arc<Mutex<HashMap<String, Approval>>>;
 
 const MAX_TOOL_INPUT_CHARS: usize = 20_000;
+const MAX_ANSWER_CHARS: usize = 2_000;
 
 #[derive(Deserialize, Debug, Default)]
 #[serde(default)]
@@ -80,16 +81,29 @@ pub struct HookEvent {
 
 /// Writes the user's answer for a pending, unexpired request where the waiting hook will find it.
 /// The only code that can approve anything. The id must be a UUID (safe as a file name) that
-/// the hook itself sent; each request can be answered once.
-pub fn decide(map: &mut HashMap<String, Approval>, dir: &Path, request_id: &str, allow: bool, reason: &str, now: Timestamp) -> Result<(), String> {
+/// the hook itself sent; each request can be answered once. An `AskUserQuestion` is only allowed
+/// with an answer to every question it asked.
+pub fn decide(map: &mut HashMap<String, Approval>, dir: &Path, request_id: &str, allow: bool, reason: &str, answers: &HashMap<String, String>, now: Timestamp) -> Result<(), String> {
     if !crate::actions::is_uuid(request_id) {
         return Err("Invalid request.".into());
     }
+    let question = map.get(request_id).filter(|a| a.tool_name == "AskUserQuestion");
+    if let Some(a) = question.filter(|_| allow) {
+        let input: serde_json::Value = serde_json::from_str(&a.tool_input).unwrap_or_default();
+        let asked: Vec<&str> = input["questions"].as_array().into_iter().flatten().filter_map(|q| q["question"].as_str()).collect();
+        let given = |q: &&str| answers.get(*q).is_some_and(|v| !v.trim().is_empty() && v.chars().count() <= MAX_ANSWER_CHARS);
+        if asked.is_empty() || answers.len() != asked.len() || !asked.iter().all(given) {
+            return Err("Answer every question first.".into());
+        }
+    }
+    let is_question = question.is_some();
     if map.remove(request_id).is_none_or(|a| a.expires_at <= now) {
         return Err("This request already timed out. Answer it in Claude Code.".into());
     }
     let reason: String = reason.chars().filter(|c| !c.is_control()).take(500).collect();
-    let decision = if allow {
+    let decision = if allow && is_question {
+        serde_json::json!({ "behavior": "allow", "answers": answers })
+    } else if allow {
         serde_json::json!({ "behavior": "allow" })
     } else {
         let reason = if reason.trim().is_empty() { "Denied in Jharoka.".to_string() } else { reason };
@@ -196,9 +210,12 @@ pub fn apply(store: &mut HashMap<String, Live>, e: &HookEvent, now: Timestamp) -
         "Notification" => (State::NeedsYou, alert(AlertKind::NeedsYou, format!("Claude needs you: {project}"), message.clone())),
         "PermissionRequest" => {
             let tool = clean(&e.tool_name);
-            let body = format!("Allow {tool}? Approve or deny it in Jharoka.");
-            let live_msg = format!("Wants to use {tool}");
-            let a = alert(AlertKind::NeedsYou, format!("Approval needed: {project}"), body);
+            let (title, body, live_msg) = if tool == "AskUserQuestion" {
+                (format!("Claude has a question: {project}"), "Answer it in Jharoka.".to_string(), "Has a question for you".to_string())
+            } else {
+                (format!("Approval needed: {project}"), format!("Allow {tool}? Approve or deny it in Jharoka."), format!("Wants to use {tool}"))
+            };
+            let a = alert(AlertKind::NeedsYou, title, body);
             if !e.session_id.is_empty() {
                 store.insert(e.session_id.clone(), Live { state: State::NeedsYou, since, project, message: live_msg, terminal, agent_pid });
             }
@@ -464,26 +481,35 @@ mod tests {
 
         // allow → exactly {"behavior":"allow"}; answering twice fails
         let mut map = HashMap::from([(id.to_string(), pending(30))]);
-        decide(&mut map, &dir, id, true, "ignored", now).unwrap();
+        decide(&mut map, &dir, id, true, "ignored", &HashMap::new(), now).unwrap();
         assert_eq!(read(), r#"{"behavior":"allow"}"#);
-        assert!(decide(&mut map, &dir, id, true, "", now).is_err());
+        assert!(decide(&mut map, &dir, id, true, "", &HashMap::new(), now).is_err());
 
         // deny → reason passed on, control chars stripped, capped at 500; empty → default text
         let mut map = HashMap::from([(id.to_string(), pending(30))]);
-        decide(&mut map, &dir, id, false, &format!("not\u{7} now{}", "x".repeat(600)), now).unwrap();
+        decide(&mut map, &dir, id, false, &format!("not\u{7} now{}", "x".repeat(600)), &HashMap::new(), now).unwrap();
         let v: serde_json::Value = serde_json::from_str(&read()).unwrap();
         assert_eq!(v["behavior"], "deny");
         assert!(v["message"].as_str().unwrap().starts_with("not now") && v["message"].as_str().unwrap().chars().count() == 500);
         let mut map = HashMap::from([(id.to_string(), pending(30))]);
-        decide(&mut map, &dir, id, false, "  ", now).unwrap();
+        decide(&mut map, &dir, id, false, "  ", &HashMap::new(), now).unwrap();
         assert!(read().contains("Denied in Jharoka."));
+
+        // a question needs an answer for exactly what was asked
+        let ask = Approval { tool_name: "AskUserQuestion".into(), tool_input: r#"{"questions":[{"question":"Which?"}]}"#.into(), ..pending(30) };
+        let mut map = HashMap::from([(id.to_string(), ask)]);
+        for bad in [HashMap::new(), HashMap::from([("Other".to_string(), "A".to_string())]), HashMap::from([("Which?".to_string(), " ".to_string())])] {
+            assert!(decide(&mut map, &dir, id, true, "", &bad, now).is_err());
+        }
+        decide(&mut map, &dir, id, true, "", &HashMap::from([("Which?".to_string(), "A".to_string())]), now).unwrap();
+        assert_eq!(read(), r#"{"behavior":"allow","answers":{"Which?":"A"}}"#);
 
         // expired, unknown, or non-UUID ids are refused and write nothing
         fs::remove_dir_all(&dir).unwrap();
         let mut map = HashMap::from([(id.to_string(), pending(0))]);
-        assert!(decide(&mut map, &dir, id, true, "", now).is_err());
-        assert!(decide(&mut HashMap::new(), &dir, id, true, "", now).is_err());
-        assert!(decide(&mut HashMap::new(), &dir, "../../evil", true, "", now).is_err());
+        assert!(decide(&mut map, &dir, id, true, "", &HashMap::new(), now).is_err());
+        assert!(decide(&mut HashMap::new(), &dir, id, true, "", &HashMap::new(), now).is_err());
+        assert!(decide(&mut HashMap::new(), &dir, "../../evil", true, "", &HashMap::new(), now).is_err());
         assert!(!dir.exists());
 
         // stale answers are cleared
