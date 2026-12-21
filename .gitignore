@@ -1,5 +1,7 @@
 # Private second brain (Obsidian vault) - never published
 brain/
+# Stray plan files must never be committed (they live in brain/plans)
+/plan*.md
 .obsidian/
 
 # Dependencies and build output
