@@ -1342,45 +1342,43 @@ pub fn valid_model_alias(model: &str) -> bool {
 
 pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
-/// `extra` are more project folders the same chat may read and change (each edit there still asks).
-pub fn spawn_claude_task(dir: &Path, resume: Option<(&str, bool)>, model: Option<&str>, effort: Option<&str>, extra: &[PathBuf]) -> Result<Child, String> {
-    if !dir.is_dir() {
-        return Err("This project's folder no longer exists.".into());
-    }
-    let mut cmd = command(&claude_exe()?);
-    cmd.args([
-        "-p",
-        "--input-format",
-        "stream-json",
-        "--output-format",
-        "stream-json",
-        "--verbose",
-        "--permission-mode",
-        "default",
-        "--permission-prompt-tool",
-        "stdio",
-    ]);
+pub fn task_args(resume: Option<(&str, bool)>, model: Option<&str>, effort: Option<&str>, lean: bool) -> Result<Vec<String>, String> {
+    let mut args: Vec<String> = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--permission-mode", "default", "--permission-prompt-tool", "stdio"].map(String::from).into();
     if let Some((id, fork)) = resume {
         if !is_uuid(id) {
             return Err("Invalid session id.".into());
         }
-        cmd.args(["--resume", id]);
+        args.extend(["--resume".into(), id.into()]);
         if fork {
-            cmd.arg("--fork-session");
+            args.push("--fork-session".into());
         }
     }
     if let Some(model) = model {
         if !valid_model_alias(model) {
             return Err("That isn't a model name.".into());
         }
-        cmd.args(["--model", model]);
+        args.extend(["--model".into(), model.into()]);
     }
     if let Some(effort) = effort.filter(|e| !e.is_empty()) {
         if !EFFORTS.contains(&effort) {
             return Err("That isn't an effort level.".into());
         }
-        cmd.args(["--effort", effort]);
+        args.extend(["--effort".into(), effort.into()]);
     }
+    if lean {
+        args.extend(["--strict-mcp-config".into(), "--disable-slash-commands".into()]);
+    }
+    Ok(args)
+}
+
+/// `extra` are more project folders the same chat may read and change (each edit there still asks).
+pub fn spawn_claude_task(dir: &Path, resume: Option<(&str, bool)>, model: Option<&str>, effort: Option<&str>, lean: bool, extra: &[PathBuf]) -> Result<Child, String> {
+    if !dir.is_dir() {
+        return Err("This project's folder no longer exists.".into());
+    }
+    let args = task_args(resume, model, effort, lean)?;
+    let mut cmd = command(&claude_exe()?);
+    cmd.args(args);
     cmd.env("JHAROKA_TASK", "1");
     for folder in extra.iter().filter(|f| f.is_dir() && f.as_path() != dir) {
         cmd.arg("--add-dir").arg(folder);
@@ -1527,6 +1525,28 @@ pub fn start_reply(replies: &Replies, id: &str, cwd: &str, model: Option<&str>, 
 
 #[cfg(test)]
 mod tests {
+    use super::task_args;
+
+    #[test]
+    fn a_task_starts_with_fixed_arguments_and_only_the_options_asked_for() {
+        let plain = task_args(None, None, None, false).unwrap();
+        assert!(plain.iter().any(|a| a == "--permission-prompt-tool") && !plain.iter().any(|a| a == "--strict-mcp-config" || a == "--disable-slash-commands"));
+        assert!(!plain.iter().any(|a| a == "bypassPermissions" || a == "acceptEdits"));
+        let lean = task_args(None, Some("haiku"), Some("low"), true).unwrap();
+        assert!(lean.windows(2).any(|w| w == ["--model", "haiku"]) && lean.windows(2).any(|w| w == ["--effort", "low"]));
+        assert!(lean.iter().any(|a| a == "--strict-mcp-config") && lean.iter().any(|a| a == "--disable-slash-commands"));
+        let id = "3f2504e0-4f89-41d3-9a0c-0305e82c3301";
+        let forked = task_args(Some((id, true)), None, None, false).unwrap();
+        assert!(forked.windows(2).any(|w| w == ["--resume", id]) && forked.iter().any(|a| a == "--fork-session"));
+    }
+
+    #[test]
+    fn bad_task_options_are_refused() {
+        assert!(task_args(Some(("not-a-uuid", false)), None, None, false).is_err());
+        assert!(task_args(None, Some("haiku; rm"), None, false).is_err());
+        assert!(task_args(None, None, Some("extreme"), false).is_err());
+    }
+
     #[cfg(windows)]
     #[test]
     #[ignore = "takes a real screenshot"]

@@ -123,6 +123,7 @@ pub struct Task {
     pub allow_all: bool,
     pub effort: String,
     pub worktree: Option<crate::isolation::Worktree>,
+    pub lean: bool,
 }
 
 #[derive(Default, Debug, PartialEq)]
@@ -277,6 +278,7 @@ impl Task {
             allow_all: false,
             effort: String::new(),
             worktree: None,
+            lean: false,
         })
     }
 
@@ -579,7 +581,7 @@ impl Tasks {
         tasks.into_iter().map(|(_, t)| t).collect()
     }
 
-    pub fn start(&self, project: &str, folder: &Path, resume: Option<(&str, bool)>, model: Option<&str>, effort: Option<&str>, prompt: &str, images: &[Image], extra: &[PathBuf], on_ask: OnAsk) -> Result<String, String> {
+    pub fn start(&self, project: &str, folder: &Path, resume: Option<(&str, bool)>, model: Option<&str>, effort: Option<&str>, lean: bool, prompt: &str, images: &[Image], extra: &[PathBuf], on_ask: OnAsk) -> Result<String, String> {
         let prompt = prompt.trim();
         if prompt.is_empty() {
             return Err("The task must be between 1 and 20,000 characters.".into());
@@ -595,8 +597,9 @@ impl Tasks {
         };
         let mut task = Task::new(id.clone(), project.to_string(), folder)?;
         task.effort = effort.unwrap_or("").to_string();
+        task.lean = lean;
         let first = task.add_user(prompt, images);
-        let mut child = actions::spawn_claude_task(folder, resume, model, effort, extra)?;
+        let mut child = actions::spawn_claude_task(folder, resume, model, effort, lean, extra)?;
         let pid = child.id();
         let (Some(stdin), Some(stdout), Some(stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else {
             let _ = child.kill();
@@ -1145,7 +1148,7 @@ mod tests {
         let seen = asked.clone();
         let on_ask: OnAsk = Arc::new(move |_, p| seen.lock().unwrap().push(p.detail.clone()));
         let prompt = "Create a file named made.txt containing the word ok, then run exactly this shell command: node -e \"require('fs').writeFileSync('ran.txt', '1')\" and tell me when it is done.";
-        let id = tasks.start("demo", &dir, None, None, None, prompt, &[], &[], on_ask).unwrap();
+        let id = tasks.start("demo", &dir, None, None, None, false, prompt, &[], &[], on_ask).unwrap();
 
         let waiting = wait_for(&tasks, |t| t.status == Status::Waiting || t.status == Status::Idle);
         assert_eq!(waiting.status, Status::Waiting, "a command must wait for the user: {waiting:?}");
@@ -1177,7 +1180,7 @@ mod tests {
         let tasks = Tasks::default();
         let on_ask: OnAsk = Arc::new(|_, _| {});
         let prompt = "Use the AskUserQuestion tool to ask me which color I prefer: red or blue. Then tell me the color I chose in one word.";
-        let id = tasks.start("demo", &dir, None, None, None, prompt, &[], &[], on_ask).unwrap();
+        let id = tasks.start("demo", &dir, None, None, None, false, prompt, &[], &[], on_ask).unwrap();
         let waiting = wait_for(&tasks, |t| t.status == Status::Waiting);
         let question = waiting.pending[0].clone();
         assert_eq!(question.kind, "question");

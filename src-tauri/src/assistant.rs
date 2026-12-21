@@ -161,13 +161,22 @@ pub fn start_task(app: &AppHandle, state: &AppState, project: &str, prompt: &str
         None => folder_of(state, project).ok_or("This project's folder is unknown.")?,
     };
     let dir = starter::existing_dir(&folder)?;
-    start_in(app, state, project, &dir, prompt, resume, model, effort, images)
+    start_in(app, state, project, &dir, prompt, resume, model, effort, false, images)
 }
 
-pub fn start_isolated_task(app: &AppHandle, state: &AppState, project: &str, prompt: &str, model: Option<&str>, effort: Option<&str>, images: &[Image]) -> Result<String, String> {
+pub struct NewChat {
+    pub isolate: bool,
+    pub lean: bool,
+}
+
+pub fn start_new_task(app: &AppHandle, state: &AppState, project: &str, prompt: &str, model: Option<&str>, effort: Option<&str>, options: NewChat, images: &[Image]) -> Result<String, String> {
     let folder = folder_of(state, project).ok_or("This project's folder is unknown.")?;
-    let copy = isolation::prepare(&starter::existing_dir(&folder)?)?;
-    match start_in(app, state, project, Path::new(&copy.path), prompt, None, model, effort, images) {
+    let dir = starter::existing_dir(&folder)?;
+    if !options.isolate {
+        return start_in(app, state, project, &dir, prompt, None, model, effort, options.lean, images);
+    }
+    let copy = isolation::prepare(&dir)?;
+    match start_in(app, state, project, Path::new(&copy.path), prompt, None, model, effort, options.lean, images) {
         Ok(id) => state.tasks.set_worktree(&id, copy).map(|_| id),
         Err(e) => {
             let _ = isolation::discard(&copy);
@@ -176,11 +185,11 @@ pub fn start_isolated_task(app: &AppHandle, state: &AppState, project: &str, pro
     }
 }
 
-fn start_in(app: &AppHandle, state: &AppState, project: &str, dir: &Path, prompt: &str, resume: Option<(&str, bool)>, model: Option<&str>, effort: Option<&str>, images: &[Image]) -> Result<String, String> {
+fn start_in(app: &AppHandle, state: &AppState, project: &str, dir: &Path, prompt: &str, resume: Option<(&str, bool)>, model: Option<&str>, effort: Option<&str>, lean: bool, images: &[Image]) -> Result<String, String> {
     let handle = app.clone();
     let on_ask: workspace::OnAsk = Arc::new(move |project, pending| crate::notify_task_waiting(&handle, project, pending));
     let extra: Vec<PathBuf> = state.chat_extra.lock().map(|names| names.iter().filter(|n| n.as_str() != project).filter_map(|n| folder_of(state, n)).map(PathBuf::from).collect()).unwrap_or_default();
-    state.tasks.start(project, dir, resume, model, effort, prompt, images, &extra, on_ask)
+    state.tasks.start(project, dir, resume, model, effort, lean, prompt, images, &extra, on_ask)
 }
 
 fn clone_by_voice(app: &AppHandle, state: &AppState, repo: &str) -> Result<String, String> {

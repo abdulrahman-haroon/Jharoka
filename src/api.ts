@@ -354,6 +354,7 @@ export type TaskWorktree = { repo: string; branch: string; path: string; base: s
 export type AgentTask = {
   effort: string;
   worktree: TaskWorktree | null;
+  lean: boolean;
   id: string;
   project: string;
   status: TaskStatus;
@@ -382,7 +383,7 @@ export type TaskDetails = {
   skills: number;
 };
 export type Attachment = { name: string; data: string };
-export const taskStart = (project: string, prompt: string, resume: string | null, images: Attachment[] = [], model: string | null = null, effort: string | null = null, isolate = false) => invoke<string>("task_start", { project, prompt, resume, images, model, effort, isolate });
+export const taskStart = (project: string, prompt: string, resume: string | null, images: Attachment[] = [], model: string | null = null, effort: string | null = null, isolate = false, lean = false) => invoke<string>("task_start", { project, prompt, resume, images, model, effort, isolate, lean });
 export const taskWorktreeAccept = (id: string) => invoke<string>("task_worktree_accept", { id });
 export const taskWorktreeDiscard = (id: string) => invoke<void>("task_worktree_discard", { id });
 export const taskSetModel = (id: string, model: string) => invoke("task_set_model", { id, model });

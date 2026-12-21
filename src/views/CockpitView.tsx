@@ -114,6 +114,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
   const [modelPick, setModelPick] = useState("");
   const [newEffort, setNewEffort] = useState("");
   const [newIsolate, setNewIsolate] = useState(false);
+  const [newLean, setNewLean] = useState(false);
   const [effortPick, setEffortPick] = useState("");
   const [pluginsOpen, setPluginsOpen] = useState(false);
   const [editorMenu, setEditorMenu] = useState(false);
@@ -223,7 +224,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
   };
   const commands = task?.commands.length ? task.commands : own.find((t) => t.commands.length)?.commands ?? tasks.find((t) => t.commands.length)?.commands ?? [];
   const startTask = (name: string, text: string, resume: string | null, images: Parameters<typeof taskStart>[3]) =>
-    taskStart(name, text, resume, images, (sel.kind === "new" ? newModel : modelPick) || null, (sel.kind === "new" ? newEffort : effortPick) || null, sel.kind === "new" && newIsolate && !resume).then((id) => {
+    taskStart(name, text, resume, images, (sel.kind === "new" ? newModel : modelPick) || null, (sel.kind === "new" ? newEffort : effortPick) || null, sel.kind === "new" && newIsolate && !resume, sel.kind === "new" && newLean && !resume).then((id) => {
       onChange();
       if (!sameProject(name, project)) onProject(name);
       setSel({ kind: "task", id });
@@ -392,6 +393,10 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
                 <label className="ck-new-field ck-new-check" title="Edits happen on a separate branch in a folder next to your project. You merge them back, or throw them away, when you review.">
                   <input type="checkbox" checked={newIsolate} onChange={(e) => setNewIsolate(e.target.checked)} />
                   <span>Work in an isolated copy</span>
+                </label>
+                <label className="ck-new-field ck-new-check" title="Starts without MCP tools, skills and slash commands. In one test that cut the fixed start from about 41K to about 20K tokens.">
+                  <input type="checkbox" checked={newLean} onChange={(e) => setNewLean(e.target.checked)} />
+                  <span>Lean start (fewer tokens, no MCP tools or skills)</span>
                 </label>
               </div>
             </div>
