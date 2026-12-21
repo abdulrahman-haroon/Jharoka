@@ -76,10 +76,15 @@ pub struct SessionView {
 /// 200k tokens, or 1M for the long-context models. The log doesn't say which a session has, so a
 /// session that already holds more than 200k must be on the larger window.
 pub fn context_pct(tokens: u64) -> Option<u8> {
+    context_pct_for(tokens, "")
+}
+
+/// A model name that says "[1m]" is on the 1M window whatever it holds so far.
+pub fn context_pct_for(tokens: u64, model: &str) -> Option<u8> {
     if tokens == 0 {
         return None;
     }
-    let window = if tokens > 200_000 { 1_000_000.0 } else { 200_000.0 };
+    let window = if tokens > 200_000 || model.to_ascii_lowercase().contains("[1m]") { 1_000_000.0 } else { 200_000.0 };
     Some(((tokens as f64 / window) * 100.0).round().min(100.0) as u8)
 }
 
@@ -623,7 +628,7 @@ pub fn build<'a>(
             closed: None,
             can_stop: false,
             limit,
-            context_pct: m.filter(|m| m.provider == Provider::Claude).and_then(|m| context_pct(m.context_tokens)),
+            context_pct: m.filter(|m| m.provider == Provider::Claude).and_then(|m| context_pct_for(m.context_tokens, m.model.as_deref().unwrap_or(""))),
         });
     }
     let rank = |s: &str| match s {
@@ -908,6 +913,8 @@ mod tests {
         assert_eq!(context_pct(150_000), Some(75));
         assert_eq!(context_pct(300_000), Some(30)); // must be on the 1M window
         assert_eq!(context_pct(5_000_000), Some(100));
+        assert_eq!(context_pct_for(150_000, "claude-opus-4-8[1m]"), Some(15));
+        assert_eq!(context_pct_for(150_000, "claude-opus-4-8"), Some(75));
     }
 
     #[test]

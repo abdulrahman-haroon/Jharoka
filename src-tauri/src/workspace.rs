@@ -376,7 +376,7 @@ impl Task {
         let used: u64 = ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"].iter().filter_map(|k| usage[*k].as_u64()).sum();
         if used > 0 {
             self.context_tokens = used;
-            self.context_pct = crate::stats::context_pct(used);
+            self.context_pct = crate::stats::context_pct_for(used, &self.model);
         }
     }
 
