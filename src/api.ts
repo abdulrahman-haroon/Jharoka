@@ -130,7 +130,8 @@ export type Marks = { name: string; note: string; tags: string[]; pinned: boolea
 export type Message = { role: "you" | "agent"; text: string; at: string };
 export const sessionHistory = () => invoke<SessionRow[]>("session_history");
 export const lastReply = (id: string) => invoke<string>("last_reply", { id });
-export type ThreadMessage = Message & { steps: string[] };
+export type ThreadMessage = Message & { steps: string[]; images: number };
+export const sessionImages = (id: string, at: string) => invoke<string[]>("session_images", { id, at });
 export const readSessionThread = (id: string) => invoke<{ messages: ThreadMessage[]; hidden: number }>("read_session_thread", { id });
 export const readAgentThread = (session: string, agent: string) => invoke<{ messages: ThreadMessage[]; hidden: number }>("read_agent_thread", { session, agent });
 export const readSession = (id: string) => invoke<{ messages: Message[]; hidden: number }>("read_session", { id });

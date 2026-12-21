@@ -1909,13 +1909,19 @@ async fn read_session_thread(app: AppHandle, id: String) -> Result<Thread, Strin
     blocking(app, move |state| {
         let mut messages = match session_files(state)?.get(&id) {
             Some(files) => transcript::read_thread(files),
-            None => messages_of(state, None, &id).into_iter().map(|m| transcript::Entry { role: m.role, text: m.text, at: m.at, steps: Vec::new() }).collect(),
+            None => messages_of(state, None, &id).into_iter().map(|m| transcript::Entry { role: m.role, text: m.text, at: m.at, steps: Vec::new(), images: 0 }).collect(),
         };
         let hidden = messages.len().saturating_sub(MAX_SHOWN_MESSAGES);
         messages.drain(..hidden);
         Ok(Thread { messages, hidden })
     })
     .await
+}
+
+/// The pictures of one message, for the conversation view. The UI names a session and a time, never a path.
+#[tauri::command]
+async fn session_images(app: AppHandle, id: String, at: String) -> Result<Vec<String>, String> {
+    blocking(app, move |state| Ok(session_files(state)?.get(&id).filter(|_| !at.is_empty()).map(|files| transcript::pictures(files, &at)).unwrap_or_default())).await
 }
 
 #[tauri::command]
@@ -2465,6 +2471,7 @@ pub fn run() {
             read_session,
             read_session_thread,
             read_agent_thread,
+            session_images,
             last_reply,
             search_conversations,
             handoff,

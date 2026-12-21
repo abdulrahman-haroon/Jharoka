@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { readAgentThread, readSessionThread, taskAllowAll, taskAnswer, taskDecide, type AgentTask, type Provider, type ThreadMessage, type Question, type TaskItem, type TaskRequest } from "../../api";
+import { readAgentThread, readSessionThread, sessionImages, taskAllowAll, taskAnswer, taskDecide, type AgentTask, type Provider, type ThreadMessage, type Question, type TaskItem, type TaskRequest } from "../../api";
 import { providerName } from "../Agents";
 import { Markdown } from "../../features/Markdown";
 import { imagesFor, splitAttached } from "../../features/sentImages";
@@ -188,11 +188,29 @@ export function TaskThread({ t, onChange, onError }: { t: AgentTask; onChange: (
   );
 }
 
+function SentPictures({ id, at, count, onOpen }: { id: string; at: string; count: number; onOpen: (src: string, alt: string) => void }) {
+  const [shown, setShown] = useState<string[] | null>(null);
+  useEffect(() => {
+    let alive = true;
+    sessionImages(id, at).then((s) => alive && setShown(s)).catch(() => alive && setShown([]));
+    return () => { alive = false; };
+  }, [id, at]);
+  if (shown?.length === 0) return <div className="ck-you-note sh-s sh-t3">{count} image{count === 1 ? "" : "s"} attached, no longer available</div>;
+  return (
+    <ul className="ck-you-images" aria-label="Attached images">
+      {shown?.map((src, i) => (
+        <li key={i}><button type="button" className="attach-open" onClick={() => onOpen(src, `Image ${i + 1}`)} aria-label={`View image ${i + 1} full size`} title="Click to enlarge"><img src={src} alt={`Image ${i + 1}`} /></button></li>
+      ))}
+    </ul>
+  );
+}
+
 const LIVE_REFRESH_MS = 3000;
 
 export function SessionThread({ id, provider, running, agent }: { id: string; provider: Provider; running: boolean; agent?: string }) {
   const [data, setData] = useState<{ messages: ThreadMessage[]; hidden: number } | null>(null);
   const [error, setError] = useState("");
+  const lightbox = useLightbox();
   useEffect(() => {
     let alive = true;
     setData(null);
@@ -204,12 +222,13 @@ export function SessionThread({ id, provider, running, agent }: { id: string; pr
   }, [id, running, agent]);
   return (
     <Feed follow={data}>
+      {lightbox.node}
       {error && <p className="sh-error" role="alert">{error}</p>}
       {!data && !error && <p className="sh-s sh-t3 ck-center">Reading the conversation…</p>}
       {data?.hidden ? <div className="ck-note sh-s sh-t3"><span>{data.hidden} older messages not shown</span></div> : null}
       {data && data.messages.length === 0 && <p className="sh-s sh-t3 ck-center">No conversation text found for this session.</p>}
       {data?.messages.map((m, i) => (m.role === "you"
-        ? <div key={i} className="ck-you">{agent && <span className="sh-cap ck-task">Task given</span>}{m.text}</div>
+        ? <div key={i} className="ck-you">{agent && <span className="sh-cap ck-task">Task given</span>}{m.text}{!agent && m.images > 0 && <SentPictures id={id} at={m.at} count={m.images} onOpen={lightbox.open} />}</div>
         : <div key={i} className="ck-agent">{(i === 0 || data.messages[i - 1].role !== "agent") && <Who name={providerName(provider)} />}{m.text && <Prose text={m.text} />}{m.steps.length > 0 && <Steps steps={m.steps} />}</div>))}
     </Feed>
   );
