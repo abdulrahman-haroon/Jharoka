@@ -84,9 +84,11 @@ export function Approval({ taskId, r, onDone, onError }: { taskId: string; r: Ta
   );
 }
 
-type Pick = { picked: string[]; other: boolean; text: string };
+export type Pick = { picked: string[]; other: boolean; text: string };
+export const noPick = (): Pick => ({ picked: [], other: false, text: "" });
+export const answerOf = (p: Pick) => [...p.picked, ...(p.other && p.text.trim() ? [p.text.trim()] : [])].join(", ");
 
-function QuestionBody({ q, value, onChange }: { q: Question; value: Pick; onChange: (p: Pick) => void }) {
+export function QuestionBody({ q, value, onChange }: { q: Question; value: Pick; onChange: (p: Pick) => void }) {
   const name = useId();
   const multi = q.multi_select;
   const toggle = (label: string) => onChange(multi
@@ -115,9 +117,8 @@ function QuestionBody({ q, value, onChange }: { q: Question; value: Pick; onChan
 }
 
 export function QuestionCard({ taskId, r, onDone, onError }: { taskId: string; r: TaskRequest; onDone: () => void; onError: (m: string) => void }) {
-  const [picks, setPicks] = useState<Pick[]>(() => r.questions.map(() => ({ picked: [], other: false, text: "" })));
+  const [picks, setPicks] = useState<Pick[]>(() => r.questions.map(noPick));
   const [busy, setBusy] = useState(false);
-  const answerOf = (p: Pick) => [...p.picked, ...(p.other && p.text.trim() ? [p.text.trim()] : [])].join(", ");
   const ready = r.questions.length > 0 && picks.every((p) => answerOf(p) !== "");
   const submit = () => {
     const answers: Record<string, string> = {};

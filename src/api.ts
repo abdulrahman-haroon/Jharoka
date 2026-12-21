@@ -282,8 +282,8 @@ export const ttsStatus = () => invoke<TtsStatus>("tts_status");
 export const ttsInstall = (voice: string) => invoke("tts_install", { voice });
 export const ttsRemove = () => invoke("tts_remove");
 export type Settings = { github: GithubSettings; alerts: AlertSettings; push: PushSettings; approvals: ApprovalSettings; sound: SoundSettings; limits: LimitSettings; history: HistorySettings; voice: VoiceSettings; speak: SpeakSettings };
-export const decidePermission = (requestId: string, allow: boolean, reason: string) =>
-  invoke("decide_permission", { requestId, allow, reason });
+export const decidePermission = (requestId: string, allow: boolean, reason: string, answers?: Record<string, string>) =>
+  invoke("decide_permission", { requestId, allow, reason, answers });
 export const getSettings = () => invoke<Settings>("get_settings");
 export const saveSettings = (settings: Settings) => invoke<Settings>("save_settings", { settings });
 export const testPush = (push: PushSettings) => invoke("test_push", { push });
