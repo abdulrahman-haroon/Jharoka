@@ -10,6 +10,10 @@ import { VoicePics } from "../components/VoicePics";
 import { intentQuestion } from "../components/VoiceCard";
 import { busyText, clock, initials, isBusy, limitLabel, sameProject, taskActivity, taskTitle, taskTone, type ProjectInfo, type Tone } from "../features/projects";
 import { Level, MicButton, hotkeyLabel, type VoiceInfo } from "../features/voice";
+import { buckets, layout, moonsOf } from "../features/workspace";
+import { Moons, moonSummary } from "../components/orbit/Moons";
+import { QuietChip } from "../components/orbit/QuietChip";
+import { useZoom } from "../components/orbit/useZoom";
 import { money, since, tokens } from "../format";
 
 type Props = {
@@ -24,11 +28,9 @@ type Props = {
   onTask: (t: AgentTask) => void;
   onChat: (project: string, session: string) => void;
   onAdd: () => void;
-  onMore: () => void;
   onChange: () => void;
 };
 
-const MAX_NODES = 12;
 const LABEL_ROOM = 84;
 const lower = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 
@@ -189,9 +191,11 @@ function Sparkline({ values }: { values: number[] }) {
   );
 }
 
-export function OrbitHome({ data, tasks, projects: everyProject, groups, group, onGroup, voice, onProject, onTask, onChat, onAdd, onMore, onChange }: Props) {
+export function OrbitHome({ data, tasks, projects: everyProject, groups, group, onGroup, voice, onProject, onTask, onChat, onAdd, onChange }: Props) {
   const projects = group ? everyProject.filter((p) => p.group === group) : everyProject;
   const [fieldRef, size] = useSize<HTMLDivElement>();
+  const zoom = useZoom(fieldRef, size);
+  const [openChip, setOpenChip] = useState<string | null>(null);
   const [text, setText] = useSharedDraft();
   useEffect(() => { voiceSurface(true).catch(() => {}); return () => { voiceSurface(false).catch(() => {}); }; }, []);
   const [error, setError] = useState("");
@@ -244,19 +248,17 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
   const orb = Math.round(Math.max(72, Math.min(150, reach * 0.4)));
   const rIn = Math.max(reach * 0.62, orb / 2 + 64);
   const R = Math.max(rIn + 72, reach);
-  const capIn = Math.max(3, Math.floor((2 * Math.PI * rIn) / 128));
-  const capOut = Math.max(4, Math.floor((2 * Math.PI * R) / 128) - 2);
-  const active = projects.filter((p) => p.tone !== "idle");
-  const inner = active.slice(0, Math.min(capIn, MAX_NODES));
-  const outer = [...active.slice(inner.length), ...projects.filter((p) => p.tone === "idle")].slice(0, Math.max(0, Math.min(capOut, MAX_NODES - inner.length)));
-  const hidden = projects.length - inner.length - outer.length;
-  const place = (r: number, deg: number) => ({ x: cx + r * Math.cos((deg * Math.PI) / 180), y: cy + r * Math.sin((deg * Math.PI) / 180) });
-  const nodes = [
-    ...inner.map((p, i) => ({ p, ...place(rIn, -50 + (i * 360) / inner.length) })),
-    ...outer.map((p, i) => ({ p, ...place(R, -115 + ((i + 1) * 360) / (outer.length + 2)) })),
-  ];
-  const addAt = place(R, -115);
-  const moreAt = place(R, -115 + ((outer.length + 1) * 360) / (outer.length + 2));
+  const moons = useMemo(() => moonsOf(tasks, sessions), [tasks, sessions]);
+  const arranged = useMemo(
+    () => (w > 0 ? layout(buckets(projects, moons), { cx, cy, rIn, rOut: R, spacing: 128 }) : { placed: [], chips: [] }),
+    [projects, moons, w, cx, cy, rIn, R],
+  );
+  const infoOf = new Map(projects.map((p) => [p.name, p]));
+  const nodes = arranged.placed.flatMap((n) => {
+    const p = infoOf.get(n.name);
+    return p ? [{ ...n, p }] : [];
+  });
+  const hidden = arranged.chips.reduce((n, c) => n + c.names.length, 0);
 
   const submit = () => {
     const words = text.trim();
@@ -340,9 +342,9 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
 
       <main className="orbit-stage" aria-label="Projects">
         <GroupTabs groups={groups} value={group} total={everyProject.length} onChange={onGroup} />
-        <div className={`orbit-field ${working ? "orbit-field-work" : ""}`} ref={fieldRef}>
+        <div className={`orbit-field ${working ? "orbit-field-work" : ""} ${zoom.dragging ? "orbit-field-drag" : ""}`} ref={fieldRef} {...zoom.bind}>
           {w > 0 && (
-            <>
+            <div className="orbit-world" style={{ transform: `translate(${zoom.view.x}px, ${zoom.view.y}px) scale(${zoom.view.scale})` }}>
               <svg className="orbit-svg" width={w} height={h} aria-hidden="true">
                 <circle className="orbit-line" cx={cx} cy={cy} r={R * 0.36} />
                 <circle className="orbit-line orbit-line-2" cx={cx} cy={cy} r={rIn} />
@@ -369,32 +371,37 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
                 <Eye width={orb} level={phase === "listening" ? view?.level ?? 0 : 0} />
                 <span className="sr-only" role="status">{phase === "listening" ? "Listening" : phase === "working" ? "Understanding what you said" : needing ? "Something needs you" : working ? "Agents are working" : "All quiet"}</span>
               </div>
-              {nodes.map(({ p, x, y }) => (
-                <button key={p.name} type="button" className={`orbit-node orbit-node-${p.tone}`} style={{ left: x, top: y }} onClick={() => onProject(p.name)} aria-label={`${p.name}: ${p.sub}. Open cockpit`}>
+              {nodes.map(({ p, x, y, moons: own }) => (
+                <button key={p.name} type="button" className={`orbit-node orbit-node-${p.tone}`} style={{ left: x, top: y }} onClick={() => onProject(p.name)} aria-label={`${p.name}: ${p.sub}, ${moonSummary(own)}. Open cockpit`}>
                   <span className="orbit-disc">
                     {initials(p.name)}
                     <Ring tone={p.tone} size={48} />
+                    <Moons moons={own} />
                     {p.pending > 0 && <span className="orbit-badge">{p.pending}</span>}
                   </span>
                   <span className="orbit-label">{p.name}</span>
                   <span className={`orbit-sub ${p.tone === "need" ? "orbit-sub-need" : ""}`}>{p.sub}</span>
                 </button>
               ))}
-              <button type="button" className="orbit-node orbit-add" style={{ left: addAt.x, top: addAt.y }} onClick={onAdd} aria-label="Add or clone a project">
-                <span className="orbit-disc"><PlusIcon size={14} /></span>
-                <span className="orbit-sub">Add or clone</span>
-              </button>
-              {hidden > 0 && (
-                <button type="button" className="orbit-node orbit-add" style={{ left: moreAt.x, top: moreAt.y }} onClick={onMore} aria-label={`${hidden} more projects. Open the menu to search them`}>
-                  <span className="orbit-disc">+{hidden}</span>
-                  <span className="orbit-sub">more</span>
-                </button>
-              )}
               {projects.length === 0 && <p className="orbit-hint-empty sh-s sh-t3" style={{ top: cy + orb / 2 + 28 }}>Add a folder or clone a repository to see it here.</p>}
-            </>
+            </div>
           )}
         </div>
 
+        {arranged.chips.length > 0 && (
+          <div className="orbit-pills" data-no-zoom>
+            {arranged.chips.map((c) => (
+              <QuietChip key={c.group} label={groups.find((g) => g.key === c.group)?.label ?? c.group} names={c.names} open={openChip === c.group} onToggle={() => setOpenChip(openChip === c.group ? null : c.group)} onClose={() => setOpenChip(null)} onPick={onProject} />
+            ))}
+          </div>
+        )}
+        <div className="orbit-tools" data-no-zoom role="group" aria-label="Add a project and zoom">
+          <button type="button" className="orbit-tool" onClick={onAdd} aria-label="Add or clone a project"><PlusIcon size={14} /><span>Add</span></button>
+          <span className="orbit-tools-sep" aria-hidden="true" />
+          <button type="button" className="orbit-tool" onClick={zoom.zoomOut} aria-label="Zoom out">−</button>
+          <button type="button" className="orbit-tool orbit-tool-pct" onClick={zoom.reset} aria-label="Reset zoom">{Math.round(zoom.view.scale * 100)}%</button>
+          <button type="button" className="orbit-tool" onClick={zoom.zoomIn} aria-label="Zoom in">+</button>
+        </div>
         <div className="orbit-dock">
           <div className="orbit-voice" role="status" aria-live="polite">
             {phase === "listening" && <><Level level={view?.level ?? 0} bars={13} /><span className="sh-accent-t">Listening</span>{view?.partial ? <span className="sh-t2 orbit-clip">“{view.partial}”</span> : <span className="sh-s sh-t3">{voice.settings?.mode === "toggle" ? `press ${hotkey} again to stop` : "let go when you are done"}</span>}</>}
@@ -441,8 +448,8 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
           {error && <p className="sh-error orbit-error" role="alert">{error}<button type="button" className="sh-link" onClick={() => setError("")}>Dismiss</button></p>}
         </div>
         <div className="orbit-foot sh-s sh-t3">
-          <span>Say a project name, or click a node to open it</span>
-          <span>{projects.length} project{projects.length === 1 ? "" : "s"}{hidden > 0 ? `, ${hidden} more in the menu` : ""} · {agents} agent{agents === 1 ? "" : "s"}</span>
+          <span>Say a project name, or click a node to open it. Scroll to zoom, drag to move</span>
+          <span>{projects.length} project{projects.length === 1 ? "" : "s"}{hidden > 0 ? `, ${hidden} quiet` : ""} · {agents} agent{agents === 1 ? "" : "s"}</span>
         </div>
       </main>
 

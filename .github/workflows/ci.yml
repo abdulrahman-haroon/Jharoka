@@ -47,7 +47,7 @@ jobs:
         run: npm run build
 
       - name: Graph layout and forecast tests
-        run: node scripts/test-graph-layout.mjs && node scripts/test-forecast.mjs && node scripts/test-blueprint-layout.mjs && node scripts/test-analytics.mjs && node scripts/test-github-stats.mjs && node scripts/test-markdown.mjs && node scripts/test-workspace.mjs
+        run: node scripts/test-graph-layout.mjs && node scripts/test-forecast.mjs && node scripts/test-blueprint-layout.mjs && node scripts/test-analytics.mjs && node scripts/test-github-stats.mjs && node scripts/test-markdown.mjs && node scripts/test-workspace.mjs && node scripts/test-zoom.mjs
 
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch
         with:

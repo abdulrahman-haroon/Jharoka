@@ -1,6 +1,6 @@
-// The workspace model: every chat (a "moon") with one lane, the queues the UI lists, and the
-// per-group buckets the orbit draws. Pure: no React, no invoke. Test: node scripts/test-workspace.mjs
 import type { AgentTask, Project, Provider, Session } from "../api";
+
+export type Listed = Pick<Project, "name" | "group" | "last">;
 
 export type Lane = "need" | "work" | "review" | "idle";
 
@@ -10,20 +10,15 @@ export type Moon = {
   title: string;
   provider: Provider;
   lane: Lane;
-  /** When the current state began (ms). */
-  since: number;
-  /** Percent of the context window, when known. */
-  contextPct: number | null;
-  /** Past the point where a new chat is cheaper than going on. */
-  big: boolean;
+    since: number;
+    contextPct: number | null;
+    big: boolean;
   cost: number;
   files: number;
   kind: "task" | "session";
-  /** The session id that opens it in the Cockpit, when there is one. */
-  session: string | null;
+    session: string | null;
 };
 
-/** 150K of a 200K window, the same point where the Cockpit warns. */
 export const BIG_CONTEXT_PCT = 75;
 const DAY_MS = 24 * 3600 * 1000;
 
@@ -46,8 +41,6 @@ function sessionLane(s: Session, now: number): Lane {
   return s.state === "done" && now - ms(s.last_active, 0) < DAY_MS ? "review" : "idle";
 }
 
-/** Chats Jharoka started (tasks) plus sessions seen in hooks and logs. A session that a task already
- *  covers is not listed twice, and idle sessions older than a day are left out as quiet. */
 export function moonsOf(tasks: AgentTask[], sessions: Session[], now = Date.now()): Moon[] {
   const taskSessions = new Set(tasks.map((t) => t.session_id).filter(Boolean));
   const fromTasks = tasks.map<Moon>((t) => ({
@@ -84,8 +77,6 @@ export function moonsOf(tasks: AgentTask[], sessions: Session[], now = Date.now(
   return [...fromTasks, ...fromSessions];
 }
 
-/** The lists beside the orbit: what needs you (longest waiting first), what is ready to look at
- *  (newest first) and what is running (longest running first). */
 export function queues(moons: Moon[]) {
   const pick = (lane: Lane) => moons.filter((m) => m.lane === lane);
   return {
@@ -98,17 +89,12 @@ export function queues(moons: Moon[]) {
 export type Bucket = { name: string; moons: Moon[] };
 export type GroupBucket = {
   key: string;
-  /** Inner ring: something needs you or is ready to look at. */
-  attention: Bucket[];
-  /** Outer ring: chats exist and none waits for you. */
-  active: Bucket[];
-  /** Folded into one "+N quiet" chip. */
-  quiet: Bucket[];
+    attention: Bucket[];
+    active: Bucket[];
+    quiet: Bucket[];
 };
 
-/** One bucket per group. Projects are ordered by how soon they need a person; `limit` caps the
- *  outer ring and sends the rest to quiet, so 33 repos stay readable. */
-export function buckets(projects: Project[], moons: Moon[], limit = 8): GroupBucket[] {
+export function buckets(projects: Listed[], moons: Moon[], limit = 8): GroupBucket[] {
   const groups = new Map<string, GroupBucket>();
   const rank = (b: Bucket) => (b.moons.some((m) => m.lane === "need") ? 0 : 1);
   for (const p of projects) {
@@ -130,4 +116,47 @@ export function buckets(projects: Project[], moons: Moon[], limit = 8): GroupBuc
     g.quiet.unshift(...g.active.splice(limit));
   }
   return [...groups.values()].sort((a, b) => Number(a.key === "other") - Number(b.key === "other") || a.key.localeCompare(b.key));
+}
+
+const GAP_DEG = 10;
+const MIN_SPACING = 120;
+
+export type Point = { x: number; y: number };
+export type Placed = Point & { name: string; ring: "inner" | "outer"; group: string; moons: Moon[] };
+export type QuietChip = { group: string; names: string[] };
+export type Layout = { placed: Placed[]; chips: QuietChip[] };
+export type Frame = { cx: number; cy: number; rIn: number; rOut: number; spacing?: number };
+
+const at = (f: Frame, r: number, deg: number): Point => ({ x: f.cx + r * Math.cos((deg * Math.PI) / 180), y: f.cy + r * Math.sin((deg * Math.PI) / 180) });
+const spread = (n: number, from: number, to: number) => Array.from({ length: n }, (_, i) => from + ((i + 0.5) / n) * (to - from));
+const room = (r: number, from: number, to: number, spacing: number) => Math.max(1, Math.floor((((to - from) / 360) * 2 * Math.PI * r) / spacing));
+
+export function layout(groups: GroupBucket[], frame: Frame): Layout {
+  const spacing = frame.spacing ?? MIN_SPACING;
+  const weight = groups.map((g) => Math.max(2, g.attention.length + g.active.length + g.quiet.length));
+  const total = weight.reduce((a, b) => a + b, 0) || 1;
+  const gap = groups.length > 1 ? GAP_DEG : 0;
+  const placed: Placed[] = [];
+  const chips: QuietChip[] = [];
+  let start = -90;
+  groups.forEach((g, i) => {
+    const span = (weight[i] / total) * 360;
+    const from = start + gap / 2;
+    const to = start + span - gap / 2;
+    start += span;
+    const innerRoom = room(frame.rIn, from, to, spacing);
+    const outerRoom = room(frame.rOut, from, to, spacing);
+    const inner = g.attention.slice(0, innerRoom);
+    const spilled = g.attention.slice(innerRoom);
+    const outer = [...g.active, ...spilled];
+    const quiet = g.quiet;
+    const ordered = [...outer, ...quiet];
+    const outerShown = ordered.slice(0, outerRoom);
+    const folded = ordered.slice(outerRoom);
+    spread(inner.length, from, to).forEach((deg, k) => placed.push({ ...at(frame, frame.rIn, deg), name: inner[k].name, ring: "inner", group: g.key, moons: inner[k].moons }));
+    const slots = spread(outerShown.length, from, to);
+    outerShown.forEach((b, k) => placed.push({ ...at(frame, frame.rOut, slots[k]), name: b.name, ring: "outer", group: g.key, moons: b.moons }));
+    if (folded.length) chips.push({ group: g.key, names: folded.map((b) => b.name) });
+  });
+  return { placed, chips };
 }
