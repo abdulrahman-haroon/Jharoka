@@ -18,7 +18,10 @@ const s = moonsOf(
   NOW,
 );
 assert.deepEqual(s.map((m) => m.id), ["task:t", "session:n", "session:bg", "session:d"]);
-assert.deepEqual(s.slice(1).map((m) => m.lane), ["need", "work", "review"]);
+assert.deepEqual(s.slice(1).map((m) => m.lane), ["need", "work", "idle"]);
+const seen = task({ id: "seen", status: "idle", started: ago(10) });
+assert.deepEqual(moonsOf([seen], [], NOW).map((m) => m.lane), ["review"]);
+assert.deepEqual(moonsOf([seen], [], NOW, new Set([reviewKey(seen)])).map((m) => m.lane), ["idle"]);
 
 const c = moonsOf([task({ context_pct: BIG_CONTEXT_PCT }), task({ id: "u", context_pct: BIG_CONTEXT_PCT - 1 }), task({ id: "k", context_pct: null })], [], NOW);
 assert.deepEqual(c.map((m) => m.big), [true, false, false]);

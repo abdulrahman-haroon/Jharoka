@@ -267,7 +267,7 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
   const orb = Math.round(Math.max(72, Math.min(150, reach * 0.4)));
   const rIn = Math.max(reach * 0.62, orb / 2 + 64);
   const R = Math.max(rIn + 72, reach);
-  const moons = useMemo(() => moonsOf(tasks, sessions), [tasks, sessions]);
+  const moons = useMemo(() => moonsOf(tasks, sessions, Date.now(), reviewed), [tasks, sessions, reviewed]);
   const arranged = useMemo(
     () => (w > 0 ? layout(buckets(projects, moons), { cx, cy, rIn, rOut: R, spacing: 128 }) : { placed: [], chips: [] }),
     [projects, moons, w, cx, cy, rIn, R],

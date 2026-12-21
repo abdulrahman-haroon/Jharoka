@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 const PROTOCOL: u64 = 1;
 const METHOD_NOT_FOUND: i64 = -32601;
 const MAX_TOOLS: usize = 400;
+const QUIET_UPDATES: [&str; 5] = ["user_message_chunk", "agent_thought_chunk", "usage_update", "session_info_update", "plan_removed"];
 
 #[derive(Debug, Clone, PartialEq)]
 struct Choice {
@@ -30,6 +31,7 @@ pub struct Bridge {
     asked: HashMap<String, (Value, Vec<Choice>)>,
     tools: HashMap<String, Value>,
     announced: HashSet<String>,
+    noted: HashSet<String>,
     text: String,
     messages: u64,
     requests: u64,
@@ -92,6 +94,7 @@ impl Bridge {
             asked: HashMap::new(),
             tools: HashMap::new(),
             announced: HashSet::new(),
+            noted: HashSet::new(),
             text: String::new(),
             messages: 0,
             requests: 0,
@@ -175,6 +178,15 @@ impl Bridge {
                     self.messages += 1;
                     step.to_task.push(assistant(self.messages, vec![json!({ "type": "tool_use", "id": format!("acp-plan-{}", self.messages), "name": "TodoWrite", "input": { "todos": todos } })]));
                 }
+            }
+            Some("available_commands_update") => {
+                let names: Vec<&str> = update["availableCommands"].as_array().into_iter().flatten().filter_map(|c| c["name"].as_str()).collect();
+                step.to_task.push(json!({ "type": "system", "subtype": "init", "slash_commands": names }).to_string());
+            }
+            Some(other) if !QUIET_UPDATES.contains(&other) && self.noted.insert(other.to_string()) => {
+                self.flush_text(step);
+                self.messages += 1;
+                step.to_task.push(assistant(self.messages, vec![json!({ "type": format!("update: {other}") })]));
             }
             _ => {}
         }
@@ -479,5 +491,18 @@ mod tests {
         assert_eq!(methods, ["initialize", "session/new", "session/prompt"]);
         out.write_all(b"{\"type\":\"user\",\"mess").unwrap();
         assert_eq!(raw.lock().unwrap().len(), sent.len());
+    }
+
+    #[test]
+    fn new_kinds_of_updates_are_shown_once_and_commands_reach_the_composer() {
+        let mut b = ready("/w");
+        let update = |u: Value| json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "update": u } }).to_string();
+        let first = b.from_agent(&update(json!({ "sessionUpdate": "brand_new_thing", "x": 1 })));
+        assert_eq!(parse(&first.to_task)[0]["message"]["content"][0]["type"], "update: brand_new_thing");
+        assert!(b.from_agent(&update(json!({ "sessionUpdate": "brand_new_thing" }))).to_task.is_empty());
+        assert!(b.from_agent(&update(json!({ "sessionUpdate": "agent_thought_chunk", "content": { "type": "text", "text": "hmm" } }))).to_task.is_empty());
+        let cmds = b.from_agent(&update(json!({ "sessionUpdate": "available_commands_update", "availableCommands": [{ "name": "context", "description": "x" }, { "name": "compact" }] })));
+        let line = &parse(&cmds.to_task)[0];
+        assert_eq!((line["subtype"].as_str(), line["slash_commands"].clone()), (Some("init"), json!(["context", "compact"])));
     }
 }

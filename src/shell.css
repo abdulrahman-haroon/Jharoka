@@ -1018,3 +1018,9 @@ html, body, #root { height: 100%; overflow: hidden; }
 .orbit-meter .orbit-track.sh-lvl-high i { background: var(--sh-danger); }
 .sh-s.sh-lvl-warn, b.sh-lvl-warn { color: var(--sh-need); }
 .sh-s.sh-lvl-high, b.sh-lvl-high { color: var(--sh-danger); }
+.attach-file { display: inline-flex; align-items: center; gap: 6px; max-width: 180px; height: 48px; padding: 0 10px; border: 1px solid var(--sh-hair2); border-radius: 8px; background: var(--sh-raise); color: var(--sh-t2); font-size: 12px; }
+.attach-file b { padding: 1px 5px; border-radius: 4px; background: var(--sh-hair2); color: var(--sh-t1); font-size: 10px; }
+.attach-file span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sh-meter.sh-meter-claude i { background: var(--claude, #e8875b); }
+.sh-meter.sh-meter-warn i { background: var(--sh-need); }
+.sh-meter.sh-meter-high i { background: var(--sh-danger); }

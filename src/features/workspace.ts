@@ -29,26 +29,26 @@ const ms = (iso: string | null | undefined, fallback: number) => {
 };
 const big = (pct: number | null) => pct != null && pct >= BIG_CONTEXT_PCT;
 
-function taskLane(t: AgentTask): Lane {
+function taskLane(t: AgentTask, reviewed: ReadonlySet<string>): Lane {
   if (t.status === "waiting" || t.pending.length > 0) return "need";
   if (t.status === "working") return "work";
-  return t.status === "idle" ? "review" : "idle";
+  return t.status === "idle" && !reviewed.has(reviewKey(t)) ? "review" : "idle";
 }
 
-function sessionLane(s: Session, now: number): Lane {
+function sessionLane(s: Session): Lane {
   if (s.state === "needs_you") return "need";
   if (s.state === "working" || s.agents_running > 0) return "work";
-  return s.state === "done" && now - ms(s.last_active, 0) < DAY_MS ? "review" : "idle";
+  return "idle";
 }
 
-export function moonsOf(tasks: AgentTask[], sessions: Session[], now = Date.now()): Moon[] {
+export function moonsOf(tasks: AgentTask[], sessions: Session[], now = Date.now(), reviewed: ReadonlySet<string> = new Set()): Moon[] {
   const taskSessions = new Set(tasks.map((t) => t.session_id).filter(Boolean));
   const fromTasks = tasks.map<Moon>((t) => ({
     id: `task:${t.id}`,
     project: t.project,
     title: t.items.find((i) => i.kind === "you")?.text.split("\n")[0].trim() || `Task in ${t.project}`,
     provider: t.agent === "copilot" ? "copilot" : "claude",
-    lane: taskLane(t),
+    lane: taskLane(t, reviewed),
     since: ms(t.started, now),
     contextPct: t.context_pct,
     big: big(t.context_pct),
@@ -64,7 +64,7 @@ export function moonsOf(tasks: AgentTask[], sessions: Session[], now = Date.now(
       project: s.project,
       title: s.title,
       provider: s.provider,
-      lane: sessionLane(s, now),
+      lane: sessionLane(s),
       since: ms(s.state_since, ms(s.last_active, now)),
       contextPct: s.context_pct,
       big: big(s.context_pct),

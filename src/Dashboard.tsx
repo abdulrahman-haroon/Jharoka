@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { gigabytes, useMachine } from "./features/machine";
-import { autoCheckEnabled, backgroundTasks, checkUpdate, claudePlugins, getSettings, hookStatus, takeNav, taskList, toggleWidget, useDashboard, voiceContext, workspaceProjects, projectGroups, type Groups, type AgentTask, type BackgroundTask, type HookStatus, type Nav, type Project, type UpdateInfo, type VoiceSettings } from "./api";
+import { autoCheckEnabled, backgroundTasks, checkUpdate, claudePlugins, getSettings, hookStatus, takeNav, taskList, toggleWidget, useDashboard, voiceContext, workspaceProjects, projectGroups, type Groups, type AgentTask, type BackgroundTask, type HookStatus, type Nav, type PlanLimit, type Project, type UpdateInfo, type VoiceSettings } from "./api";
 import { ChartIcon, CheckIcon, InboxIcon, ReportIcon, CompareIcon, PrIcon, ListIcon, FolderIcon, GraphIcon, HomeIcon, PulseIcon, RefreshIcon, SlidersIcon, SparkIcon, PlugIcon, PlusIcon, SpinIcon, TerminalIcon } from "./components/Icons";
 import { SessionsView } from "./views/SessionsView";
 import { ProjectsView } from "./views/ProjectsView";
@@ -29,7 +29,7 @@ import { CockpitView, type CockpitTarget } from "./views/CockpitView";
 import { NavDrawer } from "./components/NavDrawer";
 import { AddProjectDialog } from "./components/AddProjectDialog";
 import { buildGroups, useGroupPick } from "./features/groups";
-import { claudeFiveHour, limitLabel, limitLevel, projectInfos } from "./features/projects";
+import { claudeFiveHour, claudeWeek, projectInfos } from "./features/projects";
 import { hotkeyLabel, useVoiceView, type VoiceInfo } from "./features/voice";
 
 const PAGES = [
@@ -54,13 +54,18 @@ const PAGES = [
 const GROUPS = ["Watch", "Build", "Analyze", "System"] as const;
 type PageId = (typeof PAGES)[number]["id"];
 
-function Meter({ label, value }: { label: string; value: number | null }) {
+function usageTitle(l: PlanLimit) {
+  const resets = l.resets_at ? `, resets ${new Date(l.resets_at).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" })}` : "";
+  return `Claude ${l.window}${l.estimate ? ", estimate" : ""}${resets}`;
+}
+
+function Meter({ label, value, tone, estimate, title }: { label: string; value: number | null; tone?: "claude"; estimate?: boolean; title?: string }) {
   const level = value == null ? "" : value >= 90 ? "sh-meter-high" : value >= 75 ? "sh-meter-warn" : "";
   return (
-    <span className="sh-meter-row">
+    <span className="sh-meter-row" title={title}>
       {label}
-      <span className={`sh-meter ${level}`} role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={value ?? undefined}><i style={{ width: `${value ?? 0}%` }} /></span>
-      <b>{value == null ? "…" : `${value}%`}</b>
+      <span className={`sh-meter ${tone ? `sh-meter-${tone}` : ""} ${level}`} role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={value ?? undefined}><i style={{ width: `${value ?? 0}%` }} /></span>
+      <b className={level.replace("sh-meter-", "sh-lvl-")}>{value == null ? "…" : `${estimate ? "~" : ""}${value}%`}</b>
     </span>
   );
 }
@@ -171,6 +176,7 @@ export default function Dashboard() {
   const setupNeeded = !!hooks && hooks.missing.length > 0;
   const machine = useMachine();
   const five = data ? claudeFiveHour(data.limits) : null;
+  const week = data ? claudeWeek(data.limits) : null;
 
   const navigate = (target: string) => {
     setMenu(false);
@@ -235,7 +241,12 @@ export default function Dashboard() {
           {needs > 0 && <button type="button" className="sh-stat sh-stat-need" onClick={() => navigate("home")}><span className="sh-dot sh-need" aria-hidden="true" />{needs} need{needs === 1 ? "s" : ""} you</button>}
           {data && working === 0 && needs === 0 && <span className="sh-stat sh-t3">All quiet</span>}
           {machine && <span className="sh-stat sh-hide-s" title={`This computer: ${machine.cpu_percent ?? "measuring"}% of the processor, ${gigabytes(machine.memory_used_mb)} of ${gigabytes(machine.memory_total_mb)} memory`}><Meter label="CPU" value={machine.cpu_percent} /><Meter label="RAM" value={machine.memory_percent} /></span>}
-          {five && <span className="sh-stat sh-hide-s" title={`${five.window}${five.estimate ? ", estimate" : ""}${five.resets_at ? `, resets ${new Date(five.resets_at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}` : ""}`}>Claude 5 h <b className={limitLevel(five.used_percent)}>{limitLabel(five)}</b></span>}
+          {five && (
+            <span className="sh-stat sh-hide-s">
+              <Meter label="Claude 5h" value={Math.round(five.used_percent)} tone="claude" estimate={five.estimate} title={usageTitle(five)} />
+              {week && <Meter label="Week" value={Math.round(week.used_percent)} tone="claude" estimate={week.estimate} title={usageTitle(week)} />}
+            </span>
+          )}
         </div>
         <span className="sh-vrule" aria-hidden="true" />
         {pluginCount !== null && pluginCount > 0 && (

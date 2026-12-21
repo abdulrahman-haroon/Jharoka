@@ -3,9 +3,16 @@ import type { Attachment } from "../api";
 import { CloseIcon } from "./Icons";
 import { useLightbox } from "./Lightbox";
 
-const MAX_IMAGES = 4;
-const MAX_BYTES = 5 * 1024 * 1024;
-const TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+const MAX_FILES = 10;
+const MAX_PICTURES = 4;
+const MAX_PICTURE_BYTES = 5 * 1024 * 1024;
+const MAX_FILE_BYTES = 32 * 1024 * 1024;
+const PICTURES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+const DOCUMENT_EXTENSIONS = [".pdf", ".docx", ".txt", ".md", ".json", ".csv", ".log", ".xml", ".yml", ".yaml", ".toml", ".html", ".css", ".sql", ".ts", ".tsx", ".js", ".jsx", ".py", ".rs", ".go", ".java", ".cs", ".sh", ".ps1"];
+const TYPES = [...PICTURES, ...DOCUMENT_EXTENSIONS];
+
+const isPicture = (f: File) => PICTURES.includes(f.type);
+const isDocument = (f: File) => f.type === "application/pdf" || f.type.startsWith("text/") || DOCUMENT_EXTENSIONS.some((e) => f.name.toLowerCase().endsWith(e));
 
 export type Picked = Attachment & { preview: string };
 
@@ -27,18 +34,23 @@ export function useAttachments() {
 
   const add = useCallback(async (files: File[]) => {
     setProblem("");
-    const images = files.filter((f) => TYPES.includes(f.type));
-    if (images.length < files.length) setProblem("Only PNG, JPEG, GIF and WebP images can be attached.");
-    const tooBig = images.find((f) => f.size > MAX_BYTES);
-    if (tooBig) return setProblem(`${tooBig.name || "That image"} is larger than 5 MB.`);
+    const accepted = files.filter((f) => isPicture(f) || isDocument(f));
+    if (accepted.length < files.length) setProblem("Pictures (PNG, JPEG, GIF, WebP), PDF, Word (.docx) and text files can be attached.");
+    const tooBig = accepted.find((f) => f.size > (isPicture(f) ? MAX_PICTURE_BYTES : MAX_FILE_BYTES));
+    if (tooBig) return setProblem(`${tooBig.name || "That file"} is larger than ${isPicture(tooBig) ? "5" : "32"} MB.`);
     try {
-      const read_ = await Promise.all(images.map(read));
+      const read_ = await Promise.all(accepted.map(read));
       setItems((current) => {
-        if (current.length + read_.length > MAX_IMAGES) {
-          setProblem(`Attach at most ${MAX_IMAGES} images.`);
+        const next = [...current, ...read_];
+        if (next.length > MAX_FILES) {
+          setProblem(`Attach at most ${MAX_FILES} files.`);
           return current;
         }
-        return [...current, ...read_];
+        if (next.filter((i) => i.preview.startsWith("data:image/")).length > MAX_PICTURES) {
+          setProblem(`Attach at most ${MAX_PICTURES} pictures.`);
+          return current;
+        }
+        return next;
       });
     } catch (e) {
       setProblem(String(e));
@@ -58,8 +70,8 @@ export function AttachmentBar({ attachments, disabled }: Props) {
   return (
     <div className="attach">
       <div className="attach-row">
-        <button type="button" className="ghost" disabled={disabled || items.length >= MAX_IMAGES} onClick={() => input.current?.click()}>Attach an image</button>
-        <span className="field-hint">Or paste or drop one into the box. PNG, JPEG, GIF or WebP, up to 5 MB.</span>
+        <button type="button" className="ghost" disabled={disabled || items.length >= MAX_FILES} onClick={() => input.current?.click()}>Attach a file</button>
+        <span className="field-hint">Or paste or drop files into the box. Pictures (up to 5 MB), PDF, Word and text files (up to 32 MB).</span>
         <input ref={input} type="file" accept={TYPES.join(",")} multiple hidden onChange={(e) => { void add([...(e.target.files ?? [])]); e.target.value = ""; }} />
       </div>
       <AttachmentList attachments={attachments} />
@@ -77,9 +89,16 @@ export function AttachmentList({ attachments }: { attachments: ReturnType<typeof
         <ul className="attach-list">
           {items.map((item, i) => (
             <li key={i}>
-              <button type="button" className="attach-open" onClick={() => lightbox.open(item.preview, item.name)} aria-label={`View ${item.name} full size`} title="Click to enlarge">
-                <img src={item.preview} alt={item.name} />
-              </button>
+              {item.preview.startsWith("data:image/") ? (
+                <button type="button" className="attach-open" onClick={() => lightbox.open(item.preview, item.name)} aria-label={`View ${item.name} full size`} title="Click to enlarge">
+                  <img src={item.preview} alt={item.name} />
+                </button>
+              ) : (
+                <span className="attach-file" title={item.name}>
+                  <b>{item.name.split(".").pop()?.slice(0, 4).toUpperCase() || "FILE"}</b>
+                  <span>{item.name}</span>
+                </span>
+              )}
               <button type="button" className="attach-remove" aria-label={`Remove ${item.name}`} onClick={() => remove(i)}><CloseIcon size={12} /></button>
             </li>
           ))}
@@ -91,7 +110,7 @@ export function AttachmentList({ attachments }: { attachments: ReturnType<typeof
 }
 
 export const IMAGE_TYPES = TYPES.join(",");
-export const MAX_ATTACHMENTS = MAX_IMAGES;
+export const MAX_ATTACHMENTS = MAX_FILES;
 
 export function useImageDrop(add: (files: File[]) => Promise<void>) {
   const [over, setOver] = useState(false);

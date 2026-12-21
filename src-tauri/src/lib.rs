@@ -1275,14 +1275,16 @@ async fn task_start(app: AppHandle, project: String, prompt: String, resume: Opt
     let handle = app.clone();
     blocking(app, move |s| {
         let (model, effort) = (model.as_deref().filter(|m| !m.is_empty()), effort.as_deref().filter(|e| !e.is_empty()));
+        let (pictures, files) = images::prepare(images)?;
+        let prompt = format!("{prompt}{files}");
         let options = assistant::NewChat { isolate: isolate == Some(true), lean: lean == Some(true), copilot: agent.as_deref() == Some("copilot") };
         if options.isolate || options.lean || options.copilot {
             if resume.is_some() {
                 return Err("An isolated copy, a lean start or another agent only works for a new chat.".into());
             }
-            return assistant::start_new_task(&handle, s, &project, &prompt, model, effort, options, &images::check(images)?);
+            return assistant::start_new_task(&handle, s, &project, &prompt, model, effort, options, &pictures);
         }
-        assistant::start_task(&handle, s, &project, &prompt, resume.as_deref().map(|r| (r, false)), model, effort, &images::check(images)?)
+        assistant::start_task(&handle, s, &project, &prompt, resume.as_deref().map(|r| (r, false)), model, effort, &pictures)
     })
     .await
 }
@@ -1404,7 +1406,11 @@ fn task_list(state: TauriState<'_, AppState>) -> Vec<workspace::Task> {
 
 #[tauri::command]
 async fn task_send(app: AppHandle, id: String, message: String, images: Vec<images::Attachment>) -> Result<(), String> {
-    blocking(app, move |s| s.tasks.send(&id, &message, &images::check(images)?)).await
+    blocking(app, move |s| {
+        let (pictures, files) = images::prepare(images)?;
+        s.tasks.send(&id, &format!("{message}{files}"), &pictures)
+    })
+    .await
 }
 
 /// Answers one permission request of a task. Only a request the task is waiting on can be answered.
