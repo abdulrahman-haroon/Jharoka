@@ -988,3 +988,15 @@ html, body, #root { height: 100%; overflow: hidden; }
 .ck-diff-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
 .ck-diff-cur .ck-diff-head { box-shadow: inset 3px 0 0 var(--sh-accent); }
 .ck-diff { margin-bottom: 14px; }
+
+.orbit-run-on { background: var(--sh-hover); }
+.orbit-review { position: absolute; left: 14px; right: 14px; bottom: 176px; z-index: 4; display: flex; flex-direction: column; gap: 10px; max-height: 46%; padding: 12px 14px; border: 1px solid var(--sh-hair2); border-radius: 12px; background: var(--sh-raise); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35); }
+.orbit-review-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.orbit-review-meta { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.orbit-review-body { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 16px; min-height: 0; overflow: auto; }
+.orbit-review-sum p { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.orbit-review-files ul { margin: 6px 0 0; padding: 0; list-style: none; }
+.orbit-review-files li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 20px; color: var(--sh-t2); }
+.orbit-review-actions { display: flex; align-items: center; gap: 8px; }
+.orbit-review-actions kbd { margin-left: 6px; padding: 0 5px; border: 1px solid var(--sh-hair2); border-radius: 4px; font: 600 10px/16px var(--sh-font); opacity: 0.75; }
+.orbit-review-actions .sh-pri kbd { border-color: currentColor; opacity: 0.9; }

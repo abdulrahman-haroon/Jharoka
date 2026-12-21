@@ -10,7 +10,9 @@ import { VoicePics } from "../components/VoicePics";
 import { intentQuestion } from "../components/VoiceCard";
 import { busyText, clock, initials, isBusy, limitLabel, sameProject, taskActivity, taskTitle, taskTone, type ProjectInfo, type Tone } from "../features/projects";
 import { Level, MicButton, hotkeyLabel, type VoiceInfo } from "../features/voice";
-import { buckets, layout, moonsOf } from "../features/workspace";
+import { buckets, lastReply, layout, moonsOf, reviewKey, reviewQueue } from "../features/workspace";
+import { useReviewed } from "../features/reviewed";
+import { ReviewPanel } from "../components/orbit/ReviewPanel";
 import { Moons, moonSummary } from "../components/orbit/Moons";
 import { QuietChip } from "../components/orbit/QuietChip";
 import { useZoom } from "../components/orbit/useZoom";
@@ -196,6 +198,8 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
   const [fieldRef, size] = useSize<HTMLDivElement>();
   const zoom = useZoom(fieldRef, size);
   const [openChip, setOpenChip] = useState<string | null>(null);
+  const [reviewed, markReviewed] = useReviewed();
+  const [picked, setPicked] = useState<string | null>(null);
   const [text, setText] = useSharedDraft();
   useEffect(() => { voiceSurface(true).catch(() => {}); return () => { voiceSurface(false).catch(() => {}); }; }, []);
   const [error, setError] = useState("");
@@ -238,7 +242,11 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
     ...outsideSessions.filter((s) => isBusy(s) || s.state === "done").map((s) => ({ key: s.id, tone: (isBusy(s) ? "work" : "done") as Tone, name: s.project, time: isBusy(s) ? since(s.state_since ?? s.started) : `${since(s.last_active)} ago`, sub: `${providerName(s.provider)} · ${s.state === "working" ? (s.message || s.title || "working") : s.agents_running > 0 ? busyText(s) : s.title ? `done: ${s.title}` : "done"}`, open: () => onChat(s.project, s.id), working: isBusy(s) })),
   ].sort((a, b) => Number(b.working) - Number(a.working)).slice(0, 6);
 
-  const finished = tasks.filter((t) => t.status === "idle" && t.items.some((i) => i.kind === "agent")).slice(-3).reverse();
+  const queue = useMemo(() => reviewQueue(tasks, reviewed), [tasks, reviewed]);
+  const finished = queue.slice(0, 5);
+  const current = queue.find((t) => t.id === picked) ?? null;
+  const currentIndex = current ? queue.indexOf(current) : -1;
+  const step = (from: number) => queue[(from + 1) % queue.length]?.id ?? null;
   const events = useMemo(() => activity(tasks, sessions), [tasks, sessions]);
 
   const { w, h } = size;
@@ -291,9 +299,9 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
           <section className="orbit-sec" aria-labelledby="orbit-finished">
             <h2 id="orbit-finished" className="sh-cap">Ready for review</h2>
             {finished.map((t) => {
-              const reply = [...t.items].reverse().find((i) => i.kind === "agent")?.text.replace(/\s+/g, " ").trim() ?? "";
+              const reply = lastReply(t).replace(/\s+/g, " ");
               return (
-                <button key={t.id} type="button" className="orbit-run" onClick={() => onTask(t)}>
+                <button key={t.id} type="button" className={`orbit-run ${t.id === picked ? "orbit-run-on" : ""}`} aria-pressed={t.id === picked} onClick={() => setPicked(t.id === picked ? null : t.id)}>
                   <span className="sh-dot sh-done" aria-hidden="true" />
                   <span className="orbit-run-body">
                     <span className="orbit-row-top"><span className="orbit-name">{t.project}</span><span className="sh-s sh-t3">{t.files.length ? `${t.files.length} file${t.files.length === 1 ? "" : "s"} changed` : "no files changed"}</span></span>
@@ -302,7 +310,7 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
                 </button>
               );
             })}
-            <p className="sh-s sh-t3 orbit-empty">Say or type below to carry on in the same chat.</p>
+            <p className="sh-s sh-t3 orbit-empty">Pick one to review it here, or open it to carry on in the same chat.</p>
           </section>
         )}
         <section className="orbit-sec" aria-labelledby="orbit-running">
@@ -402,6 +410,18 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
           <button type="button" className="orbit-tool orbit-tool-pct" onClick={zoom.reset} aria-label="Reset zoom">{Math.round(zoom.view.scale * 100)}%</button>
           <button type="button" className="orbit-tool" onClick={zoom.zoomIn} aria-label="Zoom in">+</button>
         </div>
+        {current && (
+          <ReviewPanel
+            task={current}
+            index={currentIndex}
+            total={queue.length}
+            onOpen={() => onTask(current)}
+            onAsk={() => { setText(`Ask Claude in ${current.project} to `); input.current?.focus(); }}
+            onReviewed={() => { markReviewed(reviewKey(current)); setPicked(queue.length > 1 ? step(currentIndex) : null); }}
+            onNext={() => setPicked(step(currentIndex))}
+            onClose={() => setPicked(null)}
+          />
+        )}
         <div className="orbit-dock">
           <div className="orbit-voice" role="status" aria-live="polite">
             {phase === "listening" && <><Level level={view?.level ?? 0} bars={13} /><span className="sh-accent-t">Listening</span>{view?.partial ? <span className="sh-t2 orbit-clip">“{view.partial}”</span> : <span className="sh-s sh-t3">{voice.settings?.mode === "toggle" ? `press ${hotkey} again to stop` : "let go when you are done"}</span>}</>}

@@ -160,3 +160,15 @@ export function layout(groups: GroupBucket[], frame: Frame): Layout {
   });
   return { placed, chips };
 }
+
+export const reviewKey = (t: AgentTask) => `${t.id}:${t.items.length}`;
+
+export function reviewQueue(tasks: AgentTask[], reviewed: ReadonlySet<string>): AgentTask[] {
+  return tasks
+    .filter((t) => t.status === "idle" && t.items.some((i) => i.kind === "agent") && !reviewed.has(reviewKey(t)))
+    .sort((a, b) => Date.parse(b.started) - Date.parse(a.started));
+}
+
+export function lastReply(t: AgentTask): string {
+  return [...t.items].reverse().find((i) => i.kind === "agent")?.text.trim() ?? "";
+}
