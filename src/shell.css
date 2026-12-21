@@ -1003,3 +1003,18 @@ html, body, #root { height: 100%; overflow: hidden; }
 .ck-new-check { flex-direction: row; align-items: center; gap: 8px; }
 .orbit-chip-head { padding: 6px 10px 2px; }
 .orbit-chip-list > [role="group"] { display: flex; flex-direction: column; }
+.sh-meter-row { display: inline-flex; align-items: center; gap: 6px; margin-right: 10px; }
+.sh-meter-row:last-child { margin-right: 0; }
+.sh-meter { display: inline-block; width: 34px; height: 4px; overflow: hidden; border-radius: 2px; background: var(--sh-hair2); }
+.sh-meter i { display: block; height: 100%; background: var(--sh-accent); transition: width 0.4s; }
+.sh-meter-warn i { background: var(--sh-need); }
+.sh-meter-high i { background: var(--sh-danger); }
+.orbit-meter .orbit-track { height: 5px; border-radius: 3px; }
+.orbit-meter .orbit-track i { height: 5px; border-radius: 3px; background: var(--sh-accent); transition: width 0.4s; }
+.orbit-meter .orbit-track-claude i { background: var(--claude, #e8875b); }
+.orbit-meter .orbit-track-codex i { background: var(--sh-work); }
+.orbit-meter .orbit-track-copilot i { background: var(--copilot, #a78bfa); }
+.orbit-meter .sh-lvl-warn i, .orbit-meter .orbit-track.sh-lvl-warn i { background: var(--sh-need); }
+.orbit-meter .orbit-track.sh-lvl-high i { background: var(--sh-danger); }
+.sh-s.sh-lvl-warn, b.sh-lvl-warn { color: var(--sh-need); }
+.sh-s.sh-lvl-high, b.sh-lvl-high { color: var(--sh-danger); }

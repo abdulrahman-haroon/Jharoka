@@ -386,6 +386,8 @@ export type TaskDetails = {
 export type Attachment = { name: string; data: string };
 export const taskStart = (project: string, prompt: string, resume: string | null, images: Attachment[] = [], model: string | null = null, effort: string | null = null, isolate = false, lean = false, agent: "claude" | "copilot" = "claude") => invoke<string>("task_start", { project, prompt, resume, images, model, effort, isolate, lean, agent });
 export const taskWorktreeAccept = (id: string) => invoke<string>("task_worktree_accept", { id });
+export type SystemStats = { cpu_percent: number | null; memory_percent: number; memory_used_mb: number; memory_total_mb: number };
+export const systemStats = () => invoke<SystemStats | null>("system_stats");
 export const taskWorktreeDiscard = (id: string) => invoke<void>("task_worktree_discard", { id });
 export const taskSetModel = (id: string, model: string) => invoke("task_set_model", { id, model });
 export type ProjectFolder = { name: string; path: string };

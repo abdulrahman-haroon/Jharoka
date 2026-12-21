@@ -39,6 +39,7 @@ mod sound;
 mod speech;
 mod starter;
 mod stats;
+mod system;
 mod transcript;
 mod tts;
 mod voice;
@@ -84,6 +85,9 @@ struct AppState {
     /// Claude Code's plan-limit numbers, saved by the status-line wrapper.
     claude_limits_path: PathBuf,
     claude_probe: Mutex<Vec<logs::PlanLimit>>,
+    claude_usage_path: PathBuf,
+    claude_probe_tried: std::sync::atomic::AtomicBool,
+    machine: Mutex<system::Sampler>,
     settings: Mutex<settings::Settings>,
     github: Mutex<Option<(std::time::Instant, github::GithubStats)>>,
     github_progress: github::Progress,
@@ -509,15 +513,19 @@ const USAGE_EVERY: Duration = Duration::from_secs(15 * 60);
 
 fn spawn_usage_probe(app: AppHandle) {
     std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_secs(20));
+        std::thread::sleep(Duration::from_secs(2));
         loop {
             let state = app.state::<AppState>();
             let wanted = state.settings.lock().map(|s| !s.limits.claude_probe_off).unwrap_or(false);
             if wanted && actions::claude_available() {
                 match actions::claude_usage(Duration::from_secs(40)) {
                     Ok(text) => {
-                        let found = limits::claude_usage(&text, Timestamp::now());
+                        let at = Timestamp::now();
+                        let found = limits::claude_usage(&text, at);
                         if !found.is_empty() {
+                            if let Err(e) = write_atomic(&state.claude_usage_path, &limits::usage_snapshot(&text, at)) {
+                                eprintln!("[agentpulse] couldn't remember the Claude usage reading: {e}");
+                            }
                             if let Ok(mut slot) = state.claude_probe.lock() {
                                 *slot = found;
                             }
@@ -526,6 +534,7 @@ fn spawn_usage_probe(app: AppHandle) {
                     Err(e) => eprintln!("[agentpulse] Claude usage check skipped: {e}"),
                 }
             }
+            state.claude_probe_tried.store(true, std::sync::atomic::Ordering::Relaxed);
             std::thread::sleep(USAGE_EVERY);
         }
     });
@@ -1384,6 +1393,11 @@ fn workspace_forget_folder(state: TauriState<'_, AppState>, name: String) -> Res
 }
 
 #[tauri::command]
+fn system_stats(state: TauriState<'_, AppState>) -> Option<system::Stats> {
+    state.machine.lock().ok()?.read()
+}
+
+#[tauri::command]
 fn task_list(state: TauriState<'_, AppState>) -> Vec<workspace::Task> {
     state.tasks.list()
 }
@@ -1508,7 +1522,8 @@ fn build_dashboard(state: &AppState) -> Result<stats::Dashboard, String> {
     }
     d.limits = limits::one_per_window(std::mem::take(&mut d.limits));
     let cal = state.settings.lock().map(|s| s.limits.calibration()).unwrap_or_default();
-    if !d.limits.iter().any(|l| l.provider == logs::Provider::Claude) {
+    let waiting_for_real = !state.claude_probe_tried.load(std::sync::atomic::Ordering::Relaxed) && state.settings.lock().map(|s| !s.limits.claude_probe_off).unwrap_or(false) && actions::claude_available();
+    if !waiting_for_real && !d.limits.iter().any(|l| l.provider == logs::Provider::Claude) {
         d.limits.extend(limits::claude_estimate(cache.requests(), &cal, now.timestamp()));
     }
     limits::apply_hits(&mut d.limits, cache.meta().values().filter_map(|m| m.limit_hit.as_ref()), now.timestamp());
@@ -2595,6 +2610,7 @@ pub fn run() {
             task_set_model,
             task_stop,
             task_dismiss,
+            system_stats,
             task_worktree_accept,
             task_worktree_discard,
             voice_status,
@@ -2724,7 +2740,10 @@ pub fn run() {
                 states: Mutex::new(HashMap::new()),
                 script_path,
                 claude_limits_path: data.join("claude-limits.json"),
-                claude_probe: Mutex::new(Vec::new()),
+                claude_probe: Mutex::new(limits::usage_from_snapshot(&std::fs::read_to_string(data.join("claude-usage.json")).unwrap_or_default())),
+                claude_usage_path: data.join("claude-usage.json"),
+                claude_probe_tried: std::sync::atomic::AtomicBool::new(false),
+                machine: Mutex::new(system::Sampler::default()),
                 settings: Mutex::new(settings::load(&data.join("settings.json"))),
                 github: Mutex::new(None),
                 github_progress: github::Progress::default(),

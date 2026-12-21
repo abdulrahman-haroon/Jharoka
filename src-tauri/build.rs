@@ -33,6 +33,7 @@ fn main() {
         "read_session_thread",
         "session_images",
         "task_worktree_accept",
+        "system_stats",
         "task_worktree_discard",
         "read_agent_thread",
         "last_reply",

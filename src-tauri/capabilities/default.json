@@ -39,6 +39,7 @@
     "allow-read-session-thread",
     "allow-session-images",
     "allow-task-worktree-accept",
+    "allow-system-stats",
     "allow-task-worktree-discard",
     "allow-read-agent-thread",
     "allow-search-conversations",

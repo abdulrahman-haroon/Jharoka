@@ -8,7 +8,7 @@ import { CheckIcon, PlusIcon, SpinIcon } from "../components/Icons";
 import { useSharedDraft } from "../features/draft";
 import { VoicePics } from "../components/VoicePics";
 import { intentQuestion } from "../components/VoiceCard";
-import { busyText, clock, initials, isBusy, limitLabel, sameProject, taskActivity, taskTitle, taskTone, type ProjectInfo, type Tone } from "../features/projects";
+import { busyText, clock, initials, isBusy, limitLabel, limitLevel, sameProject, taskActivity, taskTitle, taskTone, type ProjectInfo, type Tone } from "../features/projects";
 import { Level, MicButton, hotkeyLabel, type VoiceInfo } from "../features/voice";
 import { baseProject, bigChats, buckets, lastReply, layout, moonsOf, reviewKey, reviewQueue } from "../features/workspace";
 import { useReviewed } from "../features/reviewed";
@@ -504,8 +504,8 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
           {(data?.limits ?? []).map((l) => (
             <div key={`${l.provider}-${l.window}`} className="orbit-meter" title={l.estimate ? "Estimate from the logs on this PC" : l.detail ?? undefined}>
               <span>{providerName(l.provider)} · {l.window}</span>
-              <span className="sh-s sh-t2">{limitLabel(l)}{l.estimate ? " est." : ""}{l.resets_at ? ` · resets ${clock(l.resets_at)}` : ""}{!l.estimate && staleNote(l.as_of, now) ? ` · ${staleNote(l.as_of, now)}` : ""}</span>
-              <span className={`orbit-track ${l.used_percent >= 90 ? "orbit-track-high" : ""}`}><i style={{ width: `${Math.max(0, Math.min(100, l.used_percent))}%` }} /></span>
+              <span className={`sh-s sh-t2 ${limitLevel(l.used_percent)}`}>{limitLabel(l)}{l.estimate ? " est." : ""}{l.resets_at ? ` · resets ${clock(l.resets_at)}` : ""}{!l.estimate && staleNote(l.as_of, now) ? ` · ${staleNote(l.as_of, now)}` : ""}</span>
+              <span className={`orbit-track orbit-track-${l.provider} ${limitLevel(l.used_percent)}`}><i style={{ width: `${Math.max(0, Math.min(100, l.used_percent))}%` }} /></span>
             </div>
           ))}
         </section>

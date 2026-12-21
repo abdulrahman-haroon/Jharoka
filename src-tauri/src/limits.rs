@@ -165,6 +165,18 @@ fn week_reset(rest: &str, now: Timestamp) -> Option<Timestamp> {
     Some(if this < now - jiff::SignedDuration::from_secs(2 * 24 * 3600) { at(year + 1)? } else { this })
 }
 
+pub fn usage_snapshot(text: &str, at: Timestamp) -> String {
+    serde_json::json!({ "at": at.to_string(), "text": text }).to_string()
+}
+
+pub fn usage_from_snapshot(snapshot: &str) -> Vec<PlanLimit> {
+    let Ok(v) = serde_json::from_str::<Value>(snapshot) else { return vec![] };
+    match (v["at"].as_str().and_then(|t| t.parse::<Timestamp>().ok()), v["text"].as_str()) {
+        (Some(at), Some(text)) => claude_usage(text, at),
+        _ => vec![],
+    }
+}
+
 pub fn usage_result(json: &str) -> Result<String, String> {
     let v: Value = serde_json::from_str(json).map_err(|_| "Claude Code's answer couldn't be read.".to_string())?;
     let free = v["total_cost_usd"].as_f64() == Some(0.0) && v["num_turns"].as_u64() == Some(0);
@@ -488,6 +500,17 @@ mod tests {
         assert!(usage_result(r#"{"is_error":false,"num_turns":0,"result":"no cost field"}"#).is_err());
         assert!(usage_result(r#"{"is_error":true,"num_turns":0,"total_cost_usd":0,"result":"x"}"#).is_err());
         assert!(usage_result("not json").is_err());
+    }
+
+    #[test]
+    fn the_last_real_reading_survives_a_restart() {
+        let at: Timestamp = "2026-12-21T22:57:00Z".parse().unwrap();
+        let again = usage_from_snapshot(&usage_snapshot(USAGE, at));
+        assert_eq!(again, claude_usage(USAGE, at));
+        assert_eq!(again.len(), 2);
+        assert!(usage_from_snapshot("").is_empty());
+        assert!(usage_from_snapshot(r#"{"at":"nope","text":"x"}"#).is_empty());
+        assert!(usage_from_snapshot(r#"{"at":"2026-12-21T22:57:00Z"}"#).is_empty());
     }
 
     #[test]
