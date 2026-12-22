@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import {
-  connectHooks, disconnectHooks, getAutostart, getSettings, saveSettings, setAutostart,
-  type HookStatus, type Settings, type Source,
+  agentClis, agentSetup, connectHooks, disconnectHooks, getAutostart, getSettings, saveSettings, setAutostart,
+  type AgentCli, type HookStatus, type Settings, type Source,
 } from "../api";
 import { AlertIcon, CheckIcon } from "../components/Icons";
+import { HomeShortcutsCard } from "../components/HomeShortcutsCard";
 import { PhoneCard } from "../components/PhoneCard";
 import { ApprovalsSettingsCard } from "../components/ApprovalsSettingsCard";
 import { SoundCard } from "../components/SoundCard";
@@ -18,12 +19,6 @@ import { HistoryCard } from "../components/HistoryCard";
 import { AppearanceCard } from "../components/AppearanceCard";
 import { GroupsCard } from "../components/GroupsCard";
 import { PluginsCard } from "../components/PluginsCard";
-
-const HOW: Record<string, string> = {
-  claude: "Hooks + session logs: exact live states, approvals, cost, sub-agents. Status line: your real plan usage (5-hour and weekly limits).",
-  codex: "Session logs: live state, cost estimate, and your real plan usage (5-hour and weekly limits).",
-  copilot: "Session logs: live state, Needs you when it asks for permission, finished alerts, tokens, sub-agents, per-session logged AI credits, and an estimate of this month's AI credits. No cost estimate: Copilot bills in credits.",
-};
 
 const WHAT: Record<string, string> = {
   SessionStart: "a session opens",
@@ -40,7 +35,7 @@ const TABS: [Tab, string, string][] = [
   ["general", "General", "Appearance and startup"],
   ["voice", "Voice", "Talk to Jharoka and hear replies"],
   ["agents", "Agents and hooks", "Connect your coding agents"],
-  ["groups", "Project groups", "Sort projects by GitHub account"],
+  ["groups", "Projects", "Groups and hidden projects"],
   ["notifications", "Notifications", "Sound, alerts and your phone"],
   ["approvals", "Approvals", "Answer permission prompts here"],
   ["limits", "Plan limits", "Usage bars and estimates"],
@@ -49,8 +44,18 @@ const TABS: [Tab, string, string][] = [
 
 type Props = { onGuide?: () => void; initialTab?: Tab; status: HookStatus | null; setStatus: (s: HookStatus) => void; recheck: () => void; sources: Source[] };
 
+const AGENTS: { id: "claude" | "copilot" | "codex"; label: string; note: string }[] = [
+  { id: "claude", label: "Claude Code", note: "Live states, approvals, cost and plan usage. New chats and continuing old ones." },
+  { id: "copilot", label: "GitHub Copilot", note: "Live states, credits and tokens. New chats and continuing Copilot CLI chats (preview)." },
+  { id: "codex", label: "Codex", note: "Live states, cost and plan usage from its logs. Chats from Jharoka aren't supported yet." },
+];
+
 export function SetupView({ onGuide, initialTab = "general", status, setStatus, recheck, sources }: Props) {
   const [tab, setTab] = useState<Tab>(initialTab);
+  const [clis, setClis] = useState<AgentCli[]>([]);
+  const [setupError, setSetupError] = useState("");
+  const loadClis = () => agentClis().then(setClis).catch(() => setClis([]));
+  useEffect(() => { void loadClis(); }, []);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -97,26 +102,45 @@ export function SetupView({ onGuide, initialTab = "general", status, setStatus, 
       {tab === "agents" && sources.length > 0 && (
         <section className="card">
           <div className="card-head">
-            <h2 className="card-title">Connected agents</h2>
-            <span className="muted">{sources.filter((x) => x.found).length} of {sources.length} found on this computer</span>
+            <h2 className="card-title">Agents</h2>
+            <button type="button" className="ghost" onClick={() => void loadClis()}>Check again</button>
           </div>
-          <p className="muted">
-            Jharoka reads each agent's local session logs (read-only) as soon as they exist. Nothing to set up:
-            install an agent, use it once, and it appears on the Live board.
-          </p>
-          <ul className="sources">
-            {sources.map((x) => (
-              <li key={x.path} className={x.found ? "ok" : "missing"}>
-                <ProviderTag provider={x.provider} />
-                <span className="source-main">
-                  <strong>{x.label}</strong>
-                  <span className="muted">{HOW[x.provider]}</span>
-                  <code className="source-path" title={x.path}>{x.path}</code>
-                </span>
-                <span className={`pill ${x.found ? "pill-ok" : "pill-off"}`}>{x.found ? <><CheckIcon /> Found</> : "Not installed"}</span>
-              </li>
-            ))}
+          <p className="muted">Jharoka reads each agent's session logs on its own. To start or continue chats here, the agent's command-line tool must also be installed and signed in.</p>
+          <ul className="agent-rows">
+            {AGENTS.map((a) => {
+              const seen = sources.some((x) => x.provider === a.id && x.found);
+              const cli = clis.find((c) => c.id === a.id);
+              const ready = !!cli?.installed;
+              return (
+                <li key={a.id} className="agent-row">
+                  <ProviderTag provider={a.id} />
+                  <span className="agent-main">
+                    <strong>{a.label}</strong>
+                    <span className="muted">{a.note}</span>
+                  </span>
+                  <span className="agent-status">
+                    <span className={`pill ${seen ? "pill-ok" : "pill-off"}`}>{seen ? <><CheckIcon /> Sessions seen</> : "No sessions yet"}</span>
+                    {a.id === "codex"
+                      ? <span className="pill pill-off">Chats: not yet</span>
+                      : <span className={`pill ${ready ? "pill-ok" : "pill-warn"}`}>{ready ? <><CheckIcon /> Chats ready</> : "Chats: not set up"}</span>}
+                    {a.id === "copilot" && !ready && <button type="button" className="ghost" onClick={() => { setSetupError(""); agentSetup("copilot").catch((e) => setSetupError(String(e))); }}>Set up</button>}
+                  </span>
+                </li>
+              );
+            })}
           </ul>
+          {setupError && <p className="reply-error" role="alert">{setupError}</p>}
+          <details className="agent-paths">
+            <summary>Where Jharoka reads sessions from</summary>
+            <ul className="sources">
+              {sources.map((x) => (
+                <li key={x.path} className={x.found ? "ok" : "missing"}>
+                  <span className="source-main"><strong>{x.label}</strong><code className="source-path" title={x.path}>{x.path}</code></span>
+                  <span className={`pill ${x.found ? "pill-ok" : "pill-off"}`}>{x.found ? "Found" : "Not found"}</span>
+                </li>
+              ))}
+            </ul>
+          </details>
         </section>
       )}
 
@@ -185,6 +209,7 @@ export function SetupView({ onGuide, initialTab = "general", status, setStatus, 
         </section>
       )}
       {tab === "general" && <AppearanceCard />}
+      {tab === "general" && <HomeShortcutsCard />}
       {tab === "general" && <ShortcutsCard />}
       {settings && tab === "voice" && <VoiceCard voice={settings.voice} save={(voice) => savePart({ voice })} />}
       {settings && tab === "voice" && <SpeakCard speak={settings.speak} save={(speak) => savePart({ speak })} />}

@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { autoCheckEnabled, backgroundTasks, checkUpdate, claudePlugins, getSettings, hookStatus, takeNav, taskList, toggleWidget, useDashboard, voiceContext, workspaceProjects, projectGroups, type Groups, type AgentTask, type BackgroundTask, type HookStatus, type Nav, type Project, type UpdateInfo, type VoiceSettings } from "./api";
-import { ChartIcon, CheckIcon, InboxIcon, ReportIcon, CompareIcon, PrIcon, ListIcon, FolderIcon, GraphIcon, HomeIcon, PulseIcon, RefreshIcon, SlidersIcon, SparkIcon, PlugIcon, PlusIcon, SpinIcon, TerminalIcon } from "./components/Icons";
+import { gigabytes, useMachine } from "./features/machine";
+import { GROUPS, PAGES, type PageId } from "./features/pages";
+import { useShortcuts } from "./features/useShortcuts";
+import { refreshUsage as refreshUsageNow, autoCheckEnabled, backgroundTasks, appVersion, checkUpdate, claudePlugins, getSettings, hookStatus, takeNav, taskList, toggleWidget, useDashboard, voiceContext, workspaceProjects, projectGroups, type Groups, type AgentTask, type BackgroundTask, type HookStatus, type Nav, type PlanLimit, type Project, type UpdateInfo, type VoiceSettings } from "./api";
+import { HomeIcon, RefreshIcon, PlugIcon, SpinIcon } from "./components/Icons";
 import { SessionsView } from "./views/SessionsView";
 import { ProjectsView } from "./views/ProjectsView";
 import { GraphView } from "./views/GraphView";
@@ -28,30 +31,26 @@ import { CockpitView, type CockpitTarget } from "./views/CockpitView";
 import { NavDrawer } from "./components/NavDrawer";
 import { AddProjectDialog } from "./components/AddProjectDialog";
 import { buildGroups, useGroupPick } from "./features/groups";
-import { claudeFiveHour, limitLabel, projectInfos } from "./features/projects";
+import { claudeFiveHour, claudeWeek, projectInfos } from "./features/projects";
 import { hotkeyLabel, useVoiceView, type VoiceInfo } from "./features/voice";
 
-const PAGES = [
-  { id: "home", group: "Watch", label: "Home", icon: <PulseIcon size={16} />, subtitle: "Your projects and agents, live" },
-  { id: "cockpit", group: "Watch", label: "Cockpit", icon: <TerminalIcon size={16} />, subtitle: "Give Claude a task and watch it work" },
-  { id: "overview", group: "Watch", label: "Overview", icon: <ChartIcon size={16} />, subtitle: "Your agents and activity at a glance" },
-  { id: "live", group: "Watch", label: "Live", icon: <PulseIcon size={16} />, subtitle: "Every agent session and sub-agent, right now" },
-  { id: "review", group: "Watch", label: "Review", icon: <InboxIcon size={16} />, subtitle: "Look at what finished, one session at a time" },
-  { id: "sessions", group: "Watch", label: "Sessions", icon: <ListIcon size={16} />, subtitle: "Find, organize and hand off your conversations" },
-  { id: "recap", group: "Watch", label: "Recap", icon: <CheckIcon size={16} />, subtitle: "What got done on a day, and how long it waited for you" },
-  { id: "start", group: "Build", label: "New project", icon: <PlusIcon size={16} />, subtitle: "Describe an idea; your agent researches, proposes and sets up the repo" },
-  { id: "compare", group: "Build", label: "Compare", icon: <CompareIcon size={16} />, subtitle: "Give one task to several agents and keep the best result" },
-  { id: "projects", group: "Build", label: "Projects", icon: <FolderIcon size={16} />, subtitle: "Every agent's work, grouped by project" },
-  { id: "graph", group: "Build", label: "Graph", icon: <GraphIcon size={16} />, subtitle: "Projects, sessions and sub-agents, connected" },
-  { id: "insights", group: "Analyze", label: "Insights", icon: <SparkIcon size={16} />, subtitle: "What today is costing, and where it goes" },
-  { id: "github", group: "Analyze", label: "GitHub", icon: <PrIcon size={16} />, subtitle: "Pull requests and issues, and how many your agents made" },
-  { id: "report", group: "Analyze", label: "Report", icon: <ReportIcon size={16} />, subtitle: "Hours and spend per project, for a client or an expense report" },
-  { id: "history", group: "Analyze", label: "History", icon: <ChartIcon size={16} />, subtitle: "Trends, projects and your working hours" },
-  { id: "setup", group: "System", label: "Settings", icon: <SlidersIcon size={16} />, subtitle: "Agents, hooks, alerts and startup" },
-  { id: "updates", group: "System", label: "Updates", icon: <RefreshIcon size={16} />, subtitle: "Your version of Jharoka and new releases" },
-] as const;
-const GROUPS = ["Watch", "Build", "Analyze", "System"] as const;
-type PageId = (typeof PAGES)[number]["id"];
+
+
+function usageTitle(l: PlanLimit) {
+  const resets = l.resets_at ? `, resets ${new Date(l.resets_at).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" })}` : "";
+  return `Claude ${l.window}${l.estimate ? ", estimate" : ""}${resets}`;
+}
+
+function Meter({ label, value, tone, estimate, title }: { label: string; value: number | null; tone?: "claude"; estimate?: boolean; title?: string }) {
+  const level = value == null ? "" : value >= 90 ? "sh-meter-high" : value >= 75 ? "sh-meter-warn" : "";
+  return (
+    <span className="sh-meter-row" title={title}>
+      {label}
+      <span className={`sh-meter ${tone ? `sh-meter-${tone}` : ""} ${level}`} role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={value ?? undefined}><i style={{ width: `${value ?? 0}%` }} /></span>
+      <b className={level.replace("sh-meter-", "sh-lvl-")}>{value == null ? "…" : `${estimate ? "~" : ""}${value}%`}</b>
+    </span>
+  );
+}
 
 export default function Dashboard() {
   const [page, setPage] = useState<PageId>("home");
@@ -120,6 +119,8 @@ export default function Dashboard() {
   const recheck = useCallback(() => { hookStatus().then(setHooks).catch(() => {}); }, []);
   useEffect(recheck, [recheck]);
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
+  const [version, setVersion] = useState("");
+  useEffect(() => { appVersion().then(setVersion).catch(() => {}); }, []);
   useEffect(() => { if (autoCheckEnabled()) checkUpdate().then(setUpdate).catch(() => {}); }, []);
 
   useEffect(() => {
@@ -157,7 +158,17 @@ export default function Dashboard() {
   const needs = (data ? Math.max(data.needs_you, data.approvals.length) : 0) + taskPending;
   const working = (data?.working ?? 0) + agentTasks.filter((t) => t.status === "working" && !sessions.some((s) => s.id === t.session_id && s.state === "working")).length;
   const setupNeeded = !!hooks && hooks.missing.length > 0;
+  const machine = useMachine();
+  const shortcuts = useShortcuts();
   const five = data ? claudeFiveHour(data.limits) : null;
+  const week = data ? claudeWeek(data.limits) : null;
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshError, setRefreshError] = useState("");
+  const refreshUsage = () => {
+    setRefreshing(true);
+    setRefreshError("");
+    refreshUsageNow().then(reload).catch((e) => setRefreshError(String(e))).finally(() => setRefreshing(false));
+  };
 
   const navigate = (target: string) => {
     setMenu(false);
@@ -221,7 +232,16 @@ export default function Dashboard() {
           {working > 0 && <span className="sh-stat"><span className="sh-dot sh-work" aria-hidden="true" />{working} working</span>}
           {needs > 0 && <button type="button" className="sh-stat sh-stat-need" onClick={() => navigate("home")}><span className="sh-dot sh-need" aria-hidden="true" />{needs} need{needs === 1 ? "s" : ""} you</button>}
           {data && working === 0 && needs === 0 && <span className="sh-stat sh-t3">All quiet</span>}
-          {five && <span className="sh-stat sh-hide-s" title={`${five.window}${five.estimate ? ", estimate" : ""}${five.resets_at ? `, resets ${new Date(five.resets_at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}` : ""}`}>Claude 5 h <b>{limitLabel(five)}</b></span>}
+          {machine && <span className="sh-stat sh-hide-s" title={`This computer: ${machine.cpu_percent ?? "measuring"}% of the processor, ${gigabytes(machine.memory_used_mb)} of ${gigabytes(machine.memory_total_mb)} memory`}><Meter label="CPU" value={machine.cpu_percent} /><Meter label="RAM" value={machine.memory_percent} /></span>}
+          {five && (
+            <span className="sh-stat sh-hide-s">
+              <Meter label="Claude 5h" value={Math.round(five.used_percent)} tone="claude" estimate={five.estimate} title={usageTitle(five)} />
+              {week && <Meter label="Week" value={Math.round(week.used_percent)} tone="claude" estimate={week.estimate} title={usageTitle(week)} />}
+              <button type="button" className="sh-refresh" onClick={refreshUsage} disabled={refreshing} aria-label="Refresh Claude usage now" title={refreshError || "Ask Claude Code for the real usage now"}>
+                {refreshing ? <SpinIcon size={13} /> : <RefreshIcon size={13} />}
+              </button>
+            </span>
+          )}
         </div>
         <span className="sh-vrule" aria-hidden="true" />
         {pluginCount !== null && pluginCount > 0 && (
@@ -234,6 +254,12 @@ export default function Dashboard() {
           <span className="sh-dot sh-mic-dot" aria-hidden="true" />
           <span className="sh-hide-s">{micChip.text}</span>
         </button>
+        {version && (
+          <button type="button" className="sh-chip sh-ver" onClick={() => navigate("updates")} title={update?.available ? `Version ${update.available} is ready. Open Updates` : "Updates"} aria-label={update?.available ? `Version ${version}. Update ${update.available} available` : `Version ${version}. Open Updates`}>
+            v{version}
+            {update?.available && <span className="sh-ver-dot" aria-hidden="true" />}
+          </button>
+        )}
       </header>
       <div className="sh-slot"><SetupBar setup={setup} onOpen={setWizard} /></div>
 
@@ -251,8 +277,9 @@ export default function Dashboard() {
           onTask={(t) => openCockpit(t.project, { task: t.id })}
           onChat={(project, session) => openCockpit(project, { session })}
           onAdd={() => setAdding("add")}
-          onMore={() => setMenu(true)}
           onChange={loadAgentTasks}
+          shortcuts={shortcuts.list.flatMap((id) => PAGES.filter((p) => p.id === id))}
+          onGo={(id) => navigate(id as PageId)}
         />
       )}
       {fullBleed && (!!data || !!error) && page === "cockpit" && (
@@ -269,6 +296,7 @@ export default function Dashboard() {
           onProject={(name) => openCockpit(name)}
           onAdd={(mode) => setAdding(mode)}
           onChange={loadAgentTasks}
+          onRefresh={() => { reload(); loadAgentTasks(); loadProjects(); }}
           onProjectsChange={loadProjects}
           onTitle={setCrumb}
         />

@@ -57,6 +57,11 @@ pub fn removable(b: &Bakeoff, r: &Run) -> bool {
         && Path::new(&r.path).file_name().is_some_and(|n| n.to_string_lossy().ends_with(&format!("-jharoka-{}-{}", b.id, r.agent)))
 }
 
+/// A folder one of our worktrees lives in (`<repo>-jharoka-<id>-<agent>`): it is a copy, not a project.
+pub fn is_run_folder(name: &str) -> bool {
+    name.rsplit_once("-jharoka-").is_some_and(|(_, rest)| rest.split_once('-').is_some_and(|(id, agent)| valid_id(id) && !agent.is_empty()))
+}
+
 /// "3 files changed, 76 insertions(+), 3 deletions(-)" → (files, insertions, deletions).
 pub fn parse_shortstat(text: &str) -> (u32, u32, u32) {
     let n = |word: &str| text.split(',').find(|p| p.contains(word)).and_then(|p| p.split_whitespace().next()).and_then(|v| v.parse().ok()).unwrap_or(0);
@@ -113,6 +118,16 @@ mod tests {
         assert_eq!(parse_shortstat(" 3 files changed, 76 insertions(+), 3 deletions(-)\n"), (3, 76, 3));
         assert_eq!(parse_shortstat(" 1 file changed, 2 insertions(+)\n"), (1, 2, 0));
         assert_eq!(parse_shortstat(""), (0, 0, 0));
+    }
+
+    #[test]
+    fn worktree_folders_are_recognized_by_their_name() {
+        assert!(is_run_folder("shop-api-jharoka-0a1b2c3d-chat"));
+        assert!(is_run_folder("shop-jharoka-0a1b2c3d-claude"));
+        assert!(!is_run_folder("shop-api"));
+        assert!(!is_run_folder("shop-jharoka-xyz-chat"));
+        assert!(!is_run_folder("shop-jharoka-0a1b2c3d"));
+        assert!(!is_run_folder("jharoka"));
     }
 
     #[test]

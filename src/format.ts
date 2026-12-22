@@ -38,6 +38,7 @@ export function duration(ms: number) {
   return `${Math.floor(h / 24)}d`;
 }
 
+export const staleNote = (iso: string | null, now = Date.now(), after = 30 * 60 * 1000) => (iso && now - Date.parse(iso) > after ? `as of ${duration(now - Date.parse(iso))} ago` : "");
 export const since = (iso: string, now = Date.now()) => duration(now - new Date(iso).getTime());
 
 /** Percent change, or null when there's no baseline. */

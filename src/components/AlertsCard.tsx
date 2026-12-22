@@ -29,8 +29,8 @@ export function AlertsCard({ alerts: a, save }: Props) {
       </p>
       <div className="checks">
         {NUMBERS.map(([key, label]) => (
-          <label key={key} className="check-row field-row">
-            {/* Remounts when the saved value changes; saved on leaving the field. */}
+          <label key={key} className="check-row field-row alert-num">
+            <span>{label}</span>
             <input
               key={a[key]}
               className="text num"
@@ -42,7 +42,6 @@ export function AlertsCard({ alerts: a, save }: Props) {
                 if (value !== a[key]) update({ [key]: value });
               }}
             />
-            {label}
           </label>
         ))}
         <label className="check-row">

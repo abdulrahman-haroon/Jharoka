@@ -192,6 +192,7 @@ pub struct FileData {
 struct LogLine {
     #[serde(rename = "type")]
     kind: Option<String>,
+    subtype: Option<String>,
     timestamp: Option<String>,
     #[serde(rename = "requestId")]
     request_id: Option<String>,
@@ -307,7 +308,7 @@ impl FileData {
             self.ingest_background(line, fallback_session);
         }
         // Cheap skip: most lines are large records with no usage, title or prompt summary.
-        if !line.contains("\"usage\"") && !line.contains("\"ai-title\"") && !line.contains("\"last-prompt\"") {
+        if !["\"usage\"", "\"ai-title\"", "\"last-prompt\"", "\"compact_boundary\""].iter().any(|k| line.contains(k)) {
             return;
         }
         let Ok(l) = serde_json::from_str::<LogLine>(line) else { return };
@@ -326,6 +327,9 @@ impl FileData {
                 }
             }
             Some("assistant") => self.ingest_assistant(l, session),
+            Some("system") if l.subtype.as_deref() == Some("compact_boundary") && l.is_sidechain != Some(true) => {
+                self.meta.entry(session).or_default().context_tokens = 0;
+            }
             _ => {}
         }
     }
@@ -778,6 +782,17 @@ pub mod tests {
         q.ingest(r#"{"type":"user","timestamp":"2026-06-15T12:00:00Z","sessionId":"s2","message":{"content":"what is usage_limit_reached"}}"#, "f");
         q.ingest(r#"{"type":"assistant","isApiErrorMessage":false,"apiError":"usage_limit_reached","timestamp":"2026-06-15T12:00:00Z","sessionId":"s2"}"#, "f");
         assert!(q.meta.get("s2").is_none_or(|m| m.limit_hit.is_none()));
+    }
+
+    #[test]
+    fn a_compaction_clears_the_context_size_until_the_next_reply() {
+        let mut d = FileData::default();
+        d.ingest(&line("m1", "r1", "2026-06-15T12:00:00Z", "claude-opus-5-5", 900, 5), "f");
+        assert_eq!(d.meta["s1"].context_tokens, 900);
+        d.ingest(r#"{"type":"system","subtype":"compact_boundary","timestamp":"2026-06-15T12:01:00Z","sessionId":"s1"}"#, "f");
+        assert_eq!(d.meta["s1"].context_tokens, 0);
+        d.ingest(&line("m2", "r2", "2026-06-15T12:02:00Z", "claude-opus-5-5", 40, 5), "f");
+        assert_eq!(d.meta["s1"].context_tokens, 40);
     }
 
     #[test]

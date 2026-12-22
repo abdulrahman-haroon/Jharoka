@@ -1638,3 +1638,12 @@ select.mute { appearance: none; -webkit-appearance: none; width: auto; padding-r
 .plugin-desc { margin: 4px 0 0; color: var(--ink-2); font-size: 13px; }
 .plugin-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; font-size: 12px; }
 .plugin-meta .muted { margin-right: auto; }
+.w-machine { display: inline-flex; align-items: center; gap: 10px; margin-left: auto; padding-right: 4px; color: var(--ink-2); font-size: 11px; white-space: nowrap; }
+.w-meter { display: inline-flex; align-items: center; gap: 5px; }
+.w-meter b { color: var(--ink); font-weight: 650; font-variant-numeric: tabular-nums; }
+.w-meter-bar { display: inline-block; width: 22px; height: 4px; overflow: hidden; border-radius: 2px; background: var(--grid); }
+.w-meter-bar i { display: block; height: 100%; background: var(--accent); }
+.w-meter-warn .w-meter-bar i { background: var(--needs); }
+.w-meter-warn b { color: var(--needs); }
+.w-meter-high .w-meter-bar i { background: var(--up); }
+.w-meter-high b { color: var(--up); }

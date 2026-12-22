@@ -33,8 +33,7 @@ export function PlanLimitsCard({ limits: l, save, statusLineReady }: Props) {
       </div>
       <ul className="plain">
         <li>
-          <strong>Claude Code</strong>: your real 5-hour and weekly usage (and spend limit, if your plan has one),
-          as Claude Code reports it to its status line (terminal sessions, Pro and Max plans). The VS Code extension never reports it, so there Jharoka shows an <em>estimate</em>: your spend in the current 5-hour block and week compared with your busiest ones on this computer, once there are a few weeks of history.{" "}
+          <strong>Claude Code</strong>: your real 5-hour and weekly usage. Every 15 minutes Jharoka runs Claude Code's own <code>/usage</code> command, which answers from your account without spending tokens and without Jharoka ever seeing your login. A terminal session's status line (below) can refresh it sooner. If neither is available, Jharoka shows an <em>estimate</em>: your spend in the current block and week compared with your busiest ones on this computer.{" "}
           {statusLineReady ? <span className="muted">Connected.</span> : <span>Needs the <code>StatusLine</code> step: click <strong>Connect hooks…</strong> or <strong>Repair connection…</strong> above.</span>}
         </li>
         <li><strong>Codex</strong>: your real 5-hour and weekly usage from its own logs. Nothing to set up.</li>
@@ -43,6 +42,10 @@ export function PlanLimitsCard({ limits: l, save, statusLineReady }: Props) {
           Copilot CLI and Visual Studio logs (other devices aren't included). Resets on the 1st (UTC). Pick your plan:
         </li>
       </ul>
+      <label className="check-row">
+        <input type="checkbox" checked={!l.claude_probe_off} onChange={(e) => update({ claude_probe_off: !e.target.checked })} />
+        Ask Claude Code for my real usage every 15 minutes (no tokens spent)
+      </label>
       <label className="check-row wait-row">
         Copilot plan
         <select value={l.copilot_plan} onChange={(e) => pickPlan(e.target.value as CopilotPlan)}>

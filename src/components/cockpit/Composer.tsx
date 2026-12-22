@@ -19,11 +19,16 @@ type Props = {
   onStop?: () => void;
   onReadAloud?: () => void;
   onError: (m: string) => void;
+  queued?: { text: string; files: string[] }[];
+  onQueue?: (text: string, images: Attachment[]) => Promise<unknown>;
+  onSteer?: (text: string, images: Attachment[]) => Promise<unknown>;
+  onInterrupt?: () => void;
+  onUnqueue?: (index: number) => void;
 };
 
 const MAX_HEIGHT = 220;
 
-export function Composer({ placeholder, canSend, working, commands, voice, label, imageKey, sendLabel = "Send", autoFocus, onSend, onStop, onReadAloud, onError }: Props) {
+export function Composer({ placeholder, canSend, working, commands, voice, label, imageKey, sendLabel = "Send", autoFocus, onSend, onStop, onReadAloud, onError, queued, onQueue, onSteer, onInterrupt, onUnqueue }: Props) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [menuAt, setMenuAt] = useState(0);
@@ -41,7 +46,9 @@ export function Composer({ placeholder, canSend, working, commands, voice, label
     el.style.height = `${Math.min(MAX_HEIGHT, el.scrollHeight)}px`;
   }, [text]);
   useEffect(() => { if (autoFocus) area.current?.focus(); }, [autoFocus]);
-  const ready = canSend && !busy;
+  const canQueue = working && !!onQueue;
+  const canSteer = working && !!onSteer;
+  const ready = (canSend || canQueue) && !busy;
   useEffect(() => {
     voiceDictation(ready ? imageKey : null).catch(() => {});
     return () => { voiceDictation(null).catch(() => {}); };
@@ -61,12 +68,12 @@ export function Composer({ placeholder, canSend, working, commands, voice, label
   const at = Math.min(menuAt, Math.max(0, matches.length - 1));
 
   const insert = (cmd: string) => { setText(`/${cmd} `); setMenuClosed(true); area.current?.focus(); };
-  const send = () => {
+  const send = (mode: "send" | "queue" | "steer" = canSteer ? "steer" : canQueue ? "queue" : "send") => {
     const words = text.trim();
-    if (!words || busy || !canSend) return;
+    if (!words || busy || !(canSend || canQueue || canSteer)) return;
     setBusy(true);
     const previews = attachments.items.map((i) => ({ src: i.preview, name: i.name }));
-    onSend(words, attachments.payload)
+    (mode === "steer" && onSteer ? onSteer(words, attachments.payload) : mode === "queue" && onQueue ? onQueue(words, attachments.payload) : onSend(words, attachments.payload))
       .then((result) => { rememberImages(typeof result === "string" ? result : imageKey, words, previews); setText(""); attachments.clear(); })
       .catch((e) => onError(String(e)))
       .finally(() => setBusy(false));
@@ -78,7 +85,7 @@ export function Composer({ placeholder, canSend, working, commands, voice, label
       if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); insert(matches[at]); return; }
       if (e.key === "Escape") { e.preventDefault(); setMenuClosed(true); return; }
     }
-    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); }
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(e.ctrlKey || e.metaKey ? (canQueue ? "queue" : undefined) : undefined); }
   };
 
   return (
@@ -90,6 +97,19 @@ export function Composer({ placeholder, canSend, working, commands, voice, label
               <button type="button" tabIndex={-1} className={i === at ? "ck-slash-on" : ""} onMouseEnter={() => setMenuAt(i)} onMouseDown={(e) => { e.preventDefault(); insert(c); }}>/{c}</button>
             </li>
           ))}
+        </ul>
+      )}
+      {queued && queued.length > 0 && (
+        <ul className="ck-queue" aria-label="Messages waiting to be sent">
+          {queued.map((q, i) => (
+            <li key={`${i}-${q.text}`}>
+              <span className="ck-queue-n sh-t3">{i + 1}</span>
+              <span className="ck-queue-text" title={q.text}>{q.text}</span>
+              {q.files.length > 0 && <span className="ck-queue-files sh-s sh-t3" title={q.files.join(", ")}>{q.files.length === 1 ? q.files[0] : `${q.files.length} files`}</span>}
+              <button type="button" className="ck-queue-x" aria-label={`Take message ${i + 1} out of the queue`} onClick={() => onUnqueue?.(i)}>×</button>
+            </li>
+          ))}
+          <li className="ck-queue-note sh-s sh-t3">They are sent one by one as soon as the chat is ready.</li>
         </ul>
       )}
       <div className="ck-attach-row"><AttachmentList attachments={attachments} /></div>
@@ -125,9 +145,10 @@ export function Composer({ placeholder, canSend, working, commands, voice, label
         {onReadAloud && <button type="button" className="sh-btn sh-ghost" onClick={onReadAloud} title="Read the last reply aloud"><VolumeIcon size={14} /><span className="ck-hide-s">Read aloud</span></button>}
         <button type="button" className="sh-btn sh-ghost" disabled={busy || attachments.items.length >= MAX_ATTACHMENTS} onClick={() => file.current?.click()}>Attach</button>
         <input ref={file} type="file" accept={IMAGE_TYPES} multiple hidden onChange={(e) => { void attachments.add([...(e.target.files ?? [])]); e.target.value = ""; }} />
-        {working && onStop
-          ? <button type="button" className="sh-btn" onClick={onStop}><StopIcon size={12} />Stop</button>
-          : <button type="button" className="sh-btn sh-pri" disabled={busy || !canSend || !text.trim()} onClick={send}>{busy ? "Sending…" : sendLabel}</button>}
+        {working && onStop && <button type="button" className="sh-btn sh-ghost" onClick={onStop} title="Ends the chat's process. You can continue the conversation later from the list."><StopIcon size={12} />Stop</button>}
+        {working && onInterrupt && <button type="button" className="sh-btn" onClick={onInterrupt} title="Stops what Claude is doing right now but keeps the chat open, so you can give it a new direction.">Interrupt</button>}
+        {canQueue && <button type="button" className="sh-btn" disabled={busy || !text.trim()} onClick={() => send("queue")} title="Sends this when Claude has finished what it is doing (Ctrl+Enter).">Queue</button>}
+        {(!working || !onStop || canSteer) && <button type="button" className="sh-btn sh-pri" disabled={busy || !(canSend || canQueue || canSteer) || !text.trim()} onClick={() => send()} title={canSteer ? "Gives Claude this message right now, while it works (Enter)." : undefined}>{busy ? "Sending…" : canSteer ? "Steer" : canQueue ? "Queue" : sendLabel}</button>}
       </div>
     </div>
   );

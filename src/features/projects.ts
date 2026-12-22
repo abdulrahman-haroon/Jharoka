@@ -85,6 +85,12 @@ export function claudeFiveHour(limits: PlanLimit[]) {
   return limits.find((l) => l.provider === "claude" && /5.?hour/i.test(l.window)) ?? limits.find((l) => l.provider === "claude") ?? null;
 }
 
+export const limitLevel = (percent: number) => (percent >= 90 ? "sh-lvl-high" : percent >= 75 ? "sh-lvl-warn" : "");
+
+export function claudeWeek(limits: PlanLimit[]) {
+  return limits.find((l) => l.provider === "claude" && /week/i.test(l.window)) ?? null;
+}
+
 export function limitLabel(l: PlanLimit) {
   return `${l.estimate ? "~" : ""}${Math.round(l.used_percent)}%`;
 }

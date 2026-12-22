@@ -1,3 +1,4 @@
+import { ContextBadge } from "./ContextBadge";
 import { modelName } from "../../features/models";
 import { tokens } from "../../format";
 import { ModelSelect } from "./ModelSelect";
@@ -27,10 +28,9 @@ export function SessionStrip({ model, picked, context, contextTokens, mode, appl
         {picked || pickedEffort ? <span className="sh-t3">{applies === "now" ? "model: next message" : "when you continue"}</span> : <span className="sh-t3">{modelName(model)}</span>}
       </span>
       {context != null && (
-        <span className="ck-strip-item" title="How full the context window is. Claude Code compacts the chat a little before it is completely full, and shows the same thing as the space left until then.">
-          Context
-          <span className={`orbit-track ck-strip-meter ${context >= 85 ? "orbit-track-high" : ""}`}><i style={{ width: `${Math.min(100, context)}%` }} /></span>
-          {context}% used · {Math.max(0, 100 - context)}% left{contextTokens ? ` · ${tokens(contextTokens)}` : ""}
+        <span className="ck-strip-item ck-strip-ctx" title="How full this chat's window is, not the whole project. Claude Code compacts the chat a little before it is completely full.">
+          <ContextBadge pct={context} label="used" />
+          <span>{Math.max(0, 100 - context)}% left{contextTokens ? ` · ${tokens(contextTokens)}` : ""}</span>
         </span>
       )}
       {mode && <span className="ck-strip-item" title="Permission mode of this conversation">{MODES[mode] ?? mode}</span>}

@@ -190,6 +190,8 @@ pub struct LimitSettings {
     pub claude_weekly_usd: f64,
     /// Any one moment Claude's weekly limit reset; the weeks repeat from it.
     pub claude_week_reset: Option<String>,
+    /// Turns off asking Claude Code for the real usage numbers (`claude -p /usage`, no tokens spent).
+    pub claude_probe_off: bool,
 }
 
 impl LimitSettings {

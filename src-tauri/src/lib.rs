@@ -1,3 +1,4 @@
+mod acp;
 mod actions;
 mod alerts;
 mod assistant;
@@ -16,10 +17,13 @@ mod github;
 mod hooks;
 mod images;
 mod intent;
+mod isolation;
 mod library;
+mod links;
 mod limits;
 mod logs;
 mod groups;
+mod hidden;
 mod mutes;
 mod names;
 mod picker;
@@ -30,6 +34,7 @@ mod pricing;
 mod projectfiles;
 mod push;
 mod recap;
+mod remote;
 mod scan;
 mod settings;
 mod smart;
@@ -37,6 +42,7 @@ mod sound;
 mod speech;
 mod starter;
 mod stats;
+mod system;
 mod transcript;
 mod tts;
 mod voice;
@@ -81,6 +87,10 @@ struct AppState {
     script_path: PathBuf,
     /// Claude Code's plan-limit numbers, saved by the status-line wrapper.
     claude_limits_path: PathBuf,
+    claude_probe: Mutex<Vec<logs::PlanLimit>>,
+    claude_usage_path: PathBuf,
+    claude_probe_tried: std::sync::atomic::AtomicBool,
+    machine: Mutex<system::Sampler>,
     settings: Mutex<settings::Settings>,
     github: Mutex<Option<(std::time::Instant, github::GithubStats)>>,
     github_progress: github::Progress,
@@ -103,6 +113,10 @@ struct AppState {
     mutes: Mutex<mutes::Mutes>,
     mutes_path: PathBuf,
     groups_path: PathBuf,
+    hidden: Mutex<Vec<String>>,
+    hidden_path: PathBuf,
+    links: Mutex<Vec<links::Link>>,
+    links_path: PathBuf,
     pics: Mutex<Vec<images::Pic>>,
     /// The message being written for a spoken task, shared by the voice card and the Home box.
     draft: Mutex<String>,
@@ -500,6 +514,52 @@ fn on_alert(app: &AppHandle, alert: &events::Alert) {
             }
         });
     }
+}
+
+const USAGE_EVERY: Duration = Duration::from_secs(15 * 60);
+
+fn probe_usage(state: &AppState) -> Result<(), String> {
+    let text = actions::claude_usage(Duration::from_secs(40))?;
+    let at = Timestamp::now();
+    let found = limits::claude_usage(&text, at);
+    if found.is_empty() {
+        return Err("Claude Code's usage answer wasn't in a form Jharoka understands.".into());
+    }
+    if let Err(e) = write_atomic(&state.claude_usage_path, &limits::usage_snapshot(&text, at)) {
+        eprintln!("[agentpulse] couldn't remember the Claude usage reading: {e}");
+    }
+    *state.claude_probe.lock().map_err(|e| e.to_string())? = found;
+    Ok(())
+}
+
+fn spawn_usage_probe(app: AppHandle) {
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(2));
+        loop {
+            let state = app.state::<AppState>();
+            let wanted = state.settings.lock().map(|s| !s.limits.claude_probe_off).unwrap_or(false);
+            if wanted && actions::claude_available() {
+                if let Err(e) = probe_usage(&state) {
+                    eprintln!("[agentpulse] Claude usage check skipped: {e}");
+                }
+            }
+            state.claude_probe_tried.store(true, std::sync::atomic::Ordering::Relaxed);
+            std::thread::sleep(USAGE_EVERY);
+        }
+    });
+}
+
+#[tauri::command]
+async fn refresh_usage(app: AppHandle) -> Result<(), String> {
+    blocking(app, |state| {
+        if !actions::claude_available() {
+            return Err("Couldn't find the `claude` command.".into());
+        }
+        let result = probe_usage(state);
+        state.claude_probe_tried.store(true, std::sync::atomic::Ordering::Relaxed);
+        result
+    })
+    .await
 }
 
 /// Every 30 s: AgentPulse's own alerts. Nothing is evaluated during quiet hours, so a budget or
@@ -1233,9 +1293,52 @@ pub(crate) fn open_answer(app: &AppHandle, needs_speech: bool) {
 /// Starts a Claude Code task in a project's folder. The UI sends the project name and the task;
 /// the folder comes from our log index, never from the UI.
 #[tauri::command]
-async fn task_start(app: AppHandle, project: String, prompt: String, resume: Option<String>, model: Option<String>, effort: Option<String>, images: Vec<images::Attachment>) -> Result<String, String> {
+async fn task_start(app: AppHandle, project: String, prompt: String, resume: Option<String>, model: Option<String>, effort: Option<String>, images: Vec<images::Attachment>, isolate: Option<bool>, lean: Option<bool>, agent: Option<String>) -> Result<String, String> {
     let handle = app.clone();
-    blocking(app, move |s| assistant::start_task(&handle, s, &project, &prompt, resume.as_deref().map(|r| (r, false)), model.as_deref().filter(|m| !m.is_empty()), effort.as_deref().filter(|e| !e.is_empty()), &images::check(images)?)).await
+    blocking(app, move |s| {
+        let (model, effort) = (model.as_deref().filter(|m| !m.is_empty()), effort.as_deref().filter(|e| !e.is_empty()));
+        let (pictures, files) = images::prepare(images)?;
+        let prompt = format!("{prompt}{files}");
+        let options = assistant::NewChat { isolate: isolate == Some(true), lean: lean == Some(true), copilot: agent.as_deref() == Some("copilot") };
+        if options.isolate || options.lean || options.copilot {
+            if resume.is_some() && (options.isolate || options.lean || !options.copilot) {
+                return Err("An isolated copy or a lean start only works for a new chat.".into());
+            }
+            return assistant::start_new_task(&handle, s, &project, &prompt, resume.as_deref(), model, effort, options, &pictures);
+        }
+        assistant::start_task(&handle, s, &project, &prompt, resume.as_deref().map(|r| (r, false)), model, effort, &pictures)
+    })
+    .await
+}
+
+fn finished_copy(state: &AppState, id: &str) -> Result<(isolation::Worktree, String), String> {
+    let (copy, title, status) = state.tasks.copy_of(id)?;
+    if matches!(status, workspace::Status::Working | workspace::Status::Waiting) {
+        return Err("Wait until the task has finished, or stop it first.".into());
+    }
+    state.tasks.stop(id)?;
+    Ok((copy, title))
+}
+
+#[tauri::command]
+async fn task_worktree_accept(app: AppHandle, id: String) -> Result<String, String> {
+    blocking(app, move |s| {
+        let (copy, title) = finished_copy(s, &id)?;
+        let message = isolation::accept(&copy, &title)?;
+        s.tasks.forget(&id)?;
+        Ok(message)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn task_worktree_discard(app: AppHandle, id: String) -> Result<(), String> {
+    blocking(app, move |s| {
+        let (copy, _) = finished_copy(s, &id)?;
+        isolation::discard(&copy)?;
+        s.tasks.forget(&id)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -1314,13 +1417,59 @@ fn workspace_forget_folder(state: TauriState<'_, AppState>, name: String) -> Res
 }
 
 #[tauri::command]
+async fn agent_setup(app: AppHandle, agent: String) -> Result<(), String> {
+    if agent != "copilot" {
+        return Err("Only the GitHub Copilot setup can be opened from here.".into());
+    }
+    blocking(app, |_| actions::open_copilot_setup()).await
+}
+
+#[tauri::command]
+fn system_stats(state: TauriState<'_, AppState>) -> Option<system::Stats> {
+    state.machine.lock().ok()?.read()
+}
+
+#[tauri::command]
 fn task_list(state: TauriState<'_, AppState>) -> Vec<workspace::Task> {
     state.tasks.list()
 }
 
 #[tauri::command]
+async fn task_queue(app: AppHandle, id: String, message: String, images: Vec<images::Attachment>) -> Result<(), String> {
+    blocking(app, move |s| {
+        let names: Vec<String> = images.iter().map(|a| a.name.chars().filter(|c| !c.is_control()).take(60).collect()).collect();
+        let (pictures, files) = images::prepare(images)?;
+        s.tasks.queue(&id, &message, names, &files, pictures)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn task_steer(app: AppHandle, id: String, message: String, images: Vec<images::Attachment>) -> Result<(), String> {
+    blocking(app, move |s| {
+        let (pictures, files) = images::prepare(images)?;
+        s.tasks.steer(&id, &format!("{message}{files}"), &pictures)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn task_interrupt(app: AppHandle, id: String) -> Result<(), String> {
+    blocking(app, move |s| s.tasks.interrupt(&id)).await
+}
+
+#[tauri::command]
+async fn task_unqueue(app: AppHandle, id: String, index: usize) -> Result<(), String> {
+    blocking(app, move |s| s.tasks.unqueue(&id, index)).await
+}
+
+#[tauri::command]
 async fn task_send(app: AppHandle, id: String, message: String, images: Vec<images::Attachment>) -> Result<(), String> {
-    blocking(app, move |s| s.tasks.send(&id, &message, &images::check(images)?)).await
+    blocking(app, move |s| {
+        let (pictures, files) = images::prepare(images)?;
+        s.tasks.send(&id, &format!("{message}{files}"), &pictures)
+    })
+    .await
 }
 
 /// Answers one permission request of a task. Only a request the task is waiting on can be answered.
@@ -1403,6 +1552,25 @@ async fn task_stop(app: AppHandle, id: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn remote_sessions(app: AppHandle) -> Result<Vec<String>, String> {
+    blocking(app, |s| Ok(remote::connected(&s.claude_dir, actions::is_agent_process).into_iter().collect())).await
+}
+
+/// Reopens a Claude conversation that is not running anywhere in a terminal with Remote Control on.
+#[tauri::command]
+async fn session_to_phone(app: AppHandle, id: String) -> Result<(), String> {
+    blocking(app, move |s| {
+        let (m, running) = session_info(s, &id)?;
+        if running {
+            return Err("This conversation is running right now. Wait until it has finished.".into());
+        }
+        let title = { let cache = s.cache.lock().map_err(|e| e.to_string())?; cache.titles().get(id.as_str()).map(|t| t.to_string()).unwrap_or_default() };
+        actions::resume_on_phone(&id, &m.cwd, &title)
+    })
+    .await
+}
+
+#[tauri::command]
 fn task_dismiss(state: TauriState<'_, AppState>, id: String) -> Result<(), String> {
     state.tasks.dismiss(&id)
 }
@@ -1428,13 +1596,21 @@ fn build_dashboard(state: &AppState) -> Result<stats::Dashboard, String> {
     let marks = state.organize.lock().map_err(|e| e.to_string())?.clone();
     let titles = titles_with_names(&cache, &marks);
     let mut d = stats::build(cache.requests(), &titles, &cache.meta(), &cache.agents(), &live, &now);
+    if let Ok(hidden) = state.hidden.lock() {
+        d.sessions.retain(|s| !hidden::is_hidden(&hidden, &s.project));
+    }
     d.limits = cache.limits(now.timestamp());
     if let Ok(snap) = std::fs::read_to_string(&state.claude_limits_path) {
         d.limits.extend(limits::claude(&snap, now.timestamp()));
     }
+    if let Ok(probe) = state.claude_probe.lock() {
+        let live = |l: &&logs::PlanLimit| l.resets_at.as_deref().is_none_or(|r| r.parse::<Timestamp>().is_ok_and(|t| t > now.timestamp()));
+        d.limits.extend(probe.iter().filter(live).cloned());
+    }
     d.limits = limits::one_per_window(std::mem::take(&mut d.limits));
     let cal = state.settings.lock().map(|s| s.limits.calibration()).unwrap_or_default();
-    if !d.limits.iter().any(|l| l.provider == logs::Provider::Claude) {
+    let waiting_for_real = !state.claude_probe_tried.load(std::sync::atomic::Ordering::Relaxed) && state.settings.lock().map(|s| !s.limits.claude_probe_off).unwrap_or(false) && actions::claude_available();
+    if !waiting_for_real && !d.limits.iter().any(|l| l.provider == logs::Provider::Claude) {
         d.limits.extend(limits::claude_estimate(cache.requests(), &cal, now.timestamp()));
     }
     limits::apply_hits(&mut d.limits, cache.meta().values().filter_map(|m| m.limit_hit.as_ref()), now.timestamp());
@@ -1508,6 +1684,45 @@ fn is_muted(state: &AppState, alert: &events::Alert) -> bool {
         .unwrap_or_default();
     let keys = [format!("session:{}", alert.session), format!("project:{}", alert.project), format!("project:{started_in}")];
     state.mutes.lock().is_ok_and(|m| keys.iter().any(|k| mutes::active(&m, k, Timestamp::now())))
+}
+
+#[tauri::command]
+fn project_hide(state: TauriState<'_, AppState>, name: String) -> Result<(), String> {
+    let mut list = state.hidden.lock().map_err(|e| e.to_string())?;
+    let mut next = list.clone();
+    hidden::hide(&mut next, &name)?;
+    write_atomic(&state.hidden_path, &serde_json::to_string(&next).map_err(|e| e.to_string())?)?;
+    *list = next;
+    Ok(())
+}
+
+#[tauri::command]
+fn project_show(state: TauriState<'_, AppState>, name: String) -> Result<(), String> {
+    let mut list = state.hidden.lock().map_err(|e| e.to_string())?;
+    let mut next = list.clone();
+    hidden::show(&mut next, &name);
+    write_atomic(&state.hidden_path, &serde_json::to_string(&next).map_err(|e| e.to_string())?)?;
+    *list = next;
+    Ok(())
+}
+
+#[tauri::command]
+fn project_links(state: TauriState<'_, AppState>) -> Result<Vec<links::Link>, String> {
+    Ok(state.links.lock().map_err(|e| e.to_string())?.clone())
+}
+
+#[tauri::command]
+fn project_link(state: TauriState<'_, AppState>, a: String, b: String, on: bool) -> Result<Vec<links::Link>, String> {
+    let mut list = state.links.lock().map_err(|e| e.to_string())?;
+    let mut next = list.clone();
+    if on {
+        links::add(&mut next, &a, &b)?;
+    } else {
+        links::remove(&mut next, &a, &b);
+    }
+    write_atomic(&state.links_path, &serde_json::to_string(&next).map_err(|e| e.to_string())?)?;
+    *list = next.clone();
+    Ok(next)
 }
 
 #[tauri::command]
@@ -1909,13 +2124,19 @@ async fn read_session_thread(app: AppHandle, id: String) -> Result<Thread, Strin
     blocking(app, move |state| {
         let mut messages = match session_files(state)?.get(&id) {
             Some(files) => transcript::read_thread(files),
-            None => messages_of(state, None, &id).into_iter().map(|m| transcript::Entry { role: m.role, text: m.text, at: m.at, steps: Vec::new() }).collect(),
+            None => messages_of(state, None, &id).into_iter().map(|m| transcript::Entry { role: m.role, text: m.text, at: m.at, steps: Vec::new(), images: 0 }).collect(),
         };
         let hidden = messages.len().saturating_sub(MAX_SHOWN_MESSAGES);
         messages.drain(..hidden);
         Ok(Thread { messages, hidden })
     })
     .await
+}
+
+/// The pictures of one message, for the conversation view. The UI names a session and a time, never a path.
+#[tauri::command]
+async fn session_images(app: AppHandle, id: String, at: String) -> Result<Vec<String>, String> {
+    blocking(app, move |state| Ok(session_files(state)?.get(&id).filter(|_| !at.is_empty()).map(|files| transcript::pictures(files, &at)).unwrap_or_default())).await
 }
 
 #[tauri::command]
@@ -2228,9 +2449,9 @@ fn show_main(app: &AppHandle) {
 const LENS_HALF_WIDTH: f32 = 13.0;
 const LENS_HALF_HEIGHT: f32 = 8.4;
 const LENS_STROKE: f32 = 2.6;
-const IRIS_RADIUS: f32 = 5.6;
-const IRIS_STROKE: f32 = 1.8;
-const CORE_RADIUS: f32 = 3.2;
+
+const BAR_RADIUS: f32 = 1.45;
+const STATUS_AT: (f32, f32) = (25.5, 25.5);
 
 fn lens_cover(x: f32, y: f32) -> f32 {
     let radius = (LENS_HALF_WIDTH.powi(2) + LENS_HALF_HEIGHT.powi(2)) / (2.0 * LENS_HALF_HEIGHT);
@@ -2239,31 +2460,43 @@ fn lens_cover(x: f32, y: f32) -> f32 {
     (inside + 0.5).clamp(0.0, 1.0) * (LENS_STROKE + 0.5 - inside).clamp(0.0, 1.0)
 }
 
+fn bar_cover(x: f32, y: f32) -> f32 {
+    const BARS: [(f32, f32, f32); 3] = [(12.6, 14.2, 17.8), (16.0, 12.4, 19.6), (19.4, 14.2, 17.8)];
+    BARS.iter()
+        .map(|&(bx, top, bottom)| {
+            let d = (x - bx).hypot(y - y.clamp(top, bottom));
+            (BAR_RADIUS + 0.5 - d).clamp(0.0, 1.0)
+        })
+        .fold(0.0, f32::max)
+}
+
+/// The app's own logo (a teal eye with three voice bars on a dark disc), so the tray matches the
+/// taskbar and the window. The status is only a small dot in the lower corner, never the logo's colour.
 fn tray_icon(light: [u8; 3], badge: bool) -> Image<'static> {
     const N: usize = 32;
     const BG: [f32; 3] = [11.0, 23.0, 23.0];
     const LINE: [f32; 3] = [94.0, 234.0, 212.0];
     const DOT: [f32; 3] = [52.0, 211.0, 153.0];
     const DOT_AT: (f32, f32) = (25.5, 6.5);
+    let status = light != QUIET;
     let mut px = Vec::with_capacity(N * N * 4);
     for y in 0..N {
         for x in 0..N {
             let (cx, cy) = (x as f32 + 0.5, y as f32 + 0.5);
             let d_centre = (cx - 16.0).hypot(cy - 16.0);
             let disc = (16.0 - d_centre).clamp(0.0, 1.0);
-            let lens = lens_cover(cx, cy);
-            let iris = (IRIS_STROKE / 2.0 + 0.5 - (d_centre - IRIS_RADIUS).abs()).clamp(0.0, 1.0) * (1.0 - lens);
-            let core = (CORE_RADIUS + 0.5 - d_centre).clamp(0.0, 1.0);
+            let ink = lens_cover(cx, cy).max(bar_cover(cx, cy));
             let d = (cx - DOT_AT.0).hypot(cy - DOT_AT.1);
             let (dot, gap) = if badge { ((5.5 - d).clamp(0.0, 1.0), (7.5 - d).clamp(0.0, 1.0)) } else { (0.0, 0.0) };
+            let ds = (cx - STATUS_AT.0).hypot(cy - STATUS_AT.1);
+            let (lamp, cut) = if status { ((4.6 - ds).clamp(0.0, 1.0), (6.4 - ds).clamp(0.0, 1.0)) } else { (0.0, 0.0) };
             let c = |i: usize| {
-                let mut v = BG[i];
-                v = v * (1.0 - lens) + LINE[i] * lens;
-                v = v * (1.0 - iris) + LINE[i] * iris;
-                v = v * (1.0 - core) + light[i] as f32 * core;
+                let mut v = BG[i] * (1.0 - ink) + LINE[i] * ink;
+                v = v * (1.0 - lamp) + light[i] as f32 * lamp;
                 (v * (1.0 - dot) + DOT[i] * dot) as u8
             };
-            px.extend_from_slice(&[c(0), c(1), c(2), ((disc * (1.0 - gap)).max(dot) * 255.0) as u8]);
+            let alpha = (disc * (1.0 - gap.max(cut * (1.0 - lamp)))).max(dot).max(lamp);
+            px.extend_from_slice(&[c(0), c(1), c(2), (alpha * 255.0) as u8]);
         }
     }
     Image::new_owned(px, N as u32, N as u32)
@@ -2465,6 +2698,7 @@ pub fn run() {
             read_session,
             read_session_thread,
             read_agent_thread,
+            session_images,
             last_reply,
             search_conversations,
             handoff,
@@ -2514,6 +2748,21 @@ pub fn run() {
             task_set_model,
             task_stop,
             task_dismiss,
+            remote_sessions,
+            session_to_phone,
+            task_queue,
+            project_hide,
+            project_links,
+            project_link,
+            project_show,
+            task_unqueue,
+            task_steer,
+            task_interrupt,
+            system_stats,
+            refresh_usage,
+            agent_setup,
+            task_worktree_accept,
+            task_worktree_discard,
             voice_status,
             voice_install,
             voice_remove,
@@ -2602,10 +2851,15 @@ pub fn run() {
             let (voice_keys, voice_keys_rx) = std::sync::mpsc::channel::<bool>();
             let mutes_path = data.join("mutes.json");
             let groups_path = data.join("groups.json");
+            let hidden_path = data.join("hidden-projects.json");
             app.manage(AppState {
                 mutes: Mutex::new(mutes::load(&mutes_path)),
                 mutes_path,
                 groups_path,
+                hidden: Mutex::new(hidden::load(&hidden_path)),
+                links: Mutex::new(links::load(&data.join("project-links.json"))),
+                links_path: data.join("project-links.json"),
+                hidden_path,
                 pics: Mutex::new(Vec::new()),
                 draft: Mutex::new(String::new()),
                 chat_extra: Mutex::new(Vec::new()),
@@ -2641,6 +2895,10 @@ pub fn run() {
                 states: Mutex::new(HashMap::new()),
                 script_path,
                 claude_limits_path: data.join("claude-limits.json"),
+                claude_probe: Mutex::new(limits::usage_from_snapshot(&std::fs::read_to_string(data.join("claude-usage.json")).unwrap_or_default())),
+                claude_usage_path: data.join("claude-usage.json"),
+                claude_probe_tried: std::sync::atomic::AtomicBool::new(false),
+                machine: Mutex::new(system::Sampler::default()),
                 settings: Mutex::new(settings::load(&data.join("settings.json"))),
                 github: Mutex::new(None),
                 github_progress: github::Progress::default(),
@@ -2725,6 +2983,7 @@ pub fn run() {
             spawn_github_refresher(app.handle().clone());
             spawn_keeper(app.handle().clone());
             spawn_alerter(app.handle().clone(), data.join("alerts-sent.json"));
+            spawn_usage_probe(app.handle().clone());
             Ok(())
         })
         // Closing a window hides it; "Quit" in the tray menu exits.
@@ -2758,22 +3017,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tray_icon_is_a_round_lens_with_the_status_as_its_pupil() {
-        let px = tray_icon(WORKING, false).rgba().to_vec();
+    fn tray_icon_is_the_app_logo_a_round_lens_with_three_bars() {
+        let px = tray_icon(QUIET, false).rgba().to_vec();
         let at = |x: usize, y: usize| &px[(y * 32 + x) * 4..(y * 32 + x) * 4 + 4];
+        let teal = |p: &[u8]| (p[0] as i32 - 94).abs() < 12 && (p[1] as i32 - 234).abs() < 12 && (p[2] as i32 - 212).abs() < 12;
         assert_eq!(at(0, 0)[3], 0);
         assert_eq!(at(16, 2)[3], 255);
-        assert_eq!(&at(16, 16)[..3], &WORKING);
-        let line = (0..32).flat_map(|y| (0..32).map(move |x| (x, y))).filter(|&(x, y)| matches!(at(x, y), [r, g, b, 255] if (*r as i32 - 94).abs() < 12 && (*g as i32 - 234).abs() < 12 && (*b as i32 - 212).abs() < 12)).count();
-        assert!(line > 40, "the lens and iris are drawn: {line}");
-        assert_eq!(&at(25, 6)[..3], &[11, 23, 23]);
+        assert!(teal(at(16, 16)), "the middle bar is teal");
+        assert!(teal(at(13, 16)) || teal(at(12, 16)), "a side bar is teal");
+        assert!(!teal(at(8, 16)), "between the bar and the lens is dark");
+        let line = (0..32).flat_map(|y| (0..32).map(move |x| (x, y))).filter(|&(x, y)| teal(at(x, y)) && at(x, y)[3] == 255).count();
+        assert!(line > 60, "the lens and bars are drawn: {line}");
+        assert_eq!(&at(25, 25)[..3], &[11, 23, 23]);
     }
 
     #[test]
-    fn each_status_colours_only_the_core() {
-        for light in [QUIET, WORKING, NEEDS_YOU] {
+    fn each_status_is_only_a_lamp_in_the_lower_corner() {
+        let quiet = tray_icon(QUIET, false).rgba().to_vec();
+        for light in [WORKING, NEEDS_YOU] {
             let px = tray_icon(light, false).rgba().to_vec();
-            assert_eq!(&px[(16 * 32 + 16) * 4..(16 * 32 + 16) * 4 + 3], &light);
+            assert_eq!(&px[(25 * 32 + 25) * 4..(25 * 32 + 25) * 4 + 3], &light);
+            assert_eq!(&px[(16 * 32 + 16) * 4..(16 * 32 + 16) * 4 + 4], &quiet[(16 * 32 + 16) * 4..(16 * 32 + 16) * 4 + 4], "the logo itself never changes");
         }
         assert_ne!(tray_icon(QUIET, false).rgba(), tray_icon(NEEDS_YOU, false).rgba());
     }
@@ -2784,7 +3048,6 @@ mod tests {
         let at = |x: usize, y: usize| &px[(y * 32 + x) * 4..(y * 32 + x) * 4 + 4];
         assert_eq!(at(25, 6), &[0x34, 0xd3, 0x99, 255]);
         assert_eq!(at(19, 6)[3], 0);
-        assert_eq!(&at(16, 16)[..3], &QUIET);
     }
 
     #[test]

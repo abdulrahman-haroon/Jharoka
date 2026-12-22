@@ -97,15 +97,105 @@ pub fn apply_hits<'a>(limits: &mut Vec<PlanLimit>, hits: impl Iterator<Item = &'
 
 /// One limit per agent and window: when two sources report the same one, the later in the list wins
 /// (the status line is added after the logs, so its number is the newer).
+fn read_at(l: &PlanLimit) -> Option<Timestamp> {
+    l.as_of.as_deref().and_then(|t| t.parse().ok())
+}
+
 pub fn one_per_window(limits: Vec<PlanLimit>) -> Vec<PlanLimit> {
     let mut out: Vec<PlanLimit> = Vec::new();
     for l in limits {
         match out.iter_mut().find(|o| o.provider == l.provider && o.window == l.window) {
-            Some(slot) => *slot = l,
+            Some(slot) if read_at(&l) >= read_at(slot) => *slot = l,
+            Some(_) => {}
             None => out.push(l),
         }
     }
     out
+}
+
+const SESSION_MINUTES: i64 = 300;
+const MONTHS: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+fn percent_used(rest: &str) -> Option<f64> {
+    let head = rest.split_once("% used")?.0.trim_end();
+    head.rsplit(|c: char| !(c.is_ascii_digit() || c == '.')).next()?.parse().ok().filter(|p: &f64| p.is_finite())
+}
+
+fn elapsed_minutes(text: &str) -> Option<i64> {
+    let mut total = 0;
+    let mut seen = false;
+    for part in text.split_whitespace() {
+        let (n, unit) = part.split_at(part.len().checked_sub(1)?);
+        let n: i64 = n.parse().ok()?;
+        total += match unit {
+            "h" => n * 60,
+            "m" => n,
+            _ => return None,
+        };
+        seen = true;
+    }
+    seen.then_some(total)
+}
+
+fn session_reset(rest: &str, now: Timestamp) -> Option<Timestamp> {
+    let elapsed = elapsed_minutes(rest.split('·').map(str::trim).find_map(|s| s.strip_suffix("of 5h"))?.trim())?;
+    (0..=SESSION_MINUTES).contains(&elapsed).then(|| now + jiff::SignedDuration::from_secs((SESSION_MINUTES - elapsed) * 60))
+}
+
+fn week_reset(rest: &str, now: Timestamp) -> Option<Timestamp> {
+    let after = rest.split_once("resets ")?.1.trim();
+    let (when, zone) = after.split_once(" (")?;
+    let zone = zone.strip_suffix(')')?;
+    let (date, time) = when.split_once(", ")?;
+    let (month, day) = date.split_once(' ')?;
+    let month = MONTHS.iter().position(|m| month.to_ascii_lowercase().starts_with(m))? as i8 + 1;
+    let day: i8 = day.trim().parse().ok()?;
+    let lower = time.trim().to_ascii_lowercase();
+    let (clock, pm) = lower.strip_suffix("pm").map(|c| (c, true)).or_else(|| lower.strip_suffix("am").map(|c| (c, false)))?;
+    let (hour, minute) = clock.split_once(':').map_or((clock, "0"), |(h, m)| (h, m));
+    let (hour, minute): (i8, i8) = (hour.trim().parse().ok()?, minute.parse().ok()?);
+    if !(1..=12).contains(&hour) {
+        return None;
+    }
+    let hour = hour % 12 + if pm { 12 } else { 0 };
+    let tz = TimeZone::get(zone).ok()?;
+    let year = now.to_zoned_datetime(tz.clone()).year();
+    let at = |y: i16| jiff::civil::DateTime::new(y, month, day, hour, minute, 0, 0).ok()?.to_zoned_datetime(tz.clone()).ok().map(|z| z.timestamp());
+    let this = at(year)?;
+    Some(if this < now - jiff::SignedDuration::from_secs(2 * 24 * 3600) { at(year + 1)? } else { this })
+}
+
+pub fn usage_snapshot(text: &str, at: Timestamp) -> String {
+    serde_json::json!({ "at": at.to_string(), "text": text }).to_string()
+}
+
+pub fn usage_from_snapshot(snapshot: &str) -> Vec<PlanLimit> {
+    let Ok(v) = serde_json::from_str::<Value>(snapshot) else { return vec![] };
+    match (v["at"].as_str().and_then(|t| t.parse::<Timestamp>().ok()), v["text"].as_str()) {
+        (Some(at), Some(text)) => claude_usage(text, at),
+        _ => vec![],
+    }
+}
+
+pub fn usage_result(json: &str) -> Result<String, String> {
+    let v: Value = serde_json::from_str(json).map_err(|_| "Claude Code's answer couldn't be read.".to_string())?;
+    let free = v["total_cost_usd"].as_f64() == Some(0.0) && v["num_turns"].as_u64() == Some(0);
+    if v["is_error"] == true || !free {
+        return Err("This version of Claude Code doesn't report usage without a model call, so it was not used.".into());
+    }
+    v["result"].as_str().map(|t| t.chars().take(4000).collect()).ok_or_else(|| "Claude Code gave no usage text.".into())
+}
+
+pub fn claude_usage(text: &str, now: Timestamp) -> Vec<PlanLimit> {
+    text.lines()
+        .map(str::trim)
+        .filter_map(|line| {
+            let (window, rest) = line.strip_prefix("Current session:").map(|r| ("5-hour", r)).or_else(|| line.strip_prefix("Current week (all models):").map(|r| ("Weekly", r)))?;
+            let used = percent_used(rest)?;
+            let resets = if window == "5-hour" { session_reset(rest, now) } else { week_reset(rest, now) };
+            Some(PlanLimit { provider: Provider::Claude, window: window.into(), used_percent: used.clamp(0.0, 100.0), resets_at: resets.map(|t| t.to_string()), detail: None, as_of: Some(now.to_string()), estimate: false })
+        })
+        .collect()
 }
 
 const HOUR: i64 = 3600;
@@ -365,6 +455,62 @@ mod tests {
         assert_eq!(l[0].detail.as_deref(), Some("$11 of a ~$25 budget"));
         assert_eq!(l[1].used_percent, 5.0);
         assert_eq!(l[1].resets_at.as_deref(), Some("2026-06-18T18:00:00Z"));
+    }
+
+    const USAGE: &str = "You are currently using your subscription to power your Claude Code usage\n\nCurrent session: 46% used · 3h 57m of 5h · resets Dec 22, 12am (Europe/London)\nCurrent week (all models): 48% used · day 3 of 7 · resets Dec 25, 11pm (Europe/London)\n\nWhat's contributing to your usage?\nLast 24h · 700 requests · 22 sessions\n  83%  Start fresh when you switch tasks";
+
+    #[test]
+    fn claude_usage_text_becomes_two_real_limits() {
+        let now: Timestamp = "2026-12-21T22:57:00Z".parse().unwrap();
+        let l = claude_usage(USAGE, now);
+        assert_eq!(l.iter().map(|x| (x.window.as_str(), x.used_percent, x.estimate)).collect::<Vec<_>>(), [("5-hour", 46.0, false), ("Weekly", 48.0, false)]);
+        assert_eq!(l[0].resets_at.as_deref(), Some("2026-12-22T00:00:00Z"));
+        assert_eq!(l[1].resets_at.as_deref(), Some("2026-12-25T23:00:00Z"));
+        assert_eq!(l[0].as_of.as_deref(), Some("2026-12-21T22:57:00Z"));
+    }
+
+    #[test]
+    fn claude_usage_text_survives_changes_in_wording() {
+        let now: Timestamp = "2026-12-21T22:57:00Z".parse().unwrap();
+        assert!(claude_usage("", now).is_empty());
+        assert!(claude_usage("Current session: lots used", now).is_empty());
+        let odd = claude_usage("Current session: 7.5% used · soon\nCurrent week (all models): 120% used · resets someday", now);
+        assert_eq!((odd[0].used_percent, odd[0].resets_at.clone()), (7.5, None));
+        assert_eq!((odd[1].used_percent, odd[1].resets_at.clone()), (100.0, None));
+        let new_year = claude_usage("Current week (all models): 10% used · resets Jan 2, 3:30pm (Europe/London)", "2026-12-30T10:00:00Z".parse().unwrap());
+        assert_eq!(new_year[0].resets_at.as_deref(), Some("2027-01-02T15:30:00Z"));
+        let unknown_zone = claude_usage("Current week (all models): 10% used · resets Dec 25, 11pm (Nowhere/Land)", now);
+        assert_eq!(unknown_zone[0].resets_at, None);
+    }
+
+    #[test]
+    fn the_newest_reading_of_a_window_wins() {
+        let at = |s: &str, pct: f64| PlanLimit { provider: Provider::Claude, window: "5-hour".into(), used_percent: pct, resets_at: None, detail: None, as_of: Some(s.into()), estimate: false };
+        let kept = one_per_window(vec![at("2026-12-21T10:00:00Z", 10.0), at("2026-12-21T09:00:00Z", 99.0)]);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].used_percent, 10.0);
+        let kept = one_per_window(vec![at("2026-12-21T09:00:00Z", 99.0), at("2026-12-21T10:00:00Z", 10.0)]);
+        assert_eq!(kept[0].used_percent, 10.0);
+    }
+
+    #[test]
+    fn a_usage_answer_is_used_only_when_it_cost_nothing() {
+        assert_eq!(usage_result(r#"{"is_error":false,"num_turns":0,"total_cost_usd":0,"result":"Current session: 1% used"}"#).unwrap(), "Current session: 1% used");
+        assert!(usage_result(r#"{"is_error":false,"num_turns":1,"total_cost_usd":0.002,"result":"a model wrote this"}"#).is_err());
+        assert!(usage_result(r#"{"is_error":false,"num_turns":0,"result":"no cost field"}"#).is_err());
+        assert!(usage_result(r#"{"is_error":true,"num_turns":0,"total_cost_usd":0,"result":"x"}"#).is_err());
+        assert!(usage_result("not json").is_err());
+    }
+
+    #[test]
+    fn the_last_real_reading_survives_a_restart() {
+        let at: Timestamp = "2026-12-21T22:57:00Z".parse().unwrap();
+        let again = usage_from_snapshot(&usage_snapshot(USAGE, at));
+        assert_eq!(again, claude_usage(USAGE, at));
+        assert_eq!(again.len(), 2);
+        assert!(usage_from_snapshot("").is_empty());
+        assert!(usage_from_snapshot(r#"{"at":"nope","text":"x"}"#).is_empty());
+        assert!(usage_from_snapshot(r#"{"at":"2026-12-21T22:57:00Z"}"#).is_empty());
     }
 
     #[test]

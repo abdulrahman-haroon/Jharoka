@@ -2,7 +2,7 @@ use crate::images::Image;
 use crate::intent::Intent;
 use crate::voice::Callbacks;
 use crate::workspace::{self, Status};
-use crate::{AppState, actions, blocking, folders, logs, starter};
+use crate::{AppState, actions, blocking, folders, isolation, logs, starter};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -26,13 +26,14 @@ pub struct Project {
     pub group: String,
     /// When a chat last ran in this project (any agent), in milliseconds; 0 when unknown.
     pub last: i64,
+    pub hidden: bool,
 }
 
 pub fn merge_projects(added: Vec<folders::Folder>, recent: Vec<(String, String)>, found: Vec<folders::Folder>) -> Vec<Project> {
     let mut out: Vec<Project> = Vec::new();
     let mut take = |name: String, path: String, source: &'static str| {
-        if !out.iter().any(|p| p.name == name) {
-            out.push(Project { name, path, source, group: String::new(), last: 0 });
+        if !crate::bakeoff::is_run_folder(&name) && !out.iter().any(|p| p.name == name) {
+            out.push(Project { name, path, source, group: String::new(), last: 0, hidden: false });
         }
     };
     for f in added {
@@ -91,7 +92,7 @@ pub fn missing_projects(state: &AppState) -> Vec<Missing> {
     let mut seen = std::collections::BTreeSet::new();
     for meta in cache.meta().values().filter(|m| !m.cwd.is_empty()) {
         let name = logs::project_name(&meta.cwd);
-        if name != "unknown" && !Path::new(&meta.cwd).is_dir() && !Path::new(&meta.cwd).starts_with(std::env::temp_dir()) {
+        if name != "unknown" && !crate::bakeoff::is_run_folder(&name) && !Path::new(&meta.cwd).is_dir() && !Path::new(&meta.cwd).starts_with(std::env::temp_dir()) {
             seen.insert((name, meta.cwd.trim_end_matches(['/', '\\']).to_string()));
         }
     }
@@ -161,10 +162,49 @@ pub fn start_task(app: &AppHandle, state: &AppState, project: &str, prompt: &str
         None => folder_of(state, project).ok_or("This project's folder is unknown.")?,
     };
     let dir = starter::existing_dir(&folder)?;
+    start_in(app, state, project, &dir, prompt, resume, model, effort, false, images)
+}
+
+pub struct NewChat {
+    pub isolate: bool,
+    pub lean: bool,
+    pub copilot: bool,
+}
+
+pub fn start_new_task(app: &AppHandle, state: &AppState, project: &str, prompt: &str, resume: Option<&str>, model: Option<&str>, effort: Option<&str>, options: NewChat, images: &[Image]) -> Result<String, String> {
+    let folder = folder_of(state, project).ok_or("This project's folder is unknown.")?;
+    let dir = starter::existing_dir(&folder)?;
+    let launch = |at: &Path| {
+        if options.copilot {
+            start_copilot_in(app, state, project, at, resume, prompt, images)
+        } else {
+            start_in(app, state, project, at, prompt, resume.map(|r| (r, false)), model, effort, options.lean, images)
+        }
+    };
+    if !options.isolate {
+        return launch(&dir);
+    }
+    let copy = isolation::prepare(&dir)?;
+    match launch(Path::new(&copy.path)) {
+        Ok(id) => state.tasks.set_worktree(&id, copy).map(|_| id),
+        Err(e) => {
+            let _ = isolation::discard(&copy);
+            Err(e)
+        }
+    }
+}
+
+fn start_copilot_in(app: &AppHandle, state: &AppState, project: &str, dir: &Path, resume: Option<&str>, prompt: &str, images: &[Image]) -> Result<String, String> {
+    let handle = app.clone();
+    let on_ask: workspace::OnAsk = Arc::new(move |project, pending| crate::notify_task_waiting(&handle, project, pending));
+    state.tasks.start_copilot(project, dir, resume, prompt, images, on_ask)
+}
+
+fn start_in(app: &AppHandle, state: &AppState, project: &str, dir: &Path, prompt: &str, resume: Option<(&str, bool)>, model: Option<&str>, effort: Option<&str>, lean: bool, images: &[Image]) -> Result<String, String> {
     let handle = app.clone();
     let on_ask: workspace::OnAsk = Arc::new(move |project, pending| crate::notify_task_waiting(&handle, project, pending));
     let extra: Vec<PathBuf> = state.chat_extra.lock().map(|names| names.iter().filter(|n| n.as_str() != project).filter_map(|n| folder_of(state, n)).map(PathBuf::from).collect()).unwrap_or_default();
-    state.tasks.start(project, &dir, resume, model, effort, prompt, images, &extra, on_ask)
+    state.tasks.start(project, dir, resume, model, effort, lean, prompt, images, &extra, on_ask)
 }
 
 fn clone_by_voice(app: &AppHandle, state: &AppState, repo: &str) -> Result<String, String> {
@@ -409,7 +449,7 @@ pub fn run_intent(app: &AppHandle, intent: Intent) -> Result<String, String> {
             let prompt = prompt.as_str();
             let outcome = match pick_session(&project, &state.tasks.list(), &candidates, &prompt, preferred.as_deref()) {
                 Target::Task(id) => state.tasks.send(&id, &prompt, &images).map(|_| format!("Sent to the open chat in {project}.")),
-                Target::Queue(id) if images.is_empty() => state.tasks.queue(&id, &prompt).map(|_| format!("The chat in {project} is still working. I'll send it when it finishes.")),
+                Target::Queue(id) if images.is_empty() => state.tasks.queue(&id, &prompt, Vec::new(), "", Vec::new()).map(|_| format!("The chat in {project} is still working. I'll send it when it finishes.")),
                 Target::Queue(_) => start_task(app, &state, &project, &prompt, None, None, None, &images).map(|_| format!("Started a new chat in {project}: the open one is still working and can't take pictures later.")),
                 Target::Waiting => {
                     if let Ok(mut f) = state.follow.lock() {
@@ -1083,8 +1123,9 @@ pub fn take_nav(state: TauriState<'_, AppState>) -> Option<Nav> {
 }
 
 #[tauri::command]
-pub async fn workspace_projects(app: AppHandle) -> Result<Vec<Project>, String> {
-    blocking(app, |state| {
+pub async fn workspace_projects(app: AppHandle, all: Option<bool>) -> Result<Vec<Project>, String> {
+    blocking(app, move |state| {
+        let hidden = state.hidden.lock().map(|h| h.clone()).unwrap_or_default();
         let groups = crate::groups::load(&state.groups_path);
         let mut latest: HashMap<String, i64> = HashMap::new();
         if let Ok(cache) = state.cache.lock() {
@@ -1095,7 +1136,12 @@ pub async fn workspace_projects(app: AppHandle) -> Result<Vec<Project>, String> 
                 }
             }
         }
-        Ok(known_projects(state).into_iter().map(|p| Project { group: crate::groups::group_of(&groups, &p.name, Path::new(&p.path)), last: latest.get(&p.name).copied().unwrap_or(0), ..p }).collect())
+        let show_all = all == Some(true);
+        Ok(known_projects(state)
+            .into_iter()
+            .map(|p| Project { group: crate::groups::group_of(&groups, &p.name, Path::new(&p.path)), last: latest.get(&p.name).copied().unwrap_or(0), hidden: crate::hidden::is_hidden(&hidden, &p.name), ..p })
+            .filter(|p| show_all || !p.hidden)
+            .collect())
     })
     .await
 }

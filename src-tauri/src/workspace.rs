@@ -1,3 +1,4 @@
+use crate::acp;
 use crate::actions;
 use crate::images::Image;
 use crate::policy::{self, Verdict};
@@ -6,10 +7,12 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin};
+use std::process::Child;
 use std::sync::{Arc, Mutex};
 
 pub const MAX_RUNNING: usize = 4;
+const MAX_QUEUED: usize = 5;
+const MAX_QUEUED_BYTES: usize = 64 * 1024 * 1024;
 const MAX_ITEMS: usize = 300;
 const MAX_TEXT_CHARS: usize = 20_000;
 const MAX_FILES: usize = 200;
@@ -94,6 +97,22 @@ pub struct Pending {
     input: Value,
 }
 
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Queued {
+    pub text: String,
+    pub files: Vec<String>,
+    #[serde(skip)]
+    body: String,
+    #[serde(skip)]
+    images: Vec<Image>,
+}
+
+impl Queued {
+    pub fn plain(text: &str) -> Queued {
+        Queued { text: text.to_string(), files: Vec::new(), body: text.to_string(), images: Vec::new() }
+    }
+}
+
 #[derive(Serialize, Clone, Debug)]
 pub struct Task {
     pub id: String,
@@ -120,8 +139,16 @@ pub struct Task {
     seen: HashSet<String>,
     #[serde(skip)]
     stopped_by_user: bool,
+    #[serde(skip)]
+    interrupting: bool,
     pub allow_all: bool,
     pub effort: String,
+    pub worktree: Option<crate::isolation::Worktree>,
+    pub lean: bool,
+    pub agent: &'static str,
+    pub resumed: Option<String>,
+    pub queued: Vec<Queued>,
+    pub compacted: bool,
 }
 
 #[derive(Default, Debug, PartialEq)]
@@ -273,8 +300,15 @@ impl Task {
             shown_root: folder.to_path_buf(),
             seen: HashSet::new(),
             stopped_by_user: false,
+            interrupting: false,
             allow_all: false,
             effort: String::new(),
+            worktree: None,
+            lean: false,
+            agent: "claude",
+            resumed: None,
+            queued: Vec::new(),
+            compacted: false,
         })
     }
 
@@ -310,6 +344,7 @@ impl Task {
         let Ok(v) = serde_json::from_str::<Value>(line) else { return out };
         match v["type"].as_str() {
             Some("system") if v["subtype"] == "init" => self.apply_init(&v),
+            Some("system") if v["subtype"] == "context" => self.apply_context(&v),
             Some("assistant") => {
                 self.apply_usage(&v);
                 self.apply_assistant(&v);
@@ -330,6 +365,13 @@ impl Task {
             _ => {}
         }
         out
+    }
+
+    fn apply_context(&mut self, v: &Value) {
+        if let (Some(used), Some(size)) = (v["used"].as_u64(), v["size"].as_u64().filter(|s| *s > 0)) {
+            self.context_tokens = used;
+            self.context_pct = Some(((used as f64 / size as f64) * 100.0).round().min(100.0) as u8);
+        }
     }
 
     fn apply_init(&mut self, v: &Value) {
@@ -368,8 +410,9 @@ impl Task {
         let usage = &v["message"]["usage"];
         let used: u64 = ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"].iter().filter_map(|k| usage[*k].as_u64()).sum();
         if used > 0 {
+            self.compacted = false;
             self.context_tokens = used;
-            self.context_pct = crate::stats::context_pct(used);
+            self.context_pct = crate::stats::context_pct_for(used, &self.model);
         }
     }
 
@@ -467,12 +510,38 @@ impl Task {
         }
         self.cost_usd = v["total_cost_usd"].as_f64().or(self.cost_usd);
         self.pending.clear();
-        if v["is_error"] == true {
+        let silent_command = self.items.last().is_some_and(|i| i.kind == "you" && i.text.trim_start().starts_with('/'));
+        if self.interrupting && v["subtype"] == "error_during_execution" {
+            self.interrupting = false;
+            self.status = Status::Idle;
+            self.push("note", "Interrupted. The chat is still open: send your next message when you are ready.".into());
+        } else if silent_command && v["subtype"] == "error_during_execution" {
+            self.status = Status::Idle;
+            self.push("note", "That command did not do anything. For /compact this usually means the conversation is still too short to summarise.".into());
+        } else if v["is_error"] == true {
+            self.interrupting = false;
             self.status = Status::Error;
             self.error = cap(v["result"].as_str().unwrap_or("Claude Code reported an error."), MAX_ERROR_CHARS);
         } else {
+            self.interrupting = false;
             self.status = Status::Idle;
+            self.note_silent_command();
         }
+    }
+
+    fn note_silent_command(&mut self) {
+        let Some(last) = self.items.last().filter(|i| i.kind == "you") else { return };
+        let command = last.text.split_whitespace().next().unwrap_or("");
+        if !command.starts_with('/') {
+            return;
+        }
+        if command == "/compact" {
+            self.context_tokens = 0;
+            self.context_pct = None;
+            self.compacted = true;
+        }
+        let text = if command == "/compact" { "Compacted: earlier messages were summarized, so the next messages cost less. The context size shows again after your next message." } else { "The command finished. It prints nothing." };
+        self.push("note", text.into());
     }
 
     fn resume_if_clear(&mut self) {
@@ -534,7 +603,7 @@ impl Task {
             let tail: Vec<char> = stderr.trim().chars().collect();
             let start = tail.len().saturating_sub(MAX_ERROR_CHARS);
             let text: String = tail[start..].iter().collect();
-            self.error = if text.is_empty() { "Claude Code ended without a result.".into() } else { text };
+            self.error = if text.is_empty() { format!("{} ended without a result.", if self.agent == "copilot" { "Copilot" } else { "Claude Code" }) } else { text };
         }
     }
 }
@@ -542,8 +611,7 @@ impl Task {
 struct Entry {
     task: Task,
     pid: u32,
-    stdin: Arc<Mutex<ChildStdin>>,
-    queued: Option<String>,
+    stdin: Writer,
 }
 
 #[derive(Default)]
@@ -559,9 +627,11 @@ pub type OnAsk = Arc<dyn Fn(&str, &Pending) + Send + Sync>;
 #[derive(Default, Clone)]
 pub struct Tasks(Arc<Mutex<Inner>>);
 
-fn write_line(stdin: &Mutex<ChildStdin>, line: &str) -> Result<(), String> {
+pub type Writer = Arc<Mutex<Box<dyn Write + Send>>>;
+
+fn write_line(stdin: &Mutex<Box<dyn Write + Send>>, line: &str) -> Result<(), String> {
     let mut stdin = stdin.lock().map_err(|e| e.to_string())?;
-    stdin.write_all(line.as_bytes()).and_then(|_| stdin.write_all(b"\n")).and_then(|_| stdin.flush()).map_err(|e| format!("Claude Code is no longer listening: {e}"))
+    stdin.write_all(line.as_bytes()).and_then(|_| stdin.write_all(b"\n")).and_then(|_| stdin.flush()).map_err(|e| format!("The agent is no longer listening: {e}"))
 }
 
 impl Tasks {
@@ -577,40 +647,78 @@ impl Tasks {
         tasks.into_iter().map(|(_, t)| t).collect()
     }
 
-    pub fn start(&self, project: &str, folder: &Path, resume: Option<(&str, bool)>, model: Option<&str>, effort: Option<&str>, prompt: &str, images: &[Image], extra: &[PathBuf], on_ask: OnAsk) -> Result<String, String> {
+    fn next_id(&self) -> Result<String, String> {
+        let mut inner = self.0.lock().map_err(|e| e.to_string())?;
+        let live = inner.entries.values().filter(|e| matches!(e.task.status, Status::Working | Status::Waiting | Status::Idle)).count();
+        if live >= MAX_RUNNING {
+            return Err(format!("{MAX_RUNNING} tasks are already open. Stop or dismiss one first."));
+        }
+        inner.next += 1;
+        Ok(format!("t{}", inner.next))
+    }
+
+    pub fn start(&self, project: &str, folder: &Path, resume: Option<(&str, bool)>, model: Option<&str>, effort: Option<&str>, lean: bool, prompt: &str, images: &[Image], extra: &[PathBuf], on_ask: OnAsk) -> Result<String, String> {
         let prompt = prompt.trim();
         if prompt.is_empty() {
             return Err("The task must be between 1 and 20,000 characters.".into());
         }
-        let id = {
-            let mut inner = self.0.lock().map_err(|e| e.to_string())?;
-            let live = inner.entries.values().filter(|e| matches!(e.task.status, Status::Working | Status::Waiting | Status::Idle)).count();
-            if live >= MAX_RUNNING {
-                return Err(format!("{MAX_RUNNING} tasks are already open. Stop or dismiss one first."));
-            }
-            inner.next += 1;
-            format!("t{}", inner.next)
-        };
+        let id = self.next_id()?;
         let mut task = Task::new(id.clone(), project.to_string(), folder)?;
         task.effort = effort.unwrap_or("").to_string();
+        task.lean = lean;
+        task.resumed = resume.map(|(id, _)| id.to_string());
         let first = task.add_user(prompt, images);
-        let mut child = actions::spawn_claude_task(folder, resume, model, effort, extra)?;
-        let pid = child.id();
+        let mut child = actions::spawn_claude_task(folder, resume, model, effort, lean, extra)?;
         let (Some(stdin), Some(stdout), Some(stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else {
             let _ = child.kill();
             return Err("Couldn't connect to Claude Code.".into());
         };
-        let stdin = Arc::new(Mutex::new(stdin));
-        if let Err(e) = write_line(&stdin, &first) {
+        let writer: Writer = Arc::new(Mutex::new(Box::new(stdin)));
+        self.run(id, task, child, writer, BufReader::new(stdout).lines().map_while(Result::ok), stderr, &first, on_ask)
+    }
+
+    pub fn start_copilot(&self, project: &str, folder: &Path, resume: Option<&str>, prompt: &str, images: &[Image], on_ask: OnAsk) -> Result<String, String> {
+        let prompt = prompt.trim();
+        if prompt.is_empty() {
+            return Err("The task must be between 1 and 20,000 characters.".into());
+        }
+        let id = self.next_id()?;
+        let mut task = Task::new(id.clone(), project.to_string(), folder)?;
+        task.agent = "copilot";
+        task.resumed = resume.map(String::from);
+        let first = task.add_user(prompt, images);
+        task.push("note", "Copilot decides what to ask about. Its own settings can allow some actions without asking, which Jharoka cannot see.".into());
+        if !images.is_empty() {
+            task.push("note", "Pictures and files are not sent to Copilot yet, only the text.".into());
+        }
+        let mut child = actions::spawn_copilot_acp(folder)?;
+        let (Some(stdin), Some(stdout), Some(stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else {
+            let _ = child.kill();
+            return Err("Couldn't connect to Copilot.".into());
+        };
+        let raw = Arc::new(Mutex::new(stdin));
+        let (bridge, initialize) = acp::Bridge::new(&folder.to_string_lossy(), resume);
+        let bridge: acp::Shared = Arc::new(Mutex::new(bridge));
+        if let Err(e) = raw.lock().map_err(|e| e.to_string()).and_then(|mut w| w.write_all(format!("{initialize}\n").as_bytes()).and_then(|_| w.flush()).map_err(|e| e.to_string())) {
+            let _ = child.kill();
+            return Err(format!("Copilot is no longer listening: {e}"));
+        }
+        let writer: Writer = Arc::new(Mutex::new(Box::new(acp::Translator::new(raw.clone(), bridge.clone()))));
+        self.run(id, task, child, writer, acp::Feed::new(BufReader::new(stdout), raw, bridge), stderr, &first, on_ask)
+    }
+
+    fn run(&self, id: String, task: Task, mut child: Child, writer: Writer, lines: impl Iterator<Item = String> + Send + 'static, stderr: impl Read + Send + 'static, first: &str, on_ask: OnAsk) -> Result<String, String> {
+        let pid = child.id();
+        if let Err(e) = write_line(&writer, first) {
             let _ = child.kill();
             return Err(e);
         }
-        self.0.lock().map_err(|e| e.to_string())?.entries.insert(id.clone(), Entry { task, pid, stdin: stdin.clone(), queued: None });
-        self.watch(id.clone(), child, stdout, stderr, stdin, on_ask);
+        self.0.lock().map_err(|e| e.to_string())?.entries.insert(id.clone(), Entry { task, pid, stdin: writer.clone() });
+        self.watch(id.clone(), child, lines, stderr, writer, on_ask);
         Ok(id)
     }
 
-    fn watch(&self, id: String, mut child: Child, stdout: impl Read + Send + 'static, mut stderr: impl Read + Send + 'static, stdin: Arc<Mutex<ChildStdin>>, on_ask: OnAsk) {
+    fn watch(&self, id: String, mut child: Child, lines: impl Iterator<Item = String> + Send + 'static, mut stderr: impl Read + Send + 'static, stdin: Writer, on_ask: OnAsk) {
         let tasks = self.clone();
         let errors = std::thread::spawn(move || {
             let mut text = String::new();
@@ -618,7 +726,7 @@ impl Tasks {
             text
         });
         std::thread::spawn(move || {
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            for line in lines {
                 let Ok((outcome, project)) = tasks.with(&id, |e| (e.task.apply_line(&line), e.task.project.clone())) else { break };
                 for reply in &outcome.replies {
                     let _ = write_line(&stdin, reply);
@@ -627,7 +735,7 @@ impl Tasks {
                     on_ask(&project, pending);
                 }
                 if let Some(next) = tasks.take_queued(&id) {
-                    let _ = tasks.send(&id, &next, &[]);
+                    let _ = tasks.send(&id, &next.body, &next.images);
                 }
             }
             let _ = child.wait();
@@ -647,23 +755,58 @@ impl Tasks {
         }
     }
 
-    fn take_queued(&self, id: &str) -> Option<String> {
-        self.with(id, |e| if e.task.status == Status::Idle { e.queued.take() } else { None }).ok().flatten()
+    fn take_queued(&self, id: &str) -> Option<Queued> {
+        self.with(id, |e| if e.task.status == Status::Idle && !e.task.queued.is_empty() { Some(e.task.queued.remove(0)) } else { None }).ok().flatten()
     }
 
-    /// Holds one message for a working task and sends it the moment the task is ready again.
-    pub fn queue(&self, id: &str, message: &str) -> Result<(), String> {
+    pub fn queue(&self, id: &str, message: &str, files: Vec<String>, body_extra: &str, images: Vec<Image>) -> Result<(), String> {
         let message = message.trim();
-        if message.is_empty() {
+        if message.is_empty() || message.chars().count() > MAX_TEXT_CHARS {
             return Err("The message must be between 1 and 20,000 characters.".into());
         }
         self.with(id, |e| {
-            if e.queued.is_some() {
-                return Err("A message is already waiting for that chat.".to_string());
+            if !matches!(e.task.status, Status::Working | Status::Waiting) {
+                return Err("That chat isn't busy, so send the message directly.".to_string());
             }
-            e.queued = Some(message.to_string());
+            if e.task.queued.len() >= MAX_QUEUED {
+                return Err(format!("{MAX_QUEUED} messages are already waiting for that chat."));
+            }
+            let held: usize = e.task.queued.iter().flat_map(|q| &q.images).map(|i| i.data.len()).sum();
+            if held + images.iter().map(|i| i.data.len()).sum::<usize>() > MAX_QUEUED_BYTES {
+                return Err("The waiting messages already hold too many files. Send some first.".to_string());
+            }
+            e.task.queued.push(Queued { text: message.to_string(), files, body: format!("{message}{body_extra}"), images });
             Ok(())
         })?
+    }
+
+    pub fn unqueue(&self, id: &str, index: usize) -> Result<(), String> {
+        self.with(id, |e| if index < e.task.queued.len() { e.task.queued.remove(index); Ok(()) } else { Err("That message is no longer waiting.".to_string()) })?
+    }
+
+    pub fn steer(&self, id: &str, message: &str, images: &[Image]) -> Result<(), String> {
+        let message = message.trim();
+        if message.is_empty() || message.chars().count() > MAX_TEXT_CHARS {
+            return Err("The message must be between 1 and 20,000 characters.".into());
+        }
+        let (line, stdin) = self.with(id, |e| {
+            if e.task.agent != "claude" || e.task.status != Status::Working {
+                return Err("Steering only works while Claude is working. Queue the message instead.".to_string());
+            }
+            Ok((e.task.add_user(message, images), e.stdin.clone()))
+        })??;
+        write_line(&stdin, &line)
+    }
+
+    pub fn interrupt(&self, id: &str) -> Result<(), String> {
+        let (line, stdin) = self.with(id, |e| {
+            if e.task.agent != "claude" || !matches!(e.task.status, Status::Working | Status::Waiting) {
+                return Err("There is nothing to interrupt.".to_string());
+            }
+            e.task.interrupting = true;
+            Ok((json!({ "type": "control_request", "request_id": "jharoka-interrupt", "request": { "subtype": "interrupt" } }).to_string(), e.stdin.clone()))
+        })??;
+        write_line(&stdin, &line)
     }
 
     pub fn send(&self, id: &str, message: &str, images: &[Image]) -> Result<(), String> {
@@ -708,6 +851,23 @@ impl Tasks {
         write_line(&stdin, &line)
     }
 
+    pub fn set_worktree(&self, id: &str, copy: crate::isolation::Worktree) -> Result<(), String> {
+        self.with(id, |e| e.task.worktree = Some(copy))
+    }
+
+    pub fn copy_of(&self, id: &str) -> Result<(crate::isolation::Worktree, String, Status), String> {
+        self.with(id, |e| {
+            let title = e.task.items.iter().find(|i| i.kind == "you").map(|i| i.text.clone()).unwrap_or_default();
+            e.task.worktree.clone().map(|w| (w, title, e.task.status))
+        })?
+        .ok_or_else(|| "This task has no isolated copy.".to_string())
+    }
+
+    pub fn forget(&self, id: &str) -> Result<(), String> {
+        let mut inner = self.0.lock().map_err(|e| e.to_string())?;
+        inner.entries.remove(id).map(|_| ()).ok_or_else(|| "Unknown task.".to_string())
+    }
+
     pub fn stop(&self, id: &str) -> Result<(), String> {
         let pid = self.with(id, |e| {
             e.task.stopped_by_user = true;
@@ -723,7 +883,13 @@ impl Tasks {
                 inner.entries.remove(id);
                 Ok(())
             }
-            Some(_) => Err("Stop this task before dismissing it.".into()),
+            Some(Status::Idle) => {
+                if let Some(entry) = inner.entries.remove(id) {
+                    let _ = actions::kill_tree(entry.pid);
+                }
+                Ok(())
+            }
+            Some(_) => Err("Stop this chat before closing it.".into()),
             None => Err("Unknown task.".into()),
         }
     }
@@ -739,6 +905,7 @@ impl Tasks {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::acp::Feed;
 
     fn sandbox(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("jharoka-workspace-{name}-{}", std::process::id()));
@@ -912,6 +1079,190 @@ mod tests {
         let out = t.apply_line(&request("q4", "AskUserQuestion", json!({ "questions": [] })));
         assert_eq!(behavior(&out.replies[0]), "deny");
         assert!(out.asked.is_none() && t.pending.is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_copilot_turn_goes_through_the_same_permission_policy() {
+        let dir = sandbox("copilot-turn");
+        let inside = dir.join("src").join("a.txt");
+        let mut t = task(&dir);
+        t.agent = "copilot";
+        let user = t.add_user("Make a file and run the tests", &[]);
+        let raw = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let (bridge, init) = acp::Bridge::new(&dir.to_string_lossy(), None);
+        let bridge: acp::Shared = Arc::new(Mutex::new(bridge));
+        raw.lock().unwrap().extend_from_slice(format!("{init}\n").as_bytes());
+        let mut writer = acp::Translator::new(raw.clone(), bridge.clone());
+        writeln!(writer, "{user}").unwrap();
+        let ask = |id: u64, tool: &str, title: &str, kind: &str, extra: Value| {
+            let mut call = json!({ "toolCallId": tool, "title": title, "kind": kind });
+            call.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            json!({ "jsonrpc": "2.0", "id": id, "method": "session/request_permission", "params": { "toolCall": call, "options": [{ "optionId": "y", "kind": "allow_once" }, { "optionId": "n", "kind": "reject_once" }] } }).to_string()
+        };
+        let script = [
+            r#"{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":1}}"#.to_string(),
+            r#"{"jsonrpc":"2.0","id":2,"result":{"sessionId":"cp-1"}}"#.to_string(),
+            json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "update": { "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "Creating it." } } } }).to_string(),
+            ask(10, "w1", "Write a.txt", "edit", json!({ "locations": [{ "path": inside.to_string_lossy() }] })),
+            ask(11, "w2", "Edit outside", "edit", json!({ "locations": [{ "path": "/somewhere/else.txt" }] })),
+            ask(12, "b1", "Run tests", "execute", json!({ "rawInput": { "command": "npm test" } })),
+        ];
+        let mut asked = Vec::new();
+        for line in Feed::new(std::io::Cursor::new(script.join("\n")), raw.clone(), bridge.clone()) {
+            let out = t.apply_line(&line);
+            for reply in &out.replies {
+                writeln!(writer, "{reply}").unwrap();
+            }
+            asked.extend(out.asked);
+        }
+        assert_eq!(t.session_id.as_deref(), Some("cp-1"));
+        assert_eq!(t.files.iter().map(|f| f.replace('\\', "/")).collect::<Vec<_>>(), ["src/a.txt"]);
+        assert_eq!(asked.iter().map(|p| (p.tool.as_str(), p.detail.as_str())).collect::<Vec<_>>().len(), 2);
+        assert_eq!(t.pending.iter().map(|p| p.tool.as_str()).collect::<Vec<_>>(), ["Edit", "Bash"]);
+        assert_eq!(t.pending[1].detail, "npm test");
+        assert_eq!(t.status, Status::Waiting);
+        let sent: Vec<Value> = String::from_utf8(raw.lock().unwrap().clone()).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        let answer = |id: u64| sent.iter().find(|m| m["id"] == id && m.get("result").is_some()).map(|m| m["result"]["outcome"].clone());
+        assert_eq!(answer(10), Some(json!({ "outcome": "selected", "optionId": "y" })));
+        assert_eq!(answer(11), None);
+        let (edit_id, bash_id) = (t.pending[0].request_id.clone(), t.pending[1].request_id.clone());
+        writeln!(writer, "{}", t.decide(&edit_id, false).unwrap()).unwrap();
+        writeln!(writer, "{}", t.decide(&bash_id, true).unwrap()).unwrap();
+        let sent: Vec<Value> = String::from_utf8(raw.lock().unwrap().clone()).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        let answer = |id: u64| sent.iter().find(|m| m["id"] == id && m.get("result").is_some()).map(|m| m["result"]["outcome"]["optionId"].clone());
+        assert_eq!((answer(11), answer(12)), (Some(json!("n")), Some(json!("y"))));
+        let end = Feed::new(std::io::Cursor::new(r#"{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}"#), raw, bridge).collect::<Vec<_>>();
+        for line in end {
+            t.apply_line(&line);
+        }
+        assert_eq!(t.status, Status::Idle);
+        assert!(t.items.iter().any(|i| i.kind == "agent" && i.text == "Creating it."));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_command_that_prints_nothing_still_says_it_finished() {
+        let dir = sandbox("silent-command");
+        let mut t = task(&dir);
+        t.add_user("/compact", &[]);
+        t.apply_line(r#"{"type":"result","subtype":"success","is_error":false,"result":"","session_id":"s1"}"#);
+        assert_eq!(t.status, Status::Idle);
+        assert!(t.items.last().is_some_and(|i| i.kind == "note" && i.text.starts_with("Compacted")));
+        let mut other = task(&dir);
+        other.add_user("/review", &[]);
+        other.apply_line(r#"{"type":"result","subtype":"success","is_error":false,"result":"","session_id":"s2"}"#);
+        assert!(other.items.last().is_some_and(|i| i.text.contains("prints nothing")));
+        let mut plain = task(&dir);
+        plain.add_user("hello", &[]);
+        plain.apply_line(r#"{"type":"result","subtype":"success","is_error":false,"result":"","session_id":"s3"}"#);
+        assert_eq!(plain.items.last().map(|i| i.kind), Some("you"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_reported_context_size_sets_the_percentage_against_its_own_window() {
+        let dir = sandbox("context-size");
+        let mut t = task(&dir);
+        t.apply_line(r#"{"type":"system","subtype":"context","used":18310,"size":922000}"#);
+        assert_eq!((t.context_tokens, t.context_pct), (18310, Some(2)));
+        t.apply_line(r#"{"type":"system","subtype":"context","used":500000,"size":1000000}"#);
+        assert_eq!(t.context_pct, Some(50));
+        t.apply_line(r#"{"type":"system","subtype":"context","used":5,"size":0}"#);
+        assert_eq!(t.context_pct, Some(50));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn messages_wait_in_order_and_can_be_taken_back_and_compact_clears_the_context() {
+        let dir = sandbox("queue");
+        let tasks = Tasks::default();
+        let mut t = task(&dir);
+        t.apply_line(&json!({ "type": "assistant", "message": { "id": "m", "content": [], "usage": { "input_tokens": 90_000 } } }).to_string());
+        assert_eq!(t.context_pct, Some(45));
+        t.add_user("/compact", &[]);
+        t.apply_line(r#"{"type":"result","subtype":"success","is_error":false,"result":"","session_id":"s"}"#);
+        assert_eq!((t.context_tokens, t.context_pct), (0, None));
+        t.status = Status::Working;
+        let (child_stdin, id) = (Arc::new(Mutex::new(Box::new(Vec::<u8>::new()) as Box<dyn Write + Send>)), "t1".to_string());
+        let mut inner = tasks.0.lock().unwrap();
+        inner.entries.insert(id.clone(), Entry { task: t, pid: 0, stdin: child_stdin });
+        drop(inner);
+        tasks.queue(&id, " first ", vec![], "", vec![]).unwrap();
+        tasks.queue(&id, "second", vec!["a.png".into()], "\n\nFILE", vec![Image { media_type: "image/png", data: "AAAA".into() }]).unwrap();
+        assert!(tasks.queue(&id, "   ", vec![], "", vec![]).is_err());
+        assert_eq!(tasks.list()[0].queued.iter().map(|q| q.text.as_str()).collect::<Vec<_>>(), ["first", "second"]);
+        tasks.unqueue(&id, 0).unwrap();
+        assert!(tasks.unqueue(&id, 5).is_err());
+        assert_eq!(tasks.take_queued(&id), None);
+        tasks.with(&id, |e| e.task.status = Status::Idle).unwrap();
+        let next = tasks.take_queued(&id).unwrap();
+        assert_eq!((next.text.as_str(), next.body.as_str(), next.files.clone(), next.images.len()), ("second", "second\n\nFILE", vec!["a.png".to_string()], 1));
+        assert_eq!(tasks.take_queued(&id), None);
+        assert!(tasks.queue(&id, "late", vec![], "", vec![]).is_err());
+        tasks.with(&id, |e| e.task.status = Status::Working).unwrap();
+        for n in 0..5 {
+            tasks.queue(&id, &format!("m{n}"), vec![], "", vec![]).unwrap();
+        }
+        assert!(tasks.queue(&id, "one too many", vec![], "", vec![]).unwrap_err().contains("already waiting"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_interrupted_chat_goes_back_to_ready_instead_of_failing() {
+        let dir = sandbox("interrupt");
+        let mut t = task(&dir);
+        t.add_user("go", &[]);
+        t.interrupting = true;
+        t.apply_line(r#"{"type":"result","subtype":"error_during_execution","is_error":true,"session_id":"s"}"#);
+        assert_eq!(t.status, Status::Idle);
+        assert!(t.items.last().is_some_and(|i| i.kind == "note" && i.text.starts_with("Interrupted")));
+        assert!(t.error.is_empty());
+        let mut other = task(&dir);
+        other.add_user("go", &[]);
+        other.apply_line(r#"{"type":"result","subtype":"error_during_execution","is_error":true,"result":"boom"}"#);
+        assert_eq!(other.status, Status::Error);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn steering_is_only_for_a_working_claude_chat() {
+        let dir = sandbox("steer");
+        let tasks = Tasks::default();
+        let writer: Writer = Arc::new(Mutex::new(Box::new(Vec::<u8>::new())));
+        let mut t = task(&dir);
+        t.status = Status::Working;
+        tasks.0.lock().unwrap().entries.insert("t1".into(), Entry { task: t, pid: 0, stdin: writer.clone() });
+        tasks.steer("t1", "  also do this  ", &[]).unwrap();
+        assert!(tasks.list()[0].items.last().is_some_and(|i| i.kind == "you" && i.text == "also do this"));
+        assert!(tasks.steer("t1", "  ", &[]).is_err());
+        tasks.with("t1", |e| e.task.status = Status::Idle).unwrap();
+        assert!(tasks.steer("t1", "late", &[]).is_err());
+        assert!(tasks.interrupt("t1").is_err());
+        tasks.with("t1", |e| { e.task.status = Status::Working; e.task.agent = "copilot"; }).unwrap();
+        assert!(tasks.steer("t1", "x", &[]).is_err());
+        assert!(tasks.interrupt("t1").is_err());
+        tasks.with("t1", |e| e.task.agent = "claude").unwrap();
+        tasks.interrupt("t1").unwrap();
+        assert!(tasks.with("t1", |e| e.task.interrupting).unwrap());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn compacting_marks_the_size_unknown_until_the_next_reply_and_an_empty_compact_is_not_a_failure() {
+        let dir = sandbox("compact-state");
+        let mut t = task(&dir);
+        t.add_user("/compact", &[]);
+        t.apply_line(r#"{"type":"result","subtype":"success","is_error":false,"result":"","session_id":"s"}"#);
+        assert!(t.compacted && t.context_pct.is_none());
+        t.add_user("carry on", &[]);
+        t.apply_line(&json!({ "type": "assistant", "message": { "id": "m", "content": [], "usage": { "input_tokens": 20_000 } } }).to_string());
+        assert!(!t.compacted && t.context_pct == Some(10));
+        let mut short = task(&dir);
+        short.add_user("/compact", &[]);
+        short.apply_line(r#"{"type":"result","subtype":"error_during_execution","is_error":true,"session_id":"s"}"#);
+        assert_eq!(short.status, Status::Idle);
+        assert!(short.items.last().is_some_and(|i| i.text.contains("too short")));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1126,7 +1477,7 @@ mod tests {
         let seen = asked.clone();
         let on_ask: OnAsk = Arc::new(move |_, p| seen.lock().unwrap().push(p.detail.clone()));
         let prompt = "Create a file named made.txt containing the word ok, then run exactly this shell command: node -e \"require('fs').writeFileSync('ran.txt', '1')\" and tell me when it is done.";
-        let id = tasks.start("demo", &dir, None, None, None, prompt, &[], &[], on_ask).unwrap();
+        let id = tasks.start("demo", &dir, None, None, None, false, prompt, &[], &[], on_ask).unwrap();
 
         let waiting = wait_for(&tasks, |t| t.status == Status::Waiting || t.status == Status::Idle);
         assert_eq!(waiting.status, Status::Waiting, "a command must wait for the user: {waiting:?}");
@@ -1158,7 +1509,7 @@ mod tests {
         let tasks = Tasks::default();
         let on_ask: OnAsk = Arc::new(|_, _| {});
         let prompt = "Use the AskUserQuestion tool to ask me which color I prefer: red or blue. Then tell me the color I chose in one word.";
-        let id = tasks.start("demo", &dir, None, None, None, prompt, &[], &[], on_ask).unwrap();
+        let id = tasks.start("demo", &dir, None, None, None, false, prompt, &[], &[], on_ask).unwrap();
         let waiting = wait_for(&tasks, |t| t.status == Status::Waiting);
         let question = waiting.pending[0].clone();
         assert_eq!(question.kind, "question");

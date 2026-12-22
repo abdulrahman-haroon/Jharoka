@@ -13,6 +13,7 @@
     "allow-set-sound",
     "allow-set-mute",
     "allow-mark-all-checked",
+    "allow-system-stats",
     "allow-decide-permission",
     "core:window:allow-start-dragging",
     "core:window:allow-set-size"

@@ -6,6 +6,7 @@ pub const MAX_IMAGES: usize = 4;
 pub const MAX_IMAGE_BYTES: usize = 5 * 1024 * 1024;
 pub const MAX_TOTAL_BYTES: usize = 12 * 1024 * 1024;
 pub const MAX_DOC_BYTES: usize = 32 * 1024 * 1024;
+pub const MAX_ITEMS: usize = 10;
 
 #[derive(Deserialize, Debug, Clone)]
 pub struct Attachment {
@@ -107,6 +108,33 @@ pub fn media_type(bytes: &[u8]) -> Option<&'static str> {
         [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => Some("image/webp"),
         _ => None,
     }
+}
+
+pub fn prepare(list: Vec<Attachment>) -> Result<(Vec<Image>, String), String> {
+    if list.len() > MAX_ITEMS {
+        return Err(format!("Attach at most {MAX_ITEMS} files at a time."));
+    }
+    let (mut total, mut pictures) = (0, 0);
+    let (mut images, mut files) = (Vec::new(), String::new());
+    for item in list {
+        let bytes = STANDARD.decode(item.data.as_bytes()).map_err(|_| format!("{} isn't a readable file.", display(&item.name)))?;
+        total += bytes.len();
+        if total > MAX_DOC_BYTES {
+            return Err("The files together are larger than 32 MB.".into());
+        }
+        let pic = doc_from_bytes(&item.name, &bytes)?;
+        match pic.text {
+            Some(text) => files.push_str(&format!("\n\n{}{}\">\n{text}\n{}", crate::workspace::FILE_OPEN, pic.name.replace('"', "'"), crate::workspace::FILE_CLOSE)),
+            None => {
+                pictures += usize::from(pic.image.media_type.starts_with("image/"));
+                images.push(pic.image);
+            }
+        }
+    }
+    if pictures > MAX_IMAGES {
+        return Err(format!("Attach at most {MAX_IMAGES} pictures at a time."));
+    }
+    Ok((images, files))
 }
 
 pub fn check(list: Vec<Attachment>) -> Result<Vec<Image>, String> {
@@ -213,6 +241,27 @@ mod tests {
         let mut four_mb = PNG.to_vec();
         four_mb.resize(4 * 1024 * 1024, 0);
         assert!(check(vec![attachment(&four_mb), attachment(&four_mb), attachment(&four_mb), attachment(&four_mb)]).unwrap_err().contains("12 MB"));
+    }
+
+    #[test]
+    fn prepare_sorts_pictures_pdfs_and_text_into_blocks_and_words() {
+        let png = [&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A][..], &[0u8; 8][..]].concat();
+        let attach = |name: &str, bytes: &[u8]| Attachment { name: name.into(), data: STANDARD.encode(bytes) };
+        let (images, files) = prepare(vec![attach("a.png", &png), attach("b.pdf", b"%PDF-1.4 x"), attach("notes \"x\".md", b"hello\nworld")]).unwrap();
+        assert_eq!(images.iter().map(|i| i.media_type).collect::<Vec<_>>(), ["image/png", "application/pdf"]);
+        assert!(files.contains("<attached_file name=\"notes 'x'.md\">\nhello\nworld\n</attached_file>"));
+        assert_eq!(prepare(vec![]).unwrap(), (vec![], String::new()));
+    }
+
+    #[test]
+    fn prepare_refuses_what_it_cannot_read_or_what_is_too_much() {
+        let attach = |name: &str, bytes: &[u8]| Attachment { name: name.into(), data: STANDARD.encode(bytes) };
+        assert!(prepare(vec![attach("x.bin", &[0, 1, 2, 255])]).unwrap_err().contains("can't be read"));
+        assert!(prepare(vec![attach("e.txt", b"   ")]).unwrap_err().contains("no text"));
+        assert!(prepare(vec![Attachment { name: "bad".into(), data: "***".into() }]).is_err());
+        assert!(prepare((0..11).map(|i| attach(&format!("{i}.txt"), b"x")).collect()).unwrap_err().contains("at most 10"));
+        let png = [&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A][..], &[0u8; 8][..]].concat();
+        assert!(prepare((0..5).map(|i| attach(&format!("{i}.png"), &png)).collect()).unwrap_err().contains("at most 4 pictures"));
     }
 
     #[test]

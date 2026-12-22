@@ -8,6 +8,7 @@ import { AgentList, providerName } from "./components/Agents";
 import { ApprovalCard } from "./components/ApprovalCard";
 import { PlanUsage } from "./components/PlanUsage";
 import { Logo } from "./components/Logo";
+import { gigabytes, useMachine } from "./features/machine";
 import { ClosedChip, MuteControl } from "./components/SessionCard";
 import { LimitNotice } from "./components/LimitNotice";
 
@@ -73,9 +74,21 @@ function groupByProject(sessions: Session[], unchecked: Set<string>): Group[] {
 }
 
 /** Always-on-top companion: what needs you, what's running per agent (sub-agents too), today's spend. */
+function MiniMeter({ label, value }: { label: string; value: number | null }) {
+  const level = value == null ? "" : value >= 90 ? "w-meter-high" : value >= 75 ? "w-meter-warn" : "";
+  return (
+    <span className={`w-meter ${level}`}>
+      {label}
+      <span className="w-meter-bar" role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={value ?? undefined}><i style={{ width: `${value ?? 0}%` }} /></span>
+      <b>{value == null ? "…" : `${value}%`}</b>
+    </span>
+  );
+}
+
 export default function Widget() {
   const [fast, setFast] = useState(false);
   const { data, reload } = useDashboard(fast ? 1500 : 3000);
+  const machine = useMachine();
   const [compact, setCompact] = useState(() => load(COMPACT_KEY, false));
   const [graph, setGraph] = useState(() => load(GRAPH_KEY, false));
   const [folded, setFolded] = useState<string[]>(() => load(FOLDED_KEY, []));
@@ -265,6 +278,12 @@ export default function Widget() {
             </>
           )}
         </span>
+        {machine && (
+          <span className="w-machine" title={`This computer: ${machine.cpu_percent ?? "measuring"}% of the processor, ${gigabytes(machine.memory_used_mb)} of ${gigabytes(machine.memory_total_mb)} memory`}>
+            <MiniMeter label="CPU" value={machine.cpu_percent} />
+            <MiniMeter label="RAM" value={machine.memory_percent} />
+          </span>
+        )}
         <button className="w-btn" aria-label={graph ? "Show the list" : "Show the graph"} title={graph ? "Show the list" : "Show the graph"} onClick={toggleGraph}>
           {graph ? <ListIcon size={14} /> : <GraphIcon size={14} />}
         </button>

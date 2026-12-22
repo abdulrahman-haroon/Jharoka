@@ -110,6 +110,29 @@ fn find_code() -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
+pub fn open_copilot_setup() -> Result<(), String> {
+    let exe = agent_exe("copilot").ok_or("Couldn't find the `copilot` command. Install the GitHub Copilot extension in VS Code, or run: npm install -g @github/copilot")?;
+    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from).filter(|p| p.is_dir()).unwrap_or_else(std::env::temp_dir);
+    allow_foreground();
+    let mut cmd = command(&exe);
+    cmd.current_dir(home);
+    flags(&mut cmd, CREATE_NEW_CONSOLE).spawn().map(|_| ()).map_err(|e| format!("Couldn't open a terminal: {e}"))
+}
+
+pub fn spawn_copilot_acp(dir: &Path) -> Result<Child, String> {
+    if !dir.is_dir() {
+        return Err("This project's folder no longer exists.".into());
+    }
+    let exe = agent_exe("copilot").ok_or("The GitHub Copilot command-line tool isn't installed.")?;
+    let mut cmd = command(&exe);
+    cmd.args(["--acp", "--stdio"]).env("JHAROKA_TASK", "1").current_dir(dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    flags(&mut cmd, CREATE_NO_WINDOW).spawn().map_err(|e| format!("Couldn't start Copilot: {e}"))
+}
+
+pub fn claude_available() -> bool {
+    claude_exe().is_ok()
+}
+
 fn claude_exe() -> Result<PathBuf, String> {
     let names: &[&str] = if cfg!(windows) { &["claude.exe", "claude.cmd"] } else { &["claude"] };
     find_on_path(names).ok_or_else(|| "Couldn't find the `claude` command on PATH.".into())
@@ -766,6 +789,16 @@ pub fn open_session(id: &str, cwd: &str, entrypoint: &str, running: bool) -> Res
     spawn_in_console(&claude_exe()?, &["--resume", id], dir)
 }
 
+/// Continues a conversation in a terminal with Claude Code's own Remote Control switched on, so the
+/// Claude phone app and claude.ai/code can see and answer it. The connection is Claude Code's.
+pub fn resume_on_phone(id: &str, cwd: &str, name: &str) -> Result<(), String> {
+    if !is_uuid(id) {
+        return Err("Invalid session id.".into());
+    }
+    let dir = existing_dir(cwd)?;
+    spawn_in_console(&claude_exe()?, &["--resume", id, "--remote-control", &crate::remote::phone_name(name)], dir)
+}
+
 #[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum StartAgent {
@@ -1169,6 +1202,13 @@ pub fn claude_oneshot(model: &str, system: &str, input: &str, timeout: std::time
     value["result"].as_str().map(String::from).ok_or_else(|| "Claude gave no answer.".into())
 }
 
+pub fn claude_usage(timeout: std::time::Duration) -> Result<String, String> {
+    let mut cmd = command(&claude_exe()?);
+    cmd.args(["-p", "/usage", "--output-format", "json", "--no-session-persistence", "--settings", "{\"disableAllHooks\":true}"]).current_dir(std::env::temp_dir());
+    let output = exec_with_input(cmd, "", timeout).map(|f| f.stdout).map_err(|e| if e.contains("in time") { "Claude Code didn't answer in time.".to_string() } else { format!("Couldn't start Claude Code: {e}") })?;
+    crate::limits::usage_result(&output)
+}
+
 pub fn run_tool(exe: &Path, args: &[&str], timeout: std::time::Duration) -> Result<(bool, String, String), String> {
     capture(exe, args, None, timeout)
 }
@@ -1342,45 +1382,43 @@ pub fn valid_model_alias(model: &str) -> bool {
 
 pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
-/// `extra` are more project folders the same chat may read and change (each edit there still asks).
-pub fn spawn_claude_task(dir: &Path, resume: Option<(&str, bool)>, model: Option<&str>, effort: Option<&str>, extra: &[PathBuf]) -> Result<Child, String> {
-    if !dir.is_dir() {
-        return Err("This project's folder no longer exists.".into());
-    }
-    let mut cmd = command(&claude_exe()?);
-    cmd.args([
-        "-p",
-        "--input-format",
-        "stream-json",
-        "--output-format",
-        "stream-json",
-        "--verbose",
-        "--permission-mode",
-        "default",
-        "--permission-prompt-tool",
-        "stdio",
-    ]);
+pub fn task_args(resume: Option<(&str, bool)>, model: Option<&str>, effort: Option<&str>, lean: bool) -> Result<Vec<String>, String> {
+    let mut args: Vec<String> = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--permission-mode", "default", "--permission-prompt-tool", "stdio"].map(String::from).into();
     if let Some((id, fork)) = resume {
         if !is_uuid(id) {
             return Err("Invalid session id.".into());
         }
-        cmd.args(["--resume", id]);
+        args.extend(["--resume".into(), id.into()]);
         if fork {
-            cmd.arg("--fork-session");
+            args.push("--fork-session".into());
         }
     }
     if let Some(model) = model {
         if !valid_model_alias(model) {
             return Err("That isn't a model name.".into());
         }
-        cmd.args(["--model", model]);
+        args.extend(["--model".into(), model.into()]);
     }
     if let Some(effort) = effort.filter(|e| !e.is_empty()) {
         if !EFFORTS.contains(&effort) {
             return Err("That isn't an effort level.".into());
         }
-        cmd.args(["--effort", effort]);
+        args.extend(["--effort".into(), effort.into()]);
     }
+    if lean {
+        args.extend(["--strict-mcp-config".into(), "--disable-slash-commands".into()]);
+    }
+    Ok(args)
+}
+
+/// `extra` are more project folders the same chat may read and change (each edit there still asks).
+pub fn spawn_claude_task(dir: &Path, resume: Option<(&str, bool)>, model: Option<&str>, effort: Option<&str>, lean: bool, extra: &[PathBuf]) -> Result<Child, String> {
+    if !dir.is_dir() {
+        return Err("This project's folder no longer exists.".into());
+    }
+    let args = task_args(resume, model, effort, lean)?;
+    let mut cmd = command(&claude_exe()?);
+    cmd.args(args);
     cmd.env("JHAROKA_TASK", "1");
     for folder in extra.iter().filter(|f| f.is_dir() && f.as_path() != dir) {
         cmd.arg("--add-dir").arg(folder);
@@ -1527,6 +1565,28 @@ pub fn start_reply(replies: &Replies, id: &str, cwd: &str, model: Option<&str>, 
 
 #[cfg(test)]
 mod tests {
+    use super::task_args;
+
+    #[test]
+    fn a_task_starts_with_fixed_arguments_and_only_the_options_asked_for() {
+        let plain = task_args(None, None, None, false).unwrap();
+        assert!(plain.iter().any(|a| a == "--permission-prompt-tool") && !plain.iter().any(|a| a == "--strict-mcp-config" || a == "--disable-slash-commands"));
+        assert!(!plain.iter().any(|a| a == "bypassPermissions" || a == "acceptEdits"));
+        let lean = task_args(None, Some("haiku"), Some("low"), true).unwrap();
+        assert!(lean.windows(2).any(|w| w == ["--model", "haiku"]) && lean.windows(2).any(|w| w == ["--effort", "low"]));
+        assert!(lean.iter().any(|a| a == "--strict-mcp-config") && lean.iter().any(|a| a == "--disable-slash-commands"));
+        let id = "3f2504e0-4f89-41d3-9a0c-0305e82c3301";
+        let forked = task_args(Some((id, true)), None, None, false).unwrap();
+        assert!(forked.windows(2).any(|w| w == ["--resume", id]) && forked.iter().any(|a| a == "--fork-session"));
+    }
+
+    #[test]
+    fn bad_task_options_are_refused() {
+        assert!(task_args(Some(("not-a-uuid", false)), None, None, false).is_err());
+        assert!(task_args(None, Some("haiku; rm"), None, false).is_err());
+        assert!(task_args(None, None, Some("extreme"), false).is_err());
+    }
+
     #[cfg(windows)]
     #[test]
     #[ignore = "takes a real screenshot"]

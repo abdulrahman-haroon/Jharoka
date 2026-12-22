@@ -24,6 +24,98 @@ pub struct Message {
 /// Wrappers Claude Code puts in user lines that the user never typed.
 const INJECTED: &[&str] = &["<ide_", "<command-", "<local-command", "<system-reminder", "<task-notification", "<bash-"];
 
+const MAX_PICTURES: usize = 8;
+
+/// A picture sent with a message, as the log records it.
+enum Source<'a> {
+    Data(&'a str),
+    Path(&'a str),
+}
+
+fn sources(v: &Value, provider: Provider) -> Vec<Source<'_>> {
+    let mut out: Vec<Source> = match provider {
+        Provider::Claude if v["type"] == "user" && v["isMeta"] != true && v["isSidechain"] != true => {
+            v["message"]["content"].as_array().into_iter().flatten().filter(|b| b["type"] == "image").filter_map(|b| b["source"]["data"].as_str()).map(Source::Data).collect()
+        }
+        Provider::Copilot if v["type"] == "user.message" => v["data"]["attachments"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|a| {
+                let image = |s: &str| [".png", ".jpg", ".jpeg", ".gif", ".webp"].iter().any(|e| s.to_ascii_lowercase().ends_with(e));
+                match a["type"].as_str()? {
+                    "blob" if a["mimeType"].as_str().is_some_and(|m| m.starts_with("image/")) => a["data"].as_str().map(Source::Data),
+                    "file" => a["path"].as_str().filter(|p| image(p)).map(Source::Path),
+                    _ => None,
+                }
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    out.truncate(MAX_PICTURES);
+    out
+}
+
+/// A drive-letter or rooted path on this machine. A log must not make us open a network share.
+fn local_path(p: &str) -> bool {
+    !p.starts_with(r"\\") && !p.starts_with("//") && Path::new(p).is_absolute()
+}
+
+/// The pictures of the message sent at `at`, as data URLs. Anything that is gone, too big or not
+/// really an image is left out.
+pub fn pictures(files: &[(PathBuf, Provider)], at: &str) -> Vec<String> {
+    use base64::Engine;
+    for (path, provider) in files {
+        let Ok(file) = File::open(path) else { continue };
+        for bytes in BufReader::new(file).split(b'\n').map_while(Result::ok) {
+            let Ok(line) = std::str::from_utf8(&bytes) else { continue };
+            if !line.contains(at) {
+                continue;
+            }
+            let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
+            if v["timestamp"].as_str() != Some(at) {
+                continue;
+            }
+            let found: Vec<String> = sources(&v, *provider)
+                .into_iter()
+                .filter_map(|s| {
+                    let raw = match s {
+                        Source::Data(d) if d.len() <= crate::images::MAX_IMAGE_BYTES * 2 => base64::engine::general_purpose::STANDARD.decode(d).ok()?,
+                        Source::Path(p) if local_path(p) && std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() <= crate::images::MAX_IMAGE_BYTES as u64) => std::fs::read(p).ok()?,
+                        _ => return None,
+                    };
+                    let image = crate::images::pic_from_bytes("image", "image", &raw).ok()?.image;
+                    Some(format!("data:{};base64,{}", image.media_type, image.data))
+                })
+                .collect();
+            if !found.is_empty() {
+                return found;
+            }
+        }
+    }
+    Vec::new()
+}
+
+/// VS Code adds a list of attachment paths and `#attachment:` markers to what was typed.
+fn without_attachment_noise(text: &str) -> String {
+    let mut out = text.to_string();
+    if let Some(start) = out.find("<reminder>") {
+        if let Some(len) = out[start..].find("</reminder>") {
+            if out[start..start + len].contains("attached files are read-only snapshots") {
+                out.replace_range(start..start + len + "</reminder>".len(), "");
+            }
+        }
+    }
+    const MARK: &str = "#attachment:Pasted Image";
+    while let Some(start) = out.find(MARK) {
+        let after = &out[start + MARK.len()..];
+        // "Pasted Image 2" is the second picture's name.
+        let number = after.strip_prefix(' ').map_or(0, |r| r.find(|c: char| !c.is_ascii_digit()).filter(|n| *n > 0).map_or(0, |n| n + 1));
+        out.replace_range(start..start + MARK.len() + number, "");
+    }
+    out
+}
+
 /// Keeps line breaks, drops other control characters, caps the length.
 fn clean(s: &str) -> String {
     let s = s.trim();
@@ -94,7 +186,7 @@ fn parse(line: &str, provider: Provider) -> Option<(&'static str, String, String
             if d["parentToolCallId"].is_string() || d["source"].as_str().is_some_and(|s| s != "user") {
                 return None;
             }
-            (role, d["content"].as_str()?.to_string())
+            (role, without_attachment_noise(d["content"].as_str()?))
         }
     };
     let text = clean(&text);
@@ -131,6 +223,8 @@ pub struct Entry {
     pub text: String,
     pub at: String,
     pub steps: Vec<String>,
+    /// Pictures sent with this message; fetched separately with `pictures`.
+    pub images: usize,
 }
 
 fn claude_steps(line: &str) -> Vec<String> {
@@ -177,12 +271,16 @@ fn thread_of(files: &[(PathBuf, Provider)], sidechain: bool) -> Vec<Entry> {
                 line
             };
             let steps = if *provider == Provider::Claude { claude_steps(line) } else { Vec::new() };
+            // Base64 pictures make these lines big; only parse the ones that can hold one.
+            let attached = if line.contains("\"attachments\"") || line.contains("\"image\"") { serde_json::from_str::<Value>(line).ok() } else { None };
+            let images = attached.as_ref().map_or(0, |v| sources(v, *provider).len());
             let (role, text, at) = match parse(line, *provider) {
                 Some((role, text, at)) => (role.to_string(), text, at),
+                None if images > 0 => ("you".to_string(), String::new(), attached.as_ref().and_then(|v| v["timestamp"].as_str()).unwrap_or_default().to_string()),
                 None if !steps.is_empty() => ("agent".to_string(), String::new(), serde_json::from_str::<Value>(line).ok().and_then(|v| v["timestamp"].as_str().map(String::from)).unwrap_or_default()),
                 None => continue,
             };
-            let entry = Entry { role, text, at, steps };
+            let entry = Entry { role, text, at, steps, images };
             if seen.insert((entry.role.clone(), entry.text.clone(), entry.at.clone(), entry.steps.clone())) {
                 raw.push(entry);
             }
@@ -472,5 +570,20 @@ mod tests {
         let all = read(&[(b, Provider::Claude), (a, Provider::Claude)]);
         assert_eq!(all.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["one", "two"]);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn attached_pictures_are_shown_and_their_paths_are_not() {
+        let png = std::env::temp_dir().join(format!("agentpulse-pic-{}.png", std::process::id()));
+        std::fs::write(&png, b"\x89PNG\r\n\x1a\n0000").unwrap();
+        let text = "#attachment:Pasted Image 2 h, look\n<reminder>\nThe following attached files are read-only snapshots\n- x\n</reminder>";
+        let line = serde_json::json!({ "type": "user.message", "timestamp": "2026-12-21T10:00:00Z", "data": { "content": text, "attachments": [{ "type": "file", "path": png }, { "type": "file", "path": r"\\host\share\a.png" }] } }).to_string();
+        let files = [(log("pics", &[&line]), Provider::Copilot)];
+        let thread = read_thread(&files);
+        assert_eq!((thread[0].text.as_str(), thread[0].images), ("h, look", 2));
+        let shown = pictures(&files, "2026-12-21T10:00:00Z");
+        assert!(shown.len() == 1 && shown[0].starts_with("data:image/png;base64,"));
+        assert_eq!(without_attachment_noise("keep <reminder>mine</reminder>"), "keep <reminder>mine</reminder>");
+        std::fs::remove_file(png).unwrap();
     }
 }
