@@ -26,13 +26,14 @@ pub struct Project {
     pub group: String,
     /// When a chat last ran in this project (any agent), in milliseconds; 0 when unknown.
     pub last: i64,
+    pub hidden: bool,
 }
 
 pub fn merge_projects(added: Vec<folders::Folder>, recent: Vec<(String, String)>, found: Vec<folders::Folder>) -> Vec<Project> {
     let mut out: Vec<Project> = Vec::new();
     let mut take = |name: String, path: String, source: &'static str| {
         if !crate::bakeoff::is_run_folder(&name) && !out.iter().any(|p| p.name == name) {
-            out.push(Project { name, path, source, group: String::new(), last: 0 });
+            out.push(Project { name, path, source, group: String::new(), last: 0, hidden: false });
         }
     };
     for f in added {
@@ -1122,8 +1123,9 @@ pub fn take_nav(state: TauriState<'_, AppState>) -> Option<Nav> {
 }
 
 #[tauri::command]
-pub async fn workspace_projects(app: AppHandle) -> Result<Vec<Project>, String> {
-    blocking(app, |state| {
+pub async fn workspace_projects(app: AppHandle, all: Option<bool>) -> Result<Vec<Project>, String> {
+    blocking(app, move |state| {
+        let hidden = state.hidden.lock().map(|h| h.clone()).unwrap_or_default();
         let groups = crate::groups::load(&state.groups_path);
         let mut latest: HashMap<String, i64> = HashMap::new();
         if let Ok(cache) = state.cache.lock() {
@@ -1134,7 +1136,12 @@ pub async fn workspace_projects(app: AppHandle) -> Result<Vec<Project>, String> 
                 }
             }
         }
-        Ok(known_projects(state).into_iter().map(|p| Project { group: crate::groups::group_of(&groups, &p.name, Path::new(&p.path)), last: latest.get(&p.name).copied().unwrap_or(0), ..p }).collect())
+        let show_all = all == Some(true);
+        Ok(known_projects(state)
+            .into_iter()
+            .map(|p| Project { group: crate::groups::group_of(&groups, &p.name, Path::new(&p.path)), last: latest.get(&p.name).copied().unwrap_or(0), hidden: crate::hidden::is_hidden(&hidden, &p.name), ..p })
+            .filter(|p| show_all || !p.hidden)
+            .collect())
     })
     .await
 }

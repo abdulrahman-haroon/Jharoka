@@ -357,6 +357,7 @@ export type AgentTask = {
   lean: boolean;
   agent: "claude" | "copilot";
   resumed: string | null;
+  queued: string[];
   id: string;
   project: string;
   status: TaskStatus;
@@ -386,6 +387,8 @@ export type TaskDetails = {
 };
 export type Attachment = { name: string; data: string };
 export const taskStart = (project: string, prompt: string, resume: string | null, images: Attachment[] = [], model: string | null = null, effort: string | null = null, isolate = false, lean = false, agent: "claude" | "copilot" = "claude") => invoke<string>("task_start", { project, prompt, resume, images, model, effort, isolate, lean, agent });
+export const taskQueue = (id: string, message: string) => invoke<void>("task_queue", { id, message });
+export const taskUnqueue = (id: string, index: number) => invoke<void>("task_unqueue", { id, index });
 export const taskWorktreeAccept = (id: string) => invoke<string>("task_worktree_accept", { id });
 export type SystemStats = { cpu_percent: number | null; memory_percent: number; memory_used_mb: number; memory_total_mb: number };
 export const refreshUsage = () => invoke<void>("refresh_usage");
@@ -394,7 +397,7 @@ export const systemStats = () => invoke<SystemStats | null>("system_stats");
 export const taskWorktreeDiscard = (id: string) => invoke<void>("task_worktree_discard", { id });
 export const taskSetModel = (id: string, model: string) => invoke("task_set_model", { id, model });
 export type ProjectFolder = { name: string; path: string };
-export type Project = { name: string; path: string; source: "added" | "recent" | "found"; group: string; last: number };
+export type Project = { name: string; path: string; source: "added" | "recent" | "found"; group: string; last: number; hidden: boolean };
 export type Groups = { labels: Record<string, string>; moves: Record<string, string> };
 export type Nav = { page: string; project: string; prompt: string; task: string; session: string };
 export const projectGroups = () => invoke<Groups>("project_groups");
@@ -402,7 +405,9 @@ export const groupRename = (key: string, label: string) => invoke<Groups>("group
 export const groupMove = (project: string, key: string) => invoke<Groups>("group_move", { project, key });
 export type MissingProject = { name: string; path: string };
 export const projectMissing = () => invoke<MissingProject[]>("project_missing");
-export const workspaceProjects = () => invoke<Project[]>("workspace_projects");
+export const workspaceProjects = (all = false) => invoke<Project[]>("workspace_projects", { all });
+export const projectHide = (name: string) => invoke<void>("project_hide", { name });
+export const projectShow = (name: string) => invoke<void>("project_show", { name });
 export const workspaceRoots = () => invoke<string[]>("workspace_roots");
 export const workspaceAddRoot = () => invoke<string | null>("workspace_add_root");
 export const workspaceRemoveRoot = (path: string) => invoke("workspace_remove_root", { path });

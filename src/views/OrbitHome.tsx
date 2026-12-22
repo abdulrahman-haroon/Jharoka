@@ -15,6 +15,7 @@ import { useReviewed } from "../features/reviewed";
 import { ReviewPanel } from "../components/orbit/ReviewPanel";
 import { Moons, moonSummary } from "../components/orbit/Moons";
 import { QuietChip } from "../components/orbit/QuietChip";
+import { InfoTip } from "../components/InfoTip";
 import { useZoom } from "../components/orbit/useZoom";
 import { money, since, staleNote, tokens } from "../format";
 
@@ -423,6 +424,9 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
           <div className="orbit-tools" data-no-zoom role="group" aria-label="Add a project and zoom">
             <button type="button" className="orbit-tool" onClick={onAdd} aria-label="Add or clone a project"><PlusIcon size={14} /><span>Add</span></button>
             <QuietChip groups={arranged.chips.map((c) => ({ label: groups.find((g) => g.key === c.group)?.label ?? c.group, names: c.names }))} open={openChip === "quiet"} onToggle={() => setOpenChip(openChip === "quiet" ? null : "quiet")} onClose={() => setOpenChip(null)} onPick={onProject} />
+            <InfoTip label="How to read the orbit" align="right">
+              Each small circle around a project is one chat. Its colour is its state: amber needs you, blue is running, green is a finished chat waiting for your review, grey is idle. The arc around it shows how full its context is, and a red arc means it is nearly full (75% or more), so a new chat or /compact would be cheaper. Hover a circle for details.
+            </InfoTip>
             <span className="orbit-tools-sep" aria-hidden="true" />
             <button type="button" className="orbit-tool" onClick={zoom.zoomOut} aria-label="Zoom out">−</button>
             <button type="button" className="orbit-tool orbit-tool-pct" onClick={zoom.reset} aria-label="Reset zoom">{Math.round(zoom.view.scale * 100)}%</button>

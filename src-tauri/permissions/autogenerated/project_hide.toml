@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-project-hide"
+description = "Enables the project_hide command without any pre-configured scope."
+commands.allow = ["project_hide"]
+
+[[permission]]
+identifier = "deny-project-hide"
+description = "Denies the project_hide command without any pre-configured scope."
+commands.deny = ["project_hide"]

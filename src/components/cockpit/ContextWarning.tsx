@@ -1,4 +1,5 @@
 import { tokens } from "../../format";
+import { limitLevel } from "../../features/projects";
 
 export const CONTEXT_WARN_TOKENS = 150_000;
 export const CONTEXT_WINDOW_TOKENS = 200_000;
@@ -9,12 +10,13 @@ export function ContextWarning({ used, busy, hint, onCompact }: Props) {
   if (used < CONTEXT_WARN_TOKENS) return null;
   const share = Math.min(100, Math.round((used / CONTEXT_WINDOW_TOKENS) * 100));
   return (
-    <div className="ck-ctxwarn" role="status">
-      <span className="ck-ctxwarn-dot" aria-hidden="true" />
-      <span className="ck-ctxwarn-text">
-        <b>This conversation is long</b> · {tokens(used)} tokens, about {share}% of the context window. Compacting summarises the older messages so Claude stays focused and each reply costs less.
-      </span>
-      <button type="button" className="sh-btn" disabled={busy} onClick={onCompact} title={hint}>Compact now</button>
+    <div className={`ck-ctxwarn ${limitLevel(share)}`} role="status">
+      <div className="ck-ctxwarn-main">
+        <span className="ck-ctxwarn-title"><b>Long conversation</b><span>{tokens(used)} tokens · {share}% of the window</span></span>
+        <span className="ck-ctxwarn-bar" aria-hidden="true"><i style={{ width: `${share}%` }} /></span>
+        <span className="ck-ctxwarn-why sh-s">Compacting summarises the older messages, so Claude stays focused and each reply costs less.</span>
+      </div>
+      <button type="button" className="sh-btn sh-pri" disabled={busy} onClick={onCompact} title={hint}>Compact</button>
     </div>
   );
 }

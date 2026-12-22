@@ -22,6 +22,7 @@ mod library;
 mod limits;
 mod logs;
 mod groups;
+mod hidden;
 mod mutes;
 mod names;
 mod picker;
@@ -110,6 +111,8 @@ struct AppState {
     mutes: Mutex<mutes::Mutes>,
     mutes_path: PathBuf,
     groups_path: PathBuf,
+    hidden: Mutex<Vec<String>>,
+    hidden_path: PathBuf,
     pics: Mutex<Vec<images::Pic>>,
     /// The message being written for a spoken task, shared by the voice card and the Home box.
     draft: Mutex<String>,
@@ -1428,6 +1431,16 @@ fn task_list(state: TauriState<'_, AppState>) -> Vec<workspace::Task> {
 }
 
 #[tauri::command]
+async fn task_queue(app: AppHandle, id: String, message: String) -> Result<(), String> {
+    blocking(app, move |s| s.tasks.queue(&id, &message)).await
+}
+
+#[tauri::command]
+async fn task_unqueue(app: AppHandle, id: String, index: usize) -> Result<(), String> {
+    blocking(app, move |s| s.tasks.unqueue(&id, index)).await
+}
+
+#[tauri::command]
 async fn task_send(app: AppHandle, id: String, message: String, images: Vec<images::Attachment>) -> Result<(), String> {
     blocking(app, move |s| {
         let (pictures, files) = images::prepare(images)?;
@@ -1541,6 +1554,9 @@ fn build_dashboard(state: &AppState) -> Result<stats::Dashboard, String> {
     let marks = state.organize.lock().map_err(|e| e.to_string())?.clone();
     let titles = titles_with_names(&cache, &marks);
     let mut d = stats::build(cache.requests(), &titles, &cache.meta(), &cache.agents(), &live, &now);
+    if let Ok(hidden) = state.hidden.lock() {
+        d.sessions.retain(|s| !hidden::is_hidden(&hidden, &s.project));
+    }
     d.limits = cache.limits(now.timestamp());
     if let Ok(snap) = std::fs::read_to_string(&state.claude_limits_path) {
         d.limits.extend(limits::claude(&snap, now.timestamp()));
@@ -1626,6 +1642,26 @@ fn is_muted(state: &AppState, alert: &events::Alert) -> bool {
         .unwrap_or_default();
     let keys = [format!("session:{}", alert.session), format!("project:{}", alert.project), format!("project:{started_in}")];
     state.mutes.lock().is_ok_and(|m| keys.iter().any(|k| mutes::active(&m, k, Timestamp::now())))
+}
+
+#[tauri::command]
+fn project_hide(state: TauriState<'_, AppState>, name: String) -> Result<(), String> {
+    let mut list = state.hidden.lock().map_err(|e| e.to_string())?;
+    let mut next = list.clone();
+    hidden::hide(&mut next, &name)?;
+    write_atomic(&state.hidden_path, &serde_json::to_string(&next).map_err(|e| e.to_string())?)?;
+    *list = next;
+    Ok(())
+}
+
+#[tauri::command]
+fn project_show(state: TauriState<'_, AppState>, name: String) -> Result<(), String> {
+    let mut list = state.hidden.lock().map_err(|e| e.to_string())?;
+    let mut next = list.clone();
+    hidden::show(&mut next, &name);
+    write_atomic(&state.hidden_path, &serde_json::to_string(&next).map_err(|e| e.to_string())?)?;
+    *list = next;
+    Ok(())
 }
 
 #[tauri::command]
@@ -2639,6 +2675,10 @@ pub fn run() {
             task_set_model,
             task_stop,
             task_dismiss,
+            task_queue,
+            project_hide,
+            project_show,
+            task_unqueue,
             system_stats,
             refresh_usage,
             agent_setup,
@@ -2732,10 +2772,13 @@ pub fn run() {
             let (voice_keys, voice_keys_rx) = std::sync::mpsc::channel::<bool>();
             let mutes_path = data.join("mutes.json");
             let groups_path = data.join("groups.json");
+            let hidden_path = data.join("hidden-projects.json");
             app.manage(AppState {
                 mutes: Mutex::new(mutes::load(&mutes_path)),
                 mutes_path,
                 groups_path,
+                hidden: Mutex::new(hidden::load(&hidden_path)),
+                hidden_path,
                 pics: Mutex::new(Vec::new()),
                 draft: Mutex::new(String::new()),
                 chat_extra: Mutex::new(Vec::new()),

@@ -5,6 +5,7 @@ import { Markdown } from "../../features/Markdown";
 import { imagesFor, splitAttached } from "../../features/sentImages";
 import { useLightbox } from "../Lightbox";
 import { toolLine } from "../../features/tools";
+import { ChevronIcon } from "../Icons";
 
 type Block = { kind: "you"; text: string } | { kind: "agent"; text: string; steps: string[] } | { kind: "note"; text: string };
 
@@ -47,14 +48,49 @@ function Steps({ steps }: { steps: string[] }) {
 
 export function Feed({ children, follow }: { children: ReactNode; follow: unknown }) {
   const box = useRef<HTMLDivElement>(null);
+  const inner = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
-  useEffect(() => {
+  const [away, setAway] = useState({ top: false, bottom: false });
+
+  const measure = () => {
     const el = box.current;
-    if (el && pinned.current) el.scrollTop = el.scrollHeight;
-  }, [follow]);
+    if (!el) return;
+    const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
+    pinned.current = gap < 80;
+    const next = { top: el.scrollTop > 600, bottom: gap > 240 };
+    setAway((cur) => (cur.top === next.top && cur.bottom === next.bottom ? cur : next));
+  };
+  const toBottom = () => {
+    const el = box.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  };
+
+  useEffect(() => { if (pinned.current) toBottom(); }, [follow]);
+  useEffect(() => {
+    const content = inner.current;
+    if (!content) return;
+    toBottom();
+    const watch = new ResizeObserver(() => { if (pinned.current) toBottom(); measure(); });
+    watch.observe(content);
+    return () => watch.disconnect();
+  }, []);
+
+  const jump = (top: boolean) => {
+    const el = box.current;
+    if (!el) return;
+    pinned.current = !top;
+    el.scrollTo({ top: top ? 0 : el.scrollHeight, behavior: "smooth" });
+  };
+
   return (
-    <div ref={box} className="ck-feed" onScroll={(e) => { const el = e.currentTarget; pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }}>
-      <div className="ck-feed-inner" aria-live="polite">{children}</div>
+    <div className="ck-feed-wrap">
+      <div ref={box} className="ck-feed" onScroll={measure}>
+        <div ref={inner} className="ck-feed-inner" aria-live="polite">{children}</div>
+      </div>
+      <div className="ck-jumps">
+        {away.top && <button type="button" className="ck-jump" onClick={() => jump(true)} aria-label="Jump to the start of the chat" title="Jump to the start"><ChevronIcon size={14} up /></button>}
+        {away.bottom && <button type="button" className="ck-jump" onClick={() => jump(false)} aria-label="Jump to the latest message" title="Jump to the latest message"><ChevronIcon size={14} /></button>}
+      </div>
     </div>
   );
 }

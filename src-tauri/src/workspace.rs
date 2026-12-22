@@ -11,6 +11,7 @@ use std::process::Child;
 use std::sync::{Arc, Mutex};
 
 pub const MAX_RUNNING: usize = 4;
+const MAX_QUEUED: usize = 5;
 const MAX_ITEMS: usize = 300;
 const MAX_TEXT_CHARS: usize = 20_000;
 const MAX_FILES: usize = 200;
@@ -127,6 +128,7 @@ pub struct Task {
     pub lean: bool,
     pub agent: &'static str,
     pub resumed: Option<String>,
+    pub queued: Vec<String>,
 }
 
 #[derive(Default, Debug, PartialEq)]
@@ -284,6 +286,7 @@ impl Task {
             lean: false,
             agent: "claude",
             resumed: None,
+            queued: Vec::new(),
         })
     }
 
@@ -499,7 +502,11 @@ impl Task {
         if !command.starts_with('/') {
             return;
         }
-        let text = if command == "/compact" { "Compacted: earlier messages were summarized, so the next messages cost less." } else { "The command finished. It prints nothing." };
+        if command == "/compact" {
+            self.context_tokens = 0;
+            self.context_pct = None;
+        }
+        let text = if command == "/compact" { "Compacted: earlier messages were summarized, so the next messages cost less. The context size shows again after your next message." } else { "The command finished. It prints nothing." };
         self.push("note", text.into());
     }
 
@@ -571,7 +578,6 @@ struct Entry {
     task: Task,
     pid: u32,
     stdin: Writer,
-    queued: Option<String>,
 }
 
 #[derive(Default)]
@@ -673,7 +679,7 @@ impl Tasks {
             let _ = child.kill();
             return Err(e);
         }
-        self.0.lock().map_err(|e| e.to_string())?.entries.insert(id.clone(), Entry { task, pid, stdin: writer.clone(), queued: None });
+        self.0.lock().map_err(|e| e.to_string())?.entries.insert(id.clone(), Entry { task, pid, stdin: writer.clone() });
         self.watch(id.clone(), child, lines, stderr, writer, on_ask);
         Ok(id)
     }
@@ -716,22 +722,28 @@ impl Tasks {
     }
 
     fn take_queued(&self, id: &str) -> Option<String> {
-        self.with(id, |e| if e.task.status == Status::Idle { e.queued.take() } else { None }).ok().flatten()
+        self.with(id, |e| if e.task.status == Status::Idle && !e.task.queued.is_empty() { Some(e.task.queued.remove(0)) } else { None }).ok().flatten()
     }
 
-    /// Holds one message for a working task and sends it the moment the task is ready again.
     pub fn queue(&self, id: &str, message: &str) -> Result<(), String> {
         let message = message.trim();
-        if message.is_empty() {
+        if message.is_empty() || message.chars().count() > MAX_TEXT_CHARS {
             return Err("The message must be between 1 and 20,000 characters.".into());
         }
         self.with(id, |e| {
-            if e.queued.is_some() {
-                return Err("A message is already waiting for that chat.".to_string());
+            if !matches!(e.task.status, Status::Working | Status::Waiting) {
+                return Err("That chat isn't busy, so send the message directly.".to_string());
             }
-            e.queued = Some(message.to_string());
+            if e.task.queued.len() >= MAX_QUEUED {
+                return Err(format!("{MAX_QUEUED} messages are already waiting for that chat."));
+            }
+            e.task.queued.push(message.to_string());
             Ok(())
         })?
+    }
+
+    pub fn unqueue(&self, id: &str, index: usize) -> Result<(), String> {
+        self.with(id, |e| if index < e.task.queued.len() { e.task.queued.remove(index); Ok(()) } else { Err("That message is no longer waiting.".to_string()) })?
     }
 
     pub fn send(&self, id: &str, message: &str, images: &[Image]) -> Result<(), String> {
@@ -808,7 +820,13 @@ impl Tasks {
                 inner.entries.remove(id);
                 Ok(())
             }
-            Some(_) => Err("Stop this task before dismissing it.".into()),
+            Some(Status::Idle) => {
+                if let Some(entry) = inner.entries.remove(id) {
+                    let _ = actions::kill_tree(entry.pid);
+                }
+                Ok(())
+            }
+            Some(_) => Err("Stop this chat before closing it.".into()),
             None => Err("Unknown task.".into()),
         }
     }
@@ -1089,6 +1107,40 @@ mod tests {
         assert_eq!(t.context_pct, Some(50));
         t.apply_line(r#"{"type":"system","subtype":"context","used":5,"size":0}"#);
         assert_eq!(t.context_pct, Some(50));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn messages_wait_in_order_and_can_be_taken_back_and_compact_clears_the_context() {
+        let dir = sandbox("queue");
+        let tasks = Tasks::default();
+        let mut t = task(&dir);
+        t.apply_line(&json!({ "type": "assistant", "message": { "id": "m", "content": [], "usage": { "input_tokens": 90_000 } } }).to_string());
+        assert_eq!(t.context_pct, Some(45));
+        t.add_user("/compact", &[]);
+        t.apply_line(r#"{"type":"result","subtype":"success","is_error":false,"result":"","session_id":"s"}"#);
+        assert_eq!((t.context_tokens, t.context_pct), (0, None));
+        t.status = Status::Working;
+        let (child_stdin, id) = (Arc::new(Mutex::new(Box::new(Vec::<u8>::new()) as Box<dyn Write + Send>)), "t1".to_string());
+        let mut inner = tasks.0.lock().unwrap();
+        inner.entries.insert(id.clone(), Entry { task: t, pid: 0, stdin: child_stdin });
+        drop(inner);
+        tasks.queue(&id, " first ").unwrap();
+        tasks.queue(&id, "second").unwrap();
+        assert!(tasks.queue(&id, "   ").is_err());
+        assert_eq!(tasks.list()[0].queued, ["first", "second"]);
+        tasks.unqueue(&id, 0).unwrap();
+        assert!(tasks.unqueue(&id, 5).is_err());
+        assert_eq!(tasks.take_queued(&id), None);
+        tasks.with(&id, |e| e.task.status = Status::Idle).unwrap();
+        assert_eq!(tasks.take_queued(&id).as_deref(), Some("second"));
+        assert_eq!(tasks.take_queued(&id), None);
+        assert!(tasks.queue(&id, "late").is_err());
+        tasks.with(&id, |e| e.task.status = Status::Working).unwrap();
+        for n in 0..5 {
+            tasks.queue(&id, &format!("m{n}")).unwrap();
+        }
+        assert!(tasks.queue(&id, "one too many").unwrap_err().contains("already waiting"));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

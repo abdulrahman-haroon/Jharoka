@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { GroupPicker } from "../components/GroupTabs";
-import { agentClis, availableProjectEditors, getSettings, openProjectEditor, projectBranch, saveSettings, sessionHistory, taskDismiss, taskReadAloud, taskSend, taskSetModel, taskStart, taskStop, workspaceForgetFolder, type Agent, type AgentCli, type AgentTask, type Dashboard, type Project, type ProjectEditor, type SessionRow } from "../api";
+import { agentClis, taskQueue, taskUnqueue, availableProjectEditors, getSettings, openProjectEditor, projectBranch, saveSettings, sessionHistory, taskDismiss, taskReadAloud, taskSend, taskSetModel, taskStart, taskStop, workspaceForgetFolder, type Agent, type AgentCli, type AgentTask, type Dashboard, type Project, type ProjectEditor, type SessionRow } from "../api";
 import { groupColor, type GroupInfo } from "../features/groups";
 import { providerName } from "../components/Agents";
 import { PlusIcon, SearchIcon } from "../components/Icons";
@@ -11,6 +11,7 @@ import { Composer } from "../components/cockpit/Composer";
 import { Inspector } from "../components/cockpit/Inspector";
 import { ContextWarning, CONTEXT_WINDOW_TOKENS } from "../components/cockpit/ContextWarning";
 import { SessionStrip } from "../components/cockpit/SessionStrip";
+import { InfoTip } from "../components/InfoTip";
 import { ContextBadge } from "../components/cockpit/ContextBadge";
 import { SessionThread, TaskThread } from "../components/cockpit/Thread";
 import { busyText, claudeFiveHour, clock, isBusy, initials, limitLabel, sameProject, taskActivity, taskTitle, taskTone, type ProjectInfo, type Tone } from "../features/projects";
@@ -373,7 +374,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
           {task && <span className="sh-s ck-meta ck-meta-bright">{modelName(task.model)}{task.context_pct != null && <ContextBadge pct={task.context_pct} />}{(task.status === "working" || task.status === "waiting") && <span>{duration(Date.now() - Date.parse(task.started))}</span>}</span>}
           {sel.kind === "session" && sessionProvider && <span className="sh-s sh-t3 ck-meta">{providerName(sessionProvider)}{(row?.model ?? liveSession?.model) ? ` · ${modelName(row?.model ?? liveSession?.model ?? "")}` : ""}</span>}
           {sel.kind === "session" && sessionProvider && liveSession?.context_pct != null && <span className="sh-s ck-meta ck-meta-bright"><ContextBadge pct={liveSession.context_pct} /></span>}
-          {task && !live && <button type="button" className="sh-btn sh-ghost" onClick={() => run(taskDismiss(task.id).then(() => setSel({ kind: "new" })))}>Dismiss</button>}
+          {task && !live && <button type="button" className="sh-btn sh-ghost" title="Closes this live chat window. The conversation is kept: find it under Earlier and continue it any time." onClick={() => run(taskDismiss(task.id).then(() => setSel({ kind: "new" })))}>Close chat</button>}
           <button type="button" className={`sh-icon-btn ck-insp-toggle ${inspector ? "ck-insp-toggle-on" : ""}`} onClick={toggleInspector} aria-pressed={inspector} aria-label={inspector ? "Hide inspector" : "Show inspector"} title={inspector ? "Hide inspector" : "Show inspector"}>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5" /><path d="M15 4v16" /></svg>
           </button>
@@ -406,14 +407,26 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
                   <span className="sh-cap">Model and effort</span>
                   <ModelSelect model="" picked={newModel} allowDefault effort={newEffort} pickedEffort={newEffort} onPick={setNewModel} onEffort={setNewEffort} />
                 </label>}
-                <label className="ck-new-field ck-new-check" title="Edits happen on a separate branch in a folder next to your project. You merge them back, or throw them away, when you review.">
-                  <input type="checkbox" checked={newIsolate} onChange={(e) => setNewIsolate(e.target.checked)} />
-                  <span>Work in an isolated copy</span>
-                </label>
-                {newAgent === "claude" && <label className="ck-new-field ck-new-check" title="Starts without MCP tools, skills and slash commands. In one test that cut the fixed start from about 41K to about 20K tokens.">
-                  <input type="checkbox" checked={newLean} onChange={(e) => setNewLean(e.target.checked)} />
-                  <span>Lean start (fewer tokens, no MCP tools or skills)</span>
-                </label>}
+                <div className="ck-new-field ck-new-check">
+                  <label>
+                    <input type="checkbox" checked={newIsolate} onChange={(e) => setNewIsolate(e.target.checked)} />
+                    <span>Work in an isolated copy</span>
+                  </label>
+                  <InfoTip label="About isolated copies">
+                    The agent works in a separate copy of your project on its own Git branch, in a folder next to your project. Your real files don't change until you review the result and press Accept and merge, and Discard throws the copy away. Needs a Git project with nothing uncommitted.
+                  </InfoTip>
+                </div>
+                {newAgent === "claude" && (
+                  <div className="ck-new-field ck-new-check">
+                    <label>
+                      <input type="checkbox" checked={newLean} onChange={(e) => setNewLean(e.target.checked)} />
+                      <span>Lean start (fewer tokens, no MCP tools or skills)</span>
+                    </label>
+                    <InfoTip label="About the lean start">
+                      Starts the chat without MCP tools (such as Canva or Adobe), skills and slash commands. The chat then begins with about half as much text to read (in one test 41K tokens down to 20K), and that is read again on every message, so each message costs less. Leave it off when you need those tools.
+                    </InfoTip>
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -446,9 +459,12 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
           {row && resumable && row.provider === "claude" && !runningElsewhere && <SessionStrip model={row.model} picked={modelPick} context={liveSession?.context_pct ?? null} contextTokens={null} mode="default" applies="next" pickedEffort={effortPick} onPick={pickModel} onEffort={setEffortPick} onPlugins={() => setPluginsOpen(true)} />}
           {task && (
             <Composer key={task.id} imageKey={task.id} label="Your next message" voice={voice} commands={commands} onError={setError}
-              placeholder={task.status === "idle" ? "Reply, or give the next step" : task.status === "waiting" ? `${task.agent === "copilot" ? "Copilot" : "Claude"} is waiting for your answer above` : live ? `${task.agent === "copilot" ? "Copilot" : "Claude"} is working. Stop it to change course.` : task.session_id ? "Continue this conversation" : "This task can't be continued"}
+              placeholder={task.status === "idle" ? "Reply, or give the next step" : task.status === "waiting" ? `${task.agent === "copilot" ? "Copilot" : "Claude"} is waiting for your answer above` : live ? `${task.agent === "copilot" ? "Copilot" : "Claude"} is working. Type a message to queue it, or press Stop.` : task.session_id ? "Continue this conversation" : "This task can't be continued"}
               canSend={task.status === "idle" || ((task.status === "error" || task.status === "stopped") && !!task.session_id)}
               working={!!live}
+              queued={task.queued}
+              onQueue={(text) => taskQueue(task.id, text).then(onChange)}
+              onUnqueue={(i) => run(taskUnqueue(task.id, i))}
               onStop={() => run(taskStop(task.id))}
               onReadAloud={task.items.some((i) => i.kind === "agent") ? () => run(taskReadAloud(task.id)) : undefined}
               onSend={(text, images) => (task.status === "idle" ? taskSend(task.id, text, images).then(onChange) : startTask(task.project, text, task.session_id, images))} />

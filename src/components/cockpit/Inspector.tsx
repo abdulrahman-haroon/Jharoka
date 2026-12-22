@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { sessionDiff, taskChanges, type AgentTask, type Changes, type Session, type SessionRow } from "../../api";
+import { claudePlugins, sessionDiff, taskChanges, type Plugin, type AgentTask, type Changes, type Session, type SessionRow } from "../../api";
 import { modelName } from "../../features/models";
 import { ModelSelect } from "./ModelSelect";
 import { Diff } from "../Diff";
@@ -8,7 +8,7 @@ import { CheckIcon, CloseIcon } from "../Icons";
 import { duration, money, tokens } from "../../format";
 import { clock } from "../../features/projects";
 
-type Tab = "changes" | "files" | "session" | "plan" | "cost";
+type Tab = "changes" | "files" | "session" | "plan" | "plugins" | "cost";
 type FilePatch = { file: string; add: number; del: number; body: string };
 
 export function splitPatch(patch: string): FilePatch[] {
@@ -247,6 +247,38 @@ function SessionTab({ task, row, live, picked, canSwitchNow, onPickModel }: { ta
   );
 }
 
+function PluginsTab({ task, row }: { task: AgentTask | null; row: SessionRow | null }) {
+  const [list, setList] = useState<Plugin[] | null>(null);
+  useEffect(() => { claudePlugins().then(setList).catch(() => setList([])); }, []);
+  const claude = task ? task.agent === "claude" : row?.provider === "claude";
+  const loaded = task?.details.plugins ?? [];
+  const on = (list ?? []).filter((p) => p.enabled);
+  if (!claude) return <p className="ck-insp-empty sh-s sh-t3">Plugins are a Claude Code feature. This chat uses another agent.</p>;
+  return (
+    <div className="ck-plug">
+      <h3 className="sh-cap">Loaded in this chat</h3>
+      {task ? (
+        loaded.length === 0
+          ? <p className="sh-s sh-t3">{task.session_id ? "None reported yet. The list appears once the chat has started." : "Starting…"}</p>
+          : <ul className="ck-plug-list">{loaded.map((n) => <li key={n}><CheckIcon size={12} /><b>{n}</b><span className="sh-s sh-t3">loaded</span></li>)}</ul>
+      ) : <p className="sh-s sh-t3">This conversation isn't running in Jharoka. When you continue it here it loads the plugins below, and they are listed here.</p>}
+      {task?.lean && <p className="ck-plug-note sh-s">Lean start is on: skills and slash commands are off in this chat, so what a plugin adds as a skill is not available. Plugins that work through hooks still run.</p>}
+      <h3 className="sh-cap">Turned on in Claude Code</h3>
+      {list === null && <p className="sh-s sh-t3">Loading…</p>}
+      {list !== null && on.length === 0 && <p className="sh-s sh-t3">No plugins are turned on.</p>}
+      <ul className="ck-plug-list">
+        {on.map((p) => (
+          <li key={p.id} title={p.description}>
+            <CheckIcon size={12} /><b>{p.name}</b>
+            <span className="sh-s sh-t3">{[p.skills ? `${p.skills} skills` : "", p.commands ? `${p.commands} commands` : "", p.agents ? `${p.agents} agents` : "", p.hooks ? "hooks" : "", p.mcp ? "MCP" : ""].filter(Boolean).join(" · ") || p.version}</span>
+          </li>
+        ))}
+      </ul>
+      <p className="ck-plug-note sh-s sh-t3">Plugins turned on in Claude Code load in every chat Jharoka starts or continues, the same as in VS Code. Manage them from the plugins button in the top bar.</p>
+    </div>
+  );
+}
+
 function CostTab({ task, row, live }: { task: AgentTask | null; row: SessionRow | null; live: Session | null }) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
@@ -291,6 +323,7 @@ export function Inspector({ project, task, row, live, wide, picked, canSwitchNow
     { id: "files", label: "Files" },
     { id: "session", label: "Session" },
     { id: "plan", label: "Plan", count: task?.todos.length || undefined },
+    { id: "plugins", label: "Plugins" },
     { id: "cost", label: "Cost" },
   ];
   const onTabKey = (e: React.KeyboardEvent) => {
@@ -321,6 +354,7 @@ export function Inspector({ project, task, row, live, wide, picked, canSwitchNow
         {tab === "session" && <SessionTab task={task} row={row} live={live} picked={picked} canSwitchNow={canSwitchNow} onPickModel={onPickModel} />}
         {tab === "files" && (project ? <div className="ck-files-panel"><FilesPanel project={project} focusView /></div> : <p className="ck-insp-empty sh-s sh-t3">Pick a project.</p>)}
         {tab === "plan" && <PlanTab task={task} />}
+        {tab === "plugins" && <PluginsTab task={task} row={row} />}
         {tab === "cost" && <CostTab task={task} row={row} live={live} />}
       </div>
     </aside>

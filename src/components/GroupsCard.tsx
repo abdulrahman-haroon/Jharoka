@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { groupMove, groupRename, projectGroups, projectMissing, workspaceProjects, type Groups, type MissingProject, type Project } from "../api";
+import { groupMove, groupRename, projectGroups, projectMissing, workspaceProjects, type Groups, type MissingProject, type Project, projectHide, projectShow } from "../api";
 import { NO_GROUP, groupColor, groupLabel } from "../features/groups";
 
 const slug = (s: string) => s.trim().toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
@@ -11,7 +11,7 @@ export function GroupsCard() {
   const [error, setError] = useState("");
   const [open, setOpen] = useState<string[]>([]);
   const [missing, setMissing] = useState<MissingProject[]>([]);
-  const load = useCallback(() => { workspaceProjects().then(setProjects).catch(() => {}); projectMissing().then(setMissing).catch(() => {}); projectGroups().then(setG).catch(() => {}); }, []);
+  const load = useCallback(() => { workspaceProjects(true).then(setProjects).catch(() => {}); projectMissing().then(setMissing).catch(() => {}); projectGroups().then(setG).catch(() => {}); }, []);
   useEffect(load, [load]);
   const keys = [...new Set([...projects.map((p) => p.group), ...Object.values(g.moves), ...Object.keys(g.labels)])].filter(Boolean).sort((a, b) => Number(a === NO_GROUP) - Number(b === NO_GROUP) || groupLabel(a, g).localeCompare(groupLabel(b, g)));
   const run = (p: Promise<Groups>) => p.then((n) => { setG(n); setError(""); load(); window.dispatchEvent(new Event("agentpulse-groups")); }).catch((e) => setError(String(e)));
@@ -33,12 +33,13 @@ export function GroupsCard() {
           <button type="button" className="btn grp-toggle" aria-expanded={open.includes(k)} onClick={() => setOpen((o) => o.includes(k) ? o.filter((x) => x !== k) : [...o, k])}>{projects.filter((p) => p.group === k).length} projects</button>
           </div>
           {open.includes(k) && projects.filter((p) => p.group === k).map((p) => (
-            <label key={p.name} className="grp-row">
-              <span className="grp-name">{p.name}<span className="grp-path" title={p.path}>{p.path}</span></span>
+            <div key={p.name} className={`grp-row ${p.hidden ? "grp-hidden" : ""}`}>
+              <span className="grp-name">{p.name}{p.hidden && <em> · hidden</em>}<span className="grp-path" title={p.path}>{p.path}</span></span>
               <select className="text-input" value={p.group} aria-label={`Group of ${p.name}`} onChange={(e) => run(groupMove(p.name, e.target.value))}>
                 {keys.map((o) => <option key={o} value={o}>{groupLabel(o, g)}</option>)}
               </select>
-            </label>
+              <button type="button" className="btn" title={p.hidden ? "Show this project again on Home, in the chat list and in the floating window." : "Hide this project from Home, the chat list and the floating window. Nothing is deleted: its files and chat logs stay where they are."} onClick={() => (p.hidden ? projectShow(p.name) : projectHide(p.name)).then(() => { load(); window.dispatchEvent(new Event("agentpulse-groups")); }).catch((e) => setError(String(e)))}>{p.hidden ? "Show" : "Hide"}</button>
+            </div>
           ))}
         </div>
       ))}
