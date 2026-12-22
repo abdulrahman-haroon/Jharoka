@@ -1,6 +1,6 @@
 # Jharoka
 
-A local Windows tray app for AI coding agents. See what Claude Code, GitHub Copilot CLI and OpenAI Codex CLI are doing, what they cost, and when they need you. You can also start and talk to Claude Code chats from it.
+A local Windows tray app for AI coding agents. See what Claude Code, GitHub Copilot CLI and OpenAI Codex CLI are doing, what they cost, and when they need you. You can also start and talk to Claude Code and Copilot chats from it.
 
 <p align="center">
   <a href="docs/demo.mp4"><img src="docs/demo.gif" alt="Jharoka tour, sped up. Click to watch the full video." width="720"></a>
@@ -10,12 +10,14 @@ A local Windows tray app for AI coding agents. See what Claude Code, GitHub Copi
 
 ## What it does
 
-- **Live view:** which sessions and sub-agents are working, finished or waiting for you, with desktop notifications.
-- **Chats:** start, continue and reply to Claude Code chats, approve or deny permission requests, pick the model and effort.
+- **Home orbit:** your projects on rings around an eye, each chat a small moon coloured by state (needs you, running, ready to review, idle). Zoom, drag, review finished chats one by one, and see related projects (a front end and its back end) linked by glowing threads. You can link projects yourself.
+- **Live view:** which sessions and sub-agents are working, finished or waiting for you, with desktop notifications and a floating widget.
+- **Chats:** start, continue and reply to Claude Code and GitHub Copilot CLI chats, approve or deny permission requests, pick the model and effort. While Claude works you can steer it, queue messages with files, or interrupt. A new chat can run in its own isolated git copy that you accept or discard.
+- **Phone:** chats that Claude Code has connected to Remote Control show "Phone ready", and an idle chat can be continued on your phone.
 - **Voice:** push-to-talk with local speech recognition. Ask for a task, get answers, allow or deny by voice.
-- **Usage:** tokens, estimated cost and plan limits.
+- **Usage:** tokens, estimated cost, Claude's real 5-hour and weekly limits, and CPU and memory meters.
 - **Plugins:** see, turn on or off, and add Claude Code plugins.
-- **Extras:** floating widget (Ctrl+Shift+Alt+P), project graph, GitHub pull requests and issues (opt in).
+- **Extras:** project graph, GitHub pull requests and issues (opt in).
 
 ## Get started
 
