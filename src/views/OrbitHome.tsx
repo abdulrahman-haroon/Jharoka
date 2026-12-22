@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { decidePermission, taskDecide, taskWorktreeAccept, taskWorktreeDiscard, voiceClear, voiceConfirm, voicePick, voiceSubmitText, voiceAttach, voicePics, voiceSurface, type Pic, type AgentTask, type Approval, type Dashboard, type Session } from "../api";
+import { projectLink, projectLinks, decidePermission, taskDecide, taskWorktreeAccept, taskWorktreeDiscard, voiceClear, voiceConfirm, voicePick, voiceSubmitText, voiceAttach, voicePics, voiceSurface, type Pic, type AgentTask, type Approval, type Dashboard, type Session } from "../api";
 import { ApprovalCard } from "../components/ApprovalCard";
 import { GroupTabs } from "../components/GroupTabs";
 import type { GroupInfo } from "../features/groups";
@@ -17,6 +17,10 @@ import { Moons, moonSummary } from "../components/orbit/Moons";
 import { QuietChip } from "../components/orbit/QuietChip";
 import { InfoTip } from "../components/InfoTip";
 import { useZoom } from "../components/orbit/useZoom";
+import { NodeCard, type Related } from "../components/orbit/NodeCard";
+import { edgesOf, families, neighbours } from "../features/links";
+import { groupColor } from "../features/groups";
+import { useRemote } from "../features/useRemote";
 import { money, since, staleNote, tokens } from "../format";
 
 type Props = {
@@ -225,6 +229,20 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
   const [openChip, setOpenChip] = useState<string | null>(null);
   const [reviewed, markReviewed] = useReviewed();
   const [picked, setPicked] = useState<string | null>(null);
+  const [manual, setManual] = useState<[string, string][]>([]);
+  const [hot, setHot] = useState<string | null>(null);
+  const [linking, setLinking] = useState<string | null>(null);
+  const leaving = useRef<number>(0);
+  const remote = useRemote();
+  useEffect(() => { projectLinks().then(setManual).catch(() => {}); }, []);
+  useEffect(() => {
+    if (!linking) return;
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setLinking(null); };
+    window.addEventListener("keydown", esc);
+    return () => window.removeEventListener("keydown", esc);
+  }, [linking]);
+  const enter = (name: string) => { window.clearTimeout(leaving.current); setHot(name); };
+  const leave = () => { window.clearTimeout(leaving.current); leaving.current = window.setTimeout(() => setHot(null), 160); };
   const [copyBusy, setCopyBusy] = useState(false);
   const [copyNote, setCopyNote] = useState("");
   const [text, setText] = useSharedDraft();
@@ -293,9 +311,12 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
   const rIn = Math.max(reach * 0.62, orb / 2 + 64);
   const R = Math.max(rIn + 72, reach);
   const moons = useMemo(() => moonsOf(tasks, sessions, Date.now(), reviewed), [tasks, sessions, reviewed]);
+  const everyName = useMemo(() => everyProject.map((p) => p.name), [everyProject]);
+  const family = useMemo(() => families(everyName), [everyName]);
+  const edges = useMemo(() => edgesOf(everyName, manual), [everyName, manual]);
   const arranged = useMemo(
-    () => (w > 0 ? layout(buckets(projects, moons), { cx, cy, rIn, rOut: R, spacing: 128 }) : { placed: [], chips: [] }),
-    [projects, moons, w, cx, cy, rIn, R],
+    () => (w > 0 ? layout(buckets(projects, moons), { cx, cy, rIn, rOut: R, spacing: 128 }, family) : { placed: [], chips: [] }),
+    [projects, moons, w, cx, cy, rIn, R, family],
   );
   const heavy = useMemo(() => bigChats(moons), [moons]);
   const infoOf = new Map(projects.map((p) => [p.name, p]));
@@ -304,6 +325,70 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
     return p ? [{ ...n, p }] : [];
   });
   const hidden = arranged.chips.reduce((n, c) => n + c.names.length, 0);
+  const at = new Map(nodes.map((n) => [n.p.name, n]));
+  const related = hot ? new Set([hot, ...neighbours(edges, hot)]) : null;
+  const capsules = useMemo(() => {
+    const byKey = new Map<string, typeof nodes>();
+    for (const n of nodes) {
+      const key = family.get(n.p.name);
+      if (key) byKey.set(`${n.ring}|${key}`, [...(byKey.get(`${n.ring}|${key}`) ?? []), n]);
+    }
+    return [...byKey.entries()].flatMap(([k, members]) => {
+      if (members.length < 2) return [];
+      const r = k.startsWith("inner") ? rIn : R;
+      const angle = (n: { x: number; y: number }) => Math.atan2(n.y - cy, n.x - cx);
+      const base = angle(members[0]);
+      const rel = members.map((n) => { let d = angle(n) - base; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return d; });
+      const lo = Math.min(...rel);
+      const hi = Math.max(...rel);
+      const from = base + lo;
+      const to = base + hi;
+      if (hi - lo > Math.PI * 1.2) return [];
+      const ring = k.slice(0, k.indexOf("|"));
+      const between = nodes.some((n) => {
+        if (n.ring !== ring || members.includes(n)) return false;
+        let d = angle(n) - base;
+        while (d > Math.PI) d -= 2 * Math.PI;
+        while (d < -Math.PI) d += 2 * Math.PI;
+        return d > lo && d < hi;
+      });
+      if (between) return [];
+      const p = (a: number) => `${(cx + r * Math.cos(a)).toFixed(1)} ${(cy + r * Math.sin(a)).toFixed(1)}`;
+      return [{ key: k, d: `M ${p(from)} A ${r} ${r} 0 ${to - from > Math.PI ? 1 : 0} 1 ${p(to)}`, color: groupColor(members[0].group), names: members.map((m) => m.p.name) }];
+    });
+  }, [nodes, family, cx, cy, rIn, R]);
+  const threads = edges.flatMap((e) => {
+    const a = at.get(e.a);
+    const b = at.get(e.b);
+    if (!a || !b) return [];
+    const sameCapsule = e.kind === "family" && a.ring === b.ring;
+    const on = hot !== null && (e.a === hot || e.b === hot);
+    if (sameCapsule && !on) return [];
+    const mx = (a.x + b.x) / 2;
+    const my = (a.y + b.y) / 2;
+    const bend = 0.5;
+    return [{ key: `${e.a}|${e.b}`, d: `M ${a.x} ${a.y} Q ${cx + (mx - cx) * bend} ${cy + (my - cy) * bend} ${b.x} ${b.y}`, kind: e.kind, on }];
+  });
+  const hotNode = hot ? at.get(hot) : undefined;
+  const cardWidth = Math.min(300, Math.max(220, w - 24));
+  const cardStyle = (() => {
+    if (!hotNode) return {};
+    const sx = hotNode.x * zoom.view.scale + zoom.view.x;
+    const sy = hotNode.y * zoom.view.scale + zoom.view.y;
+    if (w < 560) return { left: 8, top: 52, width: cardWidth, maxHeight: Math.max(160, h - 64) };
+    const right = sx + 44 + cardWidth <= w - 8;
+    const left = Math.max(8, Math.min(w - cardWidth - 8, right ? sx + 44 : sx - 44 - cardWidth));
+    return { left, top: Math.max(52, Math.min(sy - 36, h - 280)), width: cardWidth, maxHeight: Math.max(160, h - 64) };
+  })();
+  const relatedOf = (name: string): Related[] => edges.flatMap((e) => {
+    const other = e.a === name ? e.b : e.b === name ? e.a : null;
+    const info = other ? infoOf.get(other) ?? everyProject.find((p) => p.name === other) : null;
+    return other && info ? [{ name: other, tone: info.tone, sub: info.sub, kind: e.kind }] : [];
+  });
+  const toggleLink = (a: string, b: string) => {
+    const yours = edges.some((e) => e.kind === "yours" && ((e.a === a && e.b === b) || (e.a === b && e.b === a)));
+    projectLink(a, b, !yours).then(setManual).catch((e) => setError(String(e)));
+  };
 
   const submit = () => {
     const words = text.trim();
@@ -422,6 +507,8 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
                 <g className="orbit-sweep orbit-sweep-b" style={{ transformOrigin: `${cx}px ${cy}px` }}>
                   <circle cx={cx} cy={cy} r={R} strokeDasharray={`${R * 0.4} ${R * 10}`} />
                 </g>
+                {capsules.map((c) => <path key={c.key} className={`orbit-capsule ${hot && c.names.includes(hot) ? "orbit-capsule-on" : ""}`} d={c.d} style={{ stroke: c.color }} />)}
+                {threads.map((t) => <path key={t.key} className={`orbit-thread orbit-thread-${t.kind} ${t.on ? "orbit-thread-on" : hot ? "orbit-thread-dim" : ""}`} d={t.d} />)}
                 {nodes.filter((n) => n.p.tone === "need").map((n) => {
                   const dx = n.x - cx;
                   const dy = n.y - cy;
@@ -439,7 +526,7 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
                 <span className="sr-only" role="status">{phase === "listening" ? "Listening" : phase === "working" ? "Understanding what you said" : needing ? "Something needs you" : working ? "Agents are working" : "All quiet"}</span>
               </div>
               {nodes.map(({ p, x, y, moons: own }) => (
-                <button key={p.name} type="button" className={`orbit-node orbit-node-${p.tone}`} style={{ left: x, top: y }} onClick={() => onProject(p.name)} aria-label={`${p.name}: ${p.sub}, ${moonSummary(own)}. Open cockpit`}>
+                <button key={p.name} type="button" className={`orbit-node orbit-node-${p.tone} ${related && !related.has(p.name) ? "orbit-node-dim" : ""} ${linking === p.name ? "orbit-node-linking" : ""}`} style={{ left: x, top: y }} onMouseEnter={() => enter(p.name)} onMouseLeave={leave} onFocus={() => enter(p.name)} onBlur={leave} onClick={() => (linking && linking !== p.name ? (toggleLink(linking, p.name), setLinking(null)) : linking ? setLinking(null) : onProject(p.name))} aria-label={linking && linking !== p.name ? `Link ${linking} with ${p.name}` : `${p.name}: ${p.sub}, ${moonSummary(own)}. Open cockpit`}>
                   <span className="orbit-disc">
                     {initials(p.name)}
                     <Ring tone={p.tone} size={48} />
@@ -451,6 +538,28 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
                 </button>
               ))}
               {projects.length === 0 && <p className="orbit-hint-empty sh-s sh-t3" style={{ top: cy + orb / 2 + 28 }}>Add a folder or clone a repository to see it here.</p>}
+            </div>
+          )}
+          {hotNode && !linking && !zoom.dragging && (
+            <NodeCard
+              name={hotNode.p.name}
+              sub={hotNode.p.sub}
+              tone={hotNode.p.tone}
+              moons={hotNode.moons}
+              related={relatedOf(hotNode.p.name)}
+              remote={remote}
+              style={cardStyle}
+              onOpen={() => onProject(hotNode.p.name)}
+              onLink={() => { setLinking(hotNode.p.name); setHot(null); }}
+              onUnlink={(other) => toggleLink(hotNode.p.name, other)}
+              onEnter={() => enter(hotNode.p.name)}
+              onLeave={leave}
+            />
+          )}
+          {linking && (
+            <div className="orbit-linkbar" data-no-zoom role="status">
+              <span>Pick the project to link with <b>{linking}</b>. Pick a linked one again to remove the link.</span>
+              <button type="button" className="sh-btn" onClick={() => setLinking(null)}>Cancel</button>
             </div>
           )}
           <div className="orbit-tools" data-no-zoom role="group" aria-label="Add a project and zoom">

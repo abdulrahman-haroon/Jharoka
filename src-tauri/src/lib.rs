@@ -19,6 +19,7 @@ mod images;
 mod intent;
 mod isolation;
 mod library;
+mod links;
 mod limits;
 mod logs;
 mod groups;
@@ -114,6 +115,8 @@ struct AppState {
     groups_path: PathBuf,
     hidden: Mutex<Vec<String>>,
     hidden_path: PathBuf,
+    links: Mutex<Vec<links::Link>>,
+    links_path: PathBuf,
     pics: Mutex<Vec<images::Pic>>,
     /// The message being written for a spoken task, shared by the voice card and the Home box.
     draft: Mutex<String>,
@@ -1704,6 +1707,25 @@ fn project_show(state: TauriState<'_, AppState>, name: String) -> Result<(), Str
 }
 
 #[tauri::command]
+fn project_links(state: TauriState<'_, AppState>) -> Result<Vec<links::Link>, String> {
+    Ok(state.links.lock().map_err(|e| e.to_string())?.clone())
+}
+
+#[tauri::command]
+fn project_link(state: TauriState<'_, AppState>, a: String, b: String, on: bool) -> Result<Vec<links::Link>, String> {
+    let mut list = state.links.lock().map_err(|e| e.to_string())?;
+    let mut next = list.clone();
+    if on {
+        links::add(&mut next, &a, &b)?;
+    } else {
+        links::remove(&mut next, &a, &b);
+    }
+    write_atomic(&state.links_path, &serde_json::to_string(&next).map_err(|e| e.to_string())?)?;
+    *list = next.clone();
+    Ok(next)
+}
+
+#[tauri::command]
 fn project_groups(state: TauriState<'_, AppState>) -> groups::Groups {
     groups::load(&state.groups_path)
 }
@@ -2718,6 +2740,8 @@ pub fn run() {
             session_to_phone,
             task_queue,
             project_hide,
+            project_links,
+            project_link,
             project_show,
             task_unqueue,
             task_steer,
@@ -2821,6 +2845,8 @@ pub fn run() {
                 mutes_path,
                 groups_path,
                 hidden: Mutex::new(hidden::load(&hidden_path)),
+                links: Mutex::new(links::load(&data.join("project-links.json"))),
+                links_path: data.join("project-links.json"),
                 hidden_path,
                 pics: Mutex::new(Vec::new()),
                 draft: Mutex::new(String::new()),

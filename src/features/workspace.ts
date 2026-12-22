@@ -1,4 +1,5 @@
 import type { AgentTask, Project, Provider, Session } from "../api";
+import { clustered } from "./links.ts";
 
 export type Listed = Pick<Project, "name" | "group" | "last">;
 
@@ -131,7 +132,7 @@ const at = (f: Frame, r: number, deg: number): Point => ({ x: f.cx + r * Math.co
 const spread = (n: number, from: number, to: number) => Array.from({ length: n }, (_, i) => from + ((i + 0.5) / n) * (to - from));
 const room = (r: number, from: number, to: number, spacing: number) => Math.max(1, Math.floor((((to - from) / 360) * 2 * Math.PI * r) / spacing));
 
-export function layout(groups: GroupBucket[], frame: Frame): Layout {
+export function layout(groups: GroupBucket[], frame: Frame, family: ReadonlyMap<string, string> = new Map()): Layout {
   const spacing = frame.spacing ?? MIN_SPACING;
   const weight = groups.map((g) => Math.max(2, g.attention.length + g.active.length + g.quiet.length));
   const total = weight.reduce((a, b) => a + b, 0) || 1;
@@ -146,11 +147,12 @@ export function layout(groups: GroupBucket[], frame: Frame): Layout {
     start += span;
     const innerRoom = room(frame.rIn, from, to, spacing);
     const outerRoom = room(frame.rOut, from, to, spacing);
-    const inner = g.attention.slice(0, innerRoom);
-    const spilled = g.attention.slice(innerRoom);
+    const attention = clustered(g.attention, family);
+    const inner = attention.slice(0, innerRoom);
+    const spilled = attention.slice(innerRoom);
     const outer = [...g.active, ...spilled];
     const quiet = g.quiet;
-    const ordered = [...outer, ...quiet];
+    const ordered = clustered([...outer, ...quiet], family);
     const outerShown = ordered.slice(0, outerRoom);
     const folded = ordered.slice(outerRoom);
     spread(inner.length, from, to).forEach((deg, k) => placed.push({ ...at(frame, frame.rIn, deg), name: inner[k].name, ring: "inner", group: g.key, moons: inner[k].moons }));

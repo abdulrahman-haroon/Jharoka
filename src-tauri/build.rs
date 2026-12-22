@@ -36,6 +36,8 @@ fn main() {
         "system_stats",
         "task_queue",
         "project_hide",
+        "project_links",
+        "project_link",
         "project_show",
         "task_unqueue",
         "task_steer",

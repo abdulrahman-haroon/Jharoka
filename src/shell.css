@@ -1150,3 +1150,32 @@ html, body, #root { height: 100%; overflow: hidden; }
 .ck-phone { display: inline-flex; align-items: center; gap: 6px; flex: none; height: 22px; padding: 0 8px; border: 1px solid var(--sh-hair2); border-radius: 11px; white-space: nowrap; }
 .ck-phone-on { border-color: color-mix(in srgb, var(--sh-accent) 55%, transparent); background: var(--sh-accent-soft); color: var(--sh-t1); }
 .ck-phone-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--sh-accent); }
+
+.orbit-capsule { fill: none; stroke-width: 62; stroke-linecap: round; opacity: 0.11; transition: opacity 0.2s; }
+.orbit-capsule-on { opacity: 0.24; }
+.orbit-thread { fill: none; stroke-width: 1.4; stroke-linecap: round; transition: opacity 0.2s, stroke-width 0.2s; }
+.orbit-thread-family { stroke: color-mix(in srgb, var(--sh-accent) 55%, transparent); }
+.orbit-thread-yours { stroke: #b79bf7; stroke-dasharray: 5 4; }
+.orbit-thread-on { stroke-width: 2.2; opacity: 1; }
+.orbit-thread-dim { opacity: 0.12; }
+.orbit-node { transition: opacity 0.2s; }
+.orbit-node-dim { opacity: 0.3; }
+.orbit-node-linking .orbit-disc { outline: 2px dashed #b79bf7; outline-offset: 6px; }
+.orbit-card { position: absolute; z-index: 6; display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; overflow-y: auto; border: 1px solid var(--sh-hair2); border-radius: 12px; background: color-mix(in srgb, var(--sh-bg) 94%, white 3%); box-shadow: 0 14px 40px rgba(0, 0, 0, 0.5); }
+.orbit-card-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; flex-wrap: wrap; }
+.orbit-card-head b { font-size: 14px; }
+.orbit-card-none { margin: 0; }
+.orbit-card-chat { display: grid; grid-template-columns: 8px minmax(0, 1fr); column-gap: 8px; align-items: baseline; }
+.orbit-card-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--sh-t3); }
+.orbit-card-dot-need { background: var(--sh-need); }
+.orbit-card-dot-work { background: var(--sh-work, var(--sh-accent)); }
+.orbit-card-dot-review { background: var(--sh-done, #4ade80); }
+.orbit-card-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.orbit-card-meta { grid-column: 2; }
+.orbit-card-phone { color: var(--sh-accent); }
+.orbit-card-links { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; border-top: 1px solid var(--sh-hair); }
+.orbit-card-rel { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; }
+.orbit-card-relname { font-weight: 600; }
+.orbit-card-actions { display: flex; gap: 8px; padding-top: 4px; }
+.orbit-linkbar { position: absolute; z-index: 7; top: 52px; left: 50%; display: flex; align-items: center; gap: 12px; max-width: calc(100% - 24px); padding: 8px 12px; transform: translateX(-50%); border: 1px solid #b79bf7; border-radius: 10px; background: var(--sh-bg); font-size: 12px; line-height: 16px; }
+@media (prefers-reduced-motion: reduce) { .orbit-capsule, .orbit-thread, .orbit-node { transition: none; } }
