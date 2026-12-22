@@ -33,6 +33,7 @@ mod pricing;
 mod projectfiles;
 mod push;
 mod recap;
+mod remote;
 mod scan;
 mod settings;
 mod smart;
@@ -1548,6 +1549,25 @@ async fn task_stop(app: AppHandle, id: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn remote_sessions(app: AppHandle) -> Result<Vec<String>, String> {
+    blocking(app, |s| Ok(remote::connected(&s.claude_dir, actions::is_agent_process).into_iter().collect())).await
+}
+
+/// Reopens a Claude conversation that is not running anywhere in a terminal with Remote Control on.
+#[tauri::command]
+async fn session_to_phone(app: AppHandle, id: String) -> Result<(), String> {
+    blocking(app, move |s| {
+        let (m, running) = session_info(s, &id)?;
+        if running {
+            return Err("This conversation is running right now. Wait until it has finished.".into());
+        }
+        let title = { let cache = s.cache.lock().map_err(|e| e.to_string())?; cache.titles().get(id.as_str()).map(|t| t.to_string()).unwrap_or_default() };
+        actions::resume_on_phone(&id, &m.cwd, &title)
+    })
+    .await
+}
+
+#[tauri::command]
 fn task_dismiss(state: TauriState<'_, AppState>, id: String) -> Result<(), String> {
     state.tasks.dismiss(&id)
 }
@@ -2694,6 +2714,8 @@ pub fn run() {
             task_set_model,
             task_stop,
             task_dismiss,
+            remote_sessions,
+            session_to_phone,
             task_queue,
             project_hide,
             project_show,

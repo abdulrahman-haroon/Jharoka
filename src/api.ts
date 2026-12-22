@@ -427,6 +427,8 @@ export const voiceFollowAllowAll = () => invoke("voice_follow_allow_all");
 export const taskDecide = (id: string, requestId: string, allow: boolean) => invoke("task_decide", { id, requestId, allow });
 export const taskStop = (id: string) => invoke("task_stop", { id });
 export const taskDismiss = (id: string) => invoke("task_dismiss", { id });
+export const remoteSessions = () => invoke<string[]>("remote_sessions");
+export const sessionToPhone = (id: string) => invoke("session_to_phone", { id });
 
 export type VoiceModel = { id: string; label: string; installed: boolean };
 export type VoiceStatus = {

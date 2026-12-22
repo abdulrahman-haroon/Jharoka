@@ -116,6 +116,8 @@
     "allow-task-set-model",
     "allow-task-stop",
     "allow-task-dismiss",
+    "allow-remote-sessions",
+    "allow-session-to-phone",
     "allow-voice-status",
     "allow-voice-install",
     "allow-voice-remove",

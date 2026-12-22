@@ -116,6 +116,8 @@ fn main() {
         "task_set_model",
         "task_stop",
         "task_dismiss",
+        "remote_sessions",
+        "session_to_phone",
         "voice_status",
         "voice_install",
         "voice_remove",

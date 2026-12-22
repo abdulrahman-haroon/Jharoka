@@ -1147,3 +1147,6 @@ html, body, #root { height: 100%; overflow: hidden; }
 .sh-ver { position: relative; color: var(--sh-t3); cursor: pointer; font-variant-numeric: tabular-nums; }
 .sh-ver:hover { color: var(--sh-t1); background: var(--sh-raise); }
 .sh-ver-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--sh-accent); box-shadow: 0 0 0 2px var(--sh-bg); }
+.ck-phone { display: inline-flex; align-items: center; gap: 6px; flex: none; height: 22px; padding: 0 8px; border: 1px solid var(--sh-hair2); border-radius: 11px; white-space: nowrap; }
+.ck-phone-on { border-color: color-mix(in srgb, var(--sh-accent) 55%, transparent); background: var(--sh-accent-soft); color: var(--sh-t1); }
+.ck-phone-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--sh-accent); }

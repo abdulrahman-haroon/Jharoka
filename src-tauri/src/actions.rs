@@ -789,6 +789,16 @@ pub fn open_session(id: &str, cwd: &str, entrypoint: &str, running: bool) -> Res
     spawn_in_console(&claude_exe()?, &["--resume", id], dir)
 }
 
+/// Continues a conversation in a terminal with Claude Code's own Remote Control switched on, so the
+/// Claude phone app and claude.ai/code can see and answer it. The connection is Claude Code's.
+pub fn resume_on_phone(id: &str, cwd: &str, name: &str) -> Result<(), String> {
+    if !is_uuid(id) {
+        return Err("Invalid session id.".into());
+    }
+    let dir = existing_dir(cwd)?;
+    spawn_in_console(&claude_exe()?, &["--resume", id, "--remote-control", &crate::remote::phone_name(name)], dir)
+}
+
 #[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum StartAgent {

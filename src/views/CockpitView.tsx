@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { GroupPicker } from "../components/GroupTabs";
-import { agentClis, taskInterrupt, taskQueue, taskSteer, taskUnqueue, availableProjectEditors, getSettings, openProjectEditor, projectBranch, saveSettings, sessionHistory, taskDismiss, taskReadAloud, taskSend, taskSetModel, taskStart, taskStop, workspaceForgetFolder, type Agent, type AgentCli, type AgentTask, type Dashboard, type Project, type ProjectEditor, type SessionRow } from "../api";
+import { sessionToPhone, agentClis, taskInterrupt, taskQueue, taskSteer, taskUnqueue, availableProjectEditors, getSettings, openProjectEditor, projectBranch, saveSettings, sessionHistory, taskDismiss, taskReadAloud, taskSend, taskSetModel, taskStart, taskStop, workspaceForgetFolder, type Agent, type AgentCli, type AgentTask, type Dashboard, type Project, type ProjectEditor, type SessionRow } from "../api";
 import { groupColor, type GroupInfo } from "../features/groups";
 import { AgentName, providerName } from "../components/Agents";
 import { PlusIcon, RefreshIcon, SearchIcon } from "../components/Icons";
@@ -13,6 +13,8 @@ import { ContextWarning, CONTEXT_WINDOW_TOKENS } from "../components/cockpit/Con
 import { SessionStrip } from "../components/cockpit/SessionStrip";
 import { InfoTip } from "../components/InfoTip";
 import { ContextBadge } from "../components/cockpit/ContextBadge";
+import { PhoneChip } from "../components/cockpit/PhoneChip";
+import { useRemote } from "../features/useRemote";
 import { SessionThread, TaskThread } from "../components/cockpit/Thread";
 import { busyText, claudeFiveHour, clock, isBusy, initials, limitLabel, sameProject, taskActivity, taskTitle, taskTone, type ProjectInfo, type Tone } from "../features/projects";
 import type { VoiceInfo } from "../features/voice";
@@ -106,6 +108,8 @@ function RailRing({ tone }: { tone: Tone }) {
 
 export function CockpitView({ target, data, tasks, projects, rawProjects, groups, group, onGroup, voice, onProject, onAdd, onChange, onRefresh, onProjectsChange, onTitle }: Props) {
   const [sync, setSync] = useState(0);
+  const remote = useRemote();
+  const [phoneBusy, setPhoneBusy] = useState(false);
   const refresh = () => { setSync((n) => n + 1); onRefresh(); };
   const project = target.project || projects[0]?.name || "";
   const raw = rawProjects.find((p) => sameProject(p.name, project));
@@ -382,6 +386,12 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
           {sel.kind === "session" && runningElsewhere && liveSession && <span className="ck-state ck-state-work sh-s"><span className="sh-dot sh-work" aria-hidden="true" />{liveSession.state === "needs_you" ? "Waiting for you" : liveSession.state === "working" ? "Working" : "Agents working"} in {where(liveSession.entrypoint)} · live view</span>}
           {row && !runningElsewhere && <span className="ck-state sh-s sh-t3">Read only{resumable ? " · reply to continue it" : ""}</span>}
           <span className="sh-grow" />
+          {sel.kind === "task" && task && task.agent !== "copilot" && (
+            <PhoneChip remote={!!task.session_id && remote.has(task.session_id)} inApp canMove={task.status === "idle" && !!task.session_id} busy={phoneBusy} onMove={() => { setPhoneBusy(true); setError(""); taskDismiss(task.id).then(() => sessionToPhone(task.session_id as string)).then(() => setSel({ kind: "new" })).then(onChange).catch((e) => setError(String(e))).finally(() => setPhoneBusy(false)); }} />
+          )}
+          {sel.kind === "session" && row && row.provider === "claude" && (
+            <PhoneChip remote={remote.has(row.id)} inApp={false} canMove={!runningElsewhere && !row.saved && row.entrypoint !== "visual-studio"} busy={phoneBusy} onMove={() => { setPhoneBusy(true); setError(""); sessionToPhone(row.id).catch((e) => setError(String(e))).finally(() => setPhoneBusy(false)); }} />
+          )}
           {task && <span className="sh-s ck-meta ck-meta-bright">{modelName(task.model)}{task.context_pct != null && <ContextBadge pct={task.context_pct} />}{task.compacted && task.context_pct == null && <span className="sh-t2">Compacted · size shows after your next message</span>}{(task.status === "working" || task.status === "waiting") && <span>{duration(Date.now() - Date.parse(task.started))}</span>}</span>}
           {sel.kind === "session" && sessionProvider && <span className="sh-s sh-t3 ck-meta">{providerName(sessionProvider)}{(row?.model ?? liveSession?.model) ? ` · ${modelName(row?.model ?? liveSession?.model ?? "")}` : ""}</span>}
           {sel.kind === "session" && sessionProvider && liveSession?.context_pct != null && <span className="sh-s ck-meta ck-meta-bright"><ContextBadge pct={liveSession.context_pct} /></span>}
