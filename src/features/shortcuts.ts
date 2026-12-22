@@ -1,4 +1,4 @@
-export const DEFAULT_SHORTCUTS = ["cockpit", "live", "insights", "history", "setup"];
+export const DEFAULT_SHORTCUTS = ["cockpit", "live", "sessions", "insights", "history", "setup"];
 export const MAX_SHORTCUTS = 8;
 
 export function normalizeShortcuts(raw: unknown, valid: readonly string[]): string[] {
