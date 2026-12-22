@@ -386,11 +386,12 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
     const len = Math.hypot(toward.x, toward.y) || 1;
     const ux = toward.x / len;
     const uy = toward.y / len;
-    const boxH = 150;
-    const reach = 64 + Math.abs(ux) * (cardWidth / 2) + Math.abs(uy) * (boxH / 2);
-    const left = Math.max(8, Math.min(w - cardWidth - 8, sx + ux * reach - cardWidth / 2));
-    const top = Math.max(8, Math.min(h - boxH - 8, sy + uy * reach - boxH / 2));
-    return { left, top, width: cardWidth };
+    const edge = Math.max(8, Math.min(w - cardWidth - 8, sx - cardWidth / 2));
+    if (Math.abs(uy) >= Math.abs(ux)) {
+      return uy < 0 ? { left: edge, bottom: Math.max(8, h - (sy - 46)), width: cardWidth } : { left: edge, top: Math.min(h - 120, sy + 68), width: cardWidth };
+    }
+    const top = Math.max(8, Math.min(h - 170, sy - 40));
+    return ux > 0 ? { left: Math.min(w - cardWidth - 8, sx + 52), top, width: cardWidth } : { left: Math.max(8, sx - 52 - cardWidth), top, width: cardWidth };
   })();
   const relatedOf = (name: string): Related[] => edges.flatMap((e) => {
     const other = e.a === name ? e.b : e.b === name ? e.a : null;
