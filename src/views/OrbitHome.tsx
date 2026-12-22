@@ -184,6 +184,7 @@ function activity(tasks: AgentTask[], sessions: Session[]): Event[] {
 }
 
 function CostBars({ days }: { days: { date: string; cost: number }[] }) {
+  const [hover, setHover] = useState<number | null>(null);
   if (days.length < 2) return null;
   const w = 256;
   const h = 56;
@@ -199,10 +200,20 @@ function CostBars({ days }: { days: { date: string; cost: number }[] }) {
         <line x1="0" x2={w} y1={avgY} y2={avgY} className="cost-avg" />
         {days.map((d, i) => {
           const bh = Math.max(2, (d.cost / max) * (h - 8));
-          return <rect key={d.date} x={i * (bw + gap)} y={h - 2 - bh} width={bw} height={bh} rx="2" className={i === days.length - 1 ? "cost-now" : "cost-bar"}><title>{`${d.date}: ${money(d.cost)}`}</title></rect>;
+          const x = i * (bw + gap);
+          return (
+            <g key={d.date} onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)}>
+              <rect x={x - gap / 2} y="0" width={bw + gap} height={h} className="cost-hit" />
+              <rect x={x} y={h - 2 - bh} width={bw} height={bh} rx="2" className={`${i === days.length - 1 ? "cost-now" : "cost-bar"} ${hover === i ? "cost-on" : ""}`} />
+            </g>
+          );
         })}
       </svg>
-      <figcaption className="sh-s sh-t3"><span>{days.length} days</span><span>avg {money(avg)} a day</span></figcaption>
+      <figcaption className="sh-s sh-t3" aria-live="off">
+        {hover === null
+          ? <><span>{days.length} days</span><span>avg {money(avg)} a day</span></>
+          : <><span>{new Date(`${days[hover].date}T12:00:00`).toLocaleDateString(undefined, { day: "numeric", month: "short" })}</span><span className="sh-t1">{money(days[hover].cost)}</span></>}
+      </figcaption>
     </figure>
   );
 }
