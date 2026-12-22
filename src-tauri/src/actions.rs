@@ -110,6 +110,15 @@ fn find_code() -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
+pub fn open_copilot_setup() -> Result<(), String> {
+    let exe = agent_exe("copilot").ok_or("Couldn't find the `copilot` command. Install the GitHub Copilot extension in VS Code, or run: npm install -g @github/copilot")?;
+    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from).filter(|p| p.is_dir()).unwrap_or_else(std::env::temp_dir);
+    allow_foreground();
+    let mut cmd = command(&exe);
+    cmd.current_dir(home);
+    flags(&mut cmd, CREATE_NEW_CONSOLE).spawn().map(|_| ()).map_err(|e| format!("Couldn't open a terminal: {e}"))
+}
+
 pub fn spawn_copilot_acp(dir: &Path) -> Result<Child, String> {
     if !dir.is_dir() {
         return Err("This project's folder no longer exists.".into());

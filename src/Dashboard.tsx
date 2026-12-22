@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { gigabytes, useMachine } from "./features/machine";
-import { autoCheckEnabled, backgroundTasks, checkUpdate, claudePlugins, getSettings, hookStatus, takeNav, taskList, toggleWidget, useDashboard, voiceContext, workspaceProjects, projectGroups, type Groups, type AgentTask, type BackgroundTask, type HookStatus, type Nav, type PlanLimit, type Project, type UpdateInfo, type VoiceSettings } from "./api";
+import { refreshUsage as refreshUsageNow, autoCheckEnabled, backgroundTasks, checkUpdate, claudePlugins, getSettings, hookStatus, takeNav, taskList, toggleWidget, useDashboard, voiceContext, workspaceProjects, projectGroups, type Groups, type AgentTask, type BackgroundTask, type HookStatus, type Nav, type PlanLimit, type Project, type UpdateInfo, type VoiceSettings } from "./api";
 import { ChartIcon, CheckIcon, InboxIcon, ReportIcon, CompareIcon, PrIcon, ListIcon, FolderIcon, GraphIcon, HomeIcon, PulseIcon, RefreshIcon, SlidersIcon, SparkIcon, PlugIcon, PlusIcon, SpinIcon, TerminalIcon } from "./components/Icons";
 import { SessionsView } from "./views/SessionsView";
 import { ProjectsView } from "./views/ProjectsView";
@@ -177,6 +177,13 @@ export default function Dashboard() {
   const machine = useMachine();
   const five = data ? claudeFiveHour(data.limits) : null;
   const week = data ? claudeWeek(data.limits) : null;
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshError, setRefreshError] = useState("");
+  const refreshUsage = () => {
+    setRefreshing(true);
+    setRefreshError("");
+    refreshUsageNow().then(reload).catch((e) => setRefreshError(String(e))).finally(() => setRefreshing(false));
+  };
 
   const navigate = (target: string) => {
     setMenu(false);
@@ -245,6 +252,9 @@ export default function Dashboard() {
             <span className="sh-stat sh-hide-s">
               <Meter label="Claude 5h" value={Math.round(five.used_percent)} tone="claude" estimate={five.estimate} title={usageTitle(five)} />
               {week && <Meter label="Week" value={Math.round(week.used_percent)} tone="claude" estimate={week.estimate} title={usageTitle(week)} />}
+              <button type="button" className="sh-refresh" onClick={refreshUsage} disabled={refreshing} aria-label="Refresh Claude usage now" title={refreshError || "Ask Claude Code for the real usage now"}>
+                {refreshing ? <SpinIcon size={13} /> : <RefreshIcon size={13} />}
+              </button>
             </span>
           )}
         </div>

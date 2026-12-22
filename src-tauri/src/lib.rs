@@ -511,6 +511,20 @@ fn on_alert(app: &AppHandle, alert: &events::Alert) {
 
 const USAGE_EVERY: Duration = Duration::from_secs(15 * 60);
 
+fn probe_usage(state: &AppState) -> Result<(), String> {
+    let text = actions::claude_usage(Duration::from_secs(40))?;
+    let at = Timestamp::now();
+    let found = limits::claude_usage(&text, at);
+    if found.is_empty() {
+        return Err("Claude Code's usage answer wasn't in a form Jharoka understands.".into());
+    }
+    if let Err(e) = write_atomic(&state.claude_usage_path, &limits::usage_snapshot(&text, at)) {
+        eprintln!("[agentpulse] couldn't remember the Claude usage reading: {e}");
+    }
+    *state.claude_probe.lock().map_err(|e| e.to_string())? = found;
+    Ok(())
+}
+
 fn spawn_usage_probe(app: AppHandle) {
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(2));
@@ -518,26 +532,27 @@ fn spawn_usage_probe(app: AppHandle) {
             let state = app.state::<AppState>();
             let wanted = state.settings.lock().map(|s| !s.limits.claude_probe_off).unwrap_or(false);
             if wanted && actions::claude_available() {
-                match actions::claude_usage(Duration::from_secs(40)) {
-                    Ok(text) => {
-                        let at = Timestamp::now();
-                        let found = limits::claude_usage(&text, at);
-                        if !found.is_empty() {
-                            if let Err(e) = write_atomic(&state.claude_usage_path, &limits::usage_snapshot(&text, at)) {
-                                eprintln!("[agentpulse] couldn't remember the Claude usage reading: {e}");
-                            }
-                            if let Ok(mut slot) = state.claude_probe.lock() {
-                                *slot = found;
-                            }
-                        }
-                    }
-                    Err(e) => eprintln!("[agentpulse] Claude usage check skipped: {e}"),
+                if let Err(e) = probe_usage(&state) {
+                    eprintln!("[agentpulse] Claude usage check skipped: {e}");
                 }
             }
             state.claude_probe_tried.store(true, std::sync::atomic::Ordering::Relaxed);
             std::thread::sleep(USAGE_EVERY);
         }
     });
+}
+
+#[tauri::command]
+async fn refresh_usage(app: AppHandle) -> Result<(), String> {
+    blocking(app, |state| {
+        if !actions::claude_available() {
+            return Err("Couldn't find the `claude` command.".into());
+        }
+        let result = probe_usage(state);
+        state.claude_probe_tried.store(true, std::sync::atomic::Ordering::Relaxed);
+        result
+    })
+    .await
 }
 
 /// Every 30 s: AgentPulse's own alerts. Nothing is evaluated during quiet hours, so a budget or
@@ -1392,6 +1407,14 @@ fn workspace_forget_folder(state: TauriState<'_, AppState>, name: String) -> Res
     folders::save(&state.folders_path, &next)?;
     *list = next;
     Ok(())
+}
+
+#[tauri::command]
+async fn agent_setup(app: AppHandle, agent: String) -> Result<(), String> {
+    if agent != "copilot" {
+        return Err("Only the GitHub Copilot setup can be opened from here.".into());
+    }
+    blocking(app, |_| actions::open_copilot_setup()).await
 }
 
 #[tauri::command]
@@ -2617,6 +2640,8 @@ pub fn run() {
             task_stop,
             task_dismiss,
             system_stats,
+            refresh_usage,
+            agent_setup,
             task_worktree_accept,
             task_worktree_discard,
             voice_status,

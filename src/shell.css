@@ -1024,3 +1024,22 @@ html, body, #root { height: 100%; overflow: hidden; }
 .sh-meter.sh-meter-claude i { background: var(--claude, #e8875b); }
 .sh-meter.sh-meter-warn i { background: var(--sh-need); }
 .sh-meter.sh-meter-high i { background: var(--sh-danger); }
+.ck-meta-bright { display: inline-flex; align-items: center; gap: 12px; color: var(--sh-t1); }
+.ck-ctx { display: inline-flex; align-items: center; gap: 8px; color: var(--sh-t1); font-weight: 600; white-space: nowrap; }
+.ck-ctx-bar { display: inline-block; width: 54px; height: 6px; overflow: hidden; border-radius: 3px; background: var(--sh-hair2); }
+.ck-ctx-bar i { display: block; height: 100%; border-radius: 3px; background: var(--sh-accent); }
+.ck-ctx.sh-lvl-warn { color: var(--sh-need); }
+.ck-ctx.sh-lvl-warn i { background: var(--sh-need); }
+.ck-ctx.sh-lvl-high { color: var(--sh-danger); }
+.ck-ctx.sh-lvl-high i { background: var(--sh-danger); }
+.ck-strip-ctx { display: inline-flex; align-items: center; gap: 12px; color: var(--sh-t2); }
+.ck-usage .orbit-track { height: 5px; border-radius: 3px; }
+.ck-usage .orbit-track i { height: 5px; border-radius: 3px; background: var(--claude, #e8875b); }
+.files-chev { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 14px; color: var(--sh-t3, var(--muted)); transform: rotate(-90deg); transition: transform 0.12s; }
+.files-chev-open { transform: none; }
+.files-sub { margin: 0; padding: 0; list-style: none; }
+.files-loading { margin: 2px 0 2px 34px; font-size: 12px; }
+.sh-refresh { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; margin-left: 4px; border: 0; border-radius: 6px; background: transparent; color: var(--sh-t2); cursor: pointer; }
+.sh-refresh:hover:not(:disabled) { background: var(--sh-hover); color: var(--sh-t1); }
+.sh-refresh:focus-visible { outline: 2px solid var(--sh-accent); outline-offset: 1px; }
+.sh-refresh:disabled { cursor: default; }

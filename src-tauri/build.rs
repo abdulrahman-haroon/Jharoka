@@ -34,6 +34,8 @@ fn main() {
         "session_images",
         "task_worktree_accept",
         "system_stats",
+        "refresh_usage",
+        "agent_setup",
         "task_worktree_discard",
         "read_agent_thread",
         "last_reply",

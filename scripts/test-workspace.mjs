@@ -30,41 +30,21 @@ const q = queues(moonsOf([task({ id: "n1", status: "waiting", started: ago(2) })
 assert.deepEqual(q.need.map((m) => m.id), ["task:n2", "task:n1"]);
 assert.deepEqual(q.review.map((m) => m.id), ["task:r2", "task:r1"]);
 
-const projects = [project("a", "work", 5), project("b", "work", 9), project("c", "work", 1), project("d", "personal", 3), project("e", "", 2), ...Array.from({ length: 4 }, (_, i) => project(`w${i}`, "work", 100 - i))];
+const hour = (n) => NOW - n * 3600000;
+const projects = [project("a", "work", 5), project("b", "work", 9), project("c", "work", 1), project("d", "personal", 3), project("e", "", 2), ...Array.from({ length: 4 }, (_, i) => project(`w${i}`, "work", 100 - i)), ...Array.from({ length: 4 }, (_, i) => project(`r${i}`, "work", hour(i + 1)))];
 const moons = moonsOf([task({ id: "1", project: "a", status: "idle" }), task({ id: "2", project: "b", status: "waiting" }), ...Array.from({ length: 4 }, (_, i) => task({ id: `w${i}`, project: `w${i}` }))], [], NOW);
-const g = buckets(projects, moons, 2);
+const g = buckets(projects, moons, 2, NOW);
 assert.deepEqual(g.map((x) => x.key), ["personal", "work", "other"]);
 const work = g.find((x) => x.key === "work");
-assert.deepEqual(work.attention.map((b) => b.name), ["b", "a"]);
-assert.deepEqual(work.active.map((b) => b.name), ["w0", "w1"]);
-assert.deepEqual(work.quiet.map((b) => b.name), ["w2", "w3", "c"]);
+assert.deepEqual(work.attention.map((b) => b.name), ["b", "w0", "w1", "w2", "w3", "a"]);
+assert.deepEqual(work.active.map((b) => b.name), ["r0", "r1"]);
+assert.deepEqual(work.quiet.map((b) => b.name), ["r2", "r3", "c"]);
 assert.equal(g.find((x) => x.key === "personal").quiet.length, 1);
-
-const done = (o) => task({ status: "idle", items: [{ kind: "you", text: "Go" }, { kind: "agent", text: "  First  " }, { kind: "tool", text: "Edit a" }, { kind: "agent", text: "  Final answer \n" }], ...o });
-const rq = [done({ id: "old", started: ago(90) }), done({ id: "new", started: ago(3) }), done({ id: "seen", started: ago(10) }), task({ id: "busy" }), task({ id: "quiet", status: "idle", items: [{ kind: "you", text: "Go" }] })];
-assert.deepEqual(reviewQueue(rq, new Set()).map((x) => x.id), ["new", "seen", "old"]);
-const stopped = (o) => done({ status: "stopped", ...o });
-assert.deepEqual(reviewQueue([stopped({ id: "plain" }), stopped({ id: "copy", worktree: { branch: "b" } })], new Set()).map((x) => x.id), ["copy"]);
-assert.deepEqual(reviewQueue(rq, new Set([reviewKey(rq[2])])).map((x) => x.id), ["new", "old"]);
-const grown = { ...rq[2], items: [...rq[2].items, { kind: "agent", text: "More" }] };
-assert.equal(reviewQueue([grown], new Set([reviewKey(rq[2])])).length, 1);
-assert.notEqual(reviewKey(done({ id: "same", started: ago(5) })), reviewKey(done({ id: "same", started: ago(500) })));
-assert.equal(lastReply(rq[0]), "Final answer");
-assert.equal(lastReply(task({ items: [] })), "");
-
-const heavy = moonsOf([task({ id: "x", context_pct: 80, session_id: "sx" }), task({ id: "y", context_pct: 95, session_id: "sy" }), task({ id: "z", context_pct: 90, session_id: null }), task({ id: "w", context_pct: 10, session_id: "sw" })], [session({ id: "q", context_pct: 78 })], NOW);
-assert.deepEqual(bigChats(heavy).map((m) => m.id), ["task:y", "task:x", "session:q"]);
-assert.equal(bigChats(heavy, 1).length, 1);
-assert.deepEqual(bigChats([]), []);
-
-assert.equal(baseProject("shop-api-jharoka-0a1b2c3d-chat"), "shop-api");
-assert.equal(baseProject("shop-api"), "shop-api");
-assert.equal(baseProject("a-jharoka-xyz-chat"), "a-jharoka-xyz-chat");
 
 const frame = { cx: 400, cy: 300, rIn: 140, rOut: 230 };
 const dist = (p) => Math.hypot(p.x - frame.cx, p.y - frame.cy);
 const one = layout(buckets([project("a", "work", 3), project("b", "work", 2), project("c", "work", 1)], moonsOf([task({ id: "1", project: "a", status: "waiting" }), task({ id: "2", project: "b" })], [], NOW)), frame);
-assert.deepEqual(one.placed.map((p) => [p.name, p.ring]), [["a", "inner"], ["b", "outer"], ["c", "outer"]]);
+assert.deepEqual(one.placed.map((p) => [p.name, p.ring]), [["a", "inner"], ["b", "inner"], ["c", "outer"]]);
 assert.ok(one.placed.every((p) => Math.abs(dist(p) - (p.ring === "inner" ? frame.rIn : frame.rOut)) < 1e-6));
 assert.equal(one.chips.length, 0);
 

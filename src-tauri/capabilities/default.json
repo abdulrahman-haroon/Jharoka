@@ -40,6 +40,8 @@
     "allow-session-images",
     "allow-task-worktree-accept",
     "allow-system-stats",
+    "allow-refresh-usage",
+    "allow-agent-setup",
     "allow-task-worktree-discard",
     "allow-read-agent-thread",
     "allow-search-conversations",

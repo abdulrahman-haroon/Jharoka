@@ -9,8 +9,9 @@ import { ModelSelect } from "../components/cockpit/ModelSelect";
 import { PluginsModal } from "../components/PluginsModal";
 import { Composer } from "../components/cockpit/Composer";
 import { Inspector } from "../components/cockpit/Inspector";
-import { ContextWarning, CONTEXT_WARN_TOKENS, CONTEXT_WINDOW_TOKENS } from "../components/cockpit/ContextWarning";
+import { ContextWarning, CONTEXT_WINDOW_TOKENS } from "../components/cockpit/ContextWarning";
 import { SessionStrip } from "../components/cockpit/SessionStrip";
+import { ContextBadge } from "../components/cockpit/ContextBadge";
 import { SessionThread, TaskThread } from "../components/cockpit/Thread";
 import { busyText, claudeFiveHour, clock, isBusy, initials, limitLabel, sameProject, taskActivity, taskTitle, taskTone, type ProjectInfo, type Tone } from "../features/projects";
 import type { VoiceInfo } from "../features/voice";
@@ -146,7 +147,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
   }, [project]);
 
   const own = useMemo(() => tasks.filter((t) => sameProject(t.project, project)).slice().reverse(), [tasks, project]);
-  const taskSessions = new Set(own.map((t) => t.session_id).filter(Boolean));
+  const taskSessions = new Set(own.flatMap((t) => [t.session_id, t.resumed]).filter(Boolean));
   const liveElsewhere = (data?.sessions ?? []).filter((s) => sameProject(s.project, project) && isBusy(s) && !taskSessions.has(s.id));
   const liveIds = new Set(liveElsewhere.map((s) => s.id));
   const earlier = history.filter((s) => sameProject(s.project, project) && !taskSessions.has(s.id) && !liveIds.has(s.id)).slice(0, 40);
@@ -185,7 +186,8 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
   const runningElsewhere = sel.kind === "session" && !!liveSession && isBusy(liveSession);
   const sessionProvider = row?.provider ?? liveSession?.provider ?? null;
   const sessionTitle = row ? row.marks.name || row.title || row.last_prompt || "Conversation" : liveSession?.title || "Conversation";
-  const title = task ? taskTitle(task) : sel.kind === "session" ? sessionTitle : sel.kind === "new" ? "New task" : "";
+  const titleOf = (t: AgentTask) => (t.resumed ? history.find((r) => r.id === t.resumed) : undefined)?.marks.name || (t.resumed ? history.find((r) => r.id === t.resumed)?.title : "") || taskTitle(t);
+  const title = task ? titleOf(task) : sel.kind === "session" ? sessionTitle : sel.kind === "new" ? "New task" : "";
   useEffect(() => { onTitle(title); }, [title, onTitle]);
   useEffect(() => () => onTitle(""), [onTitle]);
 
@@ -333,7 +335,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
           {own.map((t) => (
             <button key={t.id} type="button" className={`ck-conv ${sel.kind === "task" && sel.id === t.id ? "ck-conv-on" : ""}`} aria-current={sel.kind === "task" && sel.id === t.id ? "true" : undefined} onClick={() => setSel({ kind: "task", id: t.id })}>
               <span className={`sh-dot sh-${taskTone(t.status)}`} aria-hidden="true" />
-              <span className="ck-conv-title">{taskTitle(t)}</span>
+              <span className="ck-conv-title">{titleOf(t)}</span>
               <span className="ck-conv-time">{since(t.started)}</span>
               <span className="ck-conv-meta">{t.agent === "copilot" ? "Copilot" : "Claude"} · {taskActivity(t)}</span>
             </button>
@@ -368,8 +370,9 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
           {sel.kind === "session" && runningElsewhere && liveSession && <span className="ck-state ck-state-work sh-s"><span className="sh-dot sh-work" aria-hidden="true" />{liveSession.state === "needs_you" ? "Waiting for you" : liveSession.state === "working" ? "Working" : "Agents working"} in {where(liveSession.entrypoint)} · live view</span>}
           {row && !runningElsewhere && <span className="ck-state sh-s sh-t3">Read only{resumable ? " · reply to continue it" : ""}</span>}
           <span className="sh-grow" />
-          {task && <span className={`sh-s ck-meta ${task.context_tokens >= CONTEXT_WARN_TOKENS ? "ck-meta-warn" : "sh-t3"}`}>{modelName(task.model)}{task.context_pct != null ? ` · ${task.context_pct}% used, ${100 - task.context_pct}% left` : ""} · {duration(Date.now() - Date.parse(task.started))}</span>}
-          {sel.kind === "session" && sessionProvider && <span className="sh-s sh-t3 ck-meta">{providerName(sessionProvider)}{(row?.model ?? liveSession?.model) ? ` · ${modelName(row?.model ?? liveSession?.model ?? "")}` : ""}{liveSession?.context_pct != null ? ` · ${liveSession.context_pct}% context` : ""}</span>}
+          {task && <span className="sh-s ck-meta ck-meta-bright">{modelName(task.model)}{task.context_pct != null && <ContextBadge pct={task.context_pct} />}{(task.status === "working" || task.status === "waiting") && <span>{duration(Date.now() - Date.parse(task.started))}</span>}</span>}
+          {sel.kind === "session" && sessionProvider && <span className="sh-s sh-t3 ck-meta">{providerName(sessionProvider)}{(row?.model ?? liveSession?.model) ? ` · ${modelName(row?.model ?? liveSession?.model ?? "")}` : ""}</span>}
+          {sel.kind === "session" && sessionProvider && liveSession?.context_pct != null && <span className="sh-s ck-meta ck-meta-bright"><ContextBadge pct={liveSession.context_pct} /></span>}
           {task && !live && <button type="button" className="sh-btn sh-ghost" onClick={() => run(taskDismiss(task.id).then(() => setSel({ kind: "new" })))}>Dismiss</button>}
           <button type="button" className={`sh-icon-btn ck-insp-toggle ${inspector ? "ck-insp-toggle-on" : ""}`} onClick={toggleInspector} aria-pressed={inspector} aria-label={inspector ? "Hide inspector" : "Show inspector"} title={inspector ? "Hide inspector" : "Show inspector"}>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5" /><path d="M15 4v16" /></svg>

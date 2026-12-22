@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import {
-  connectHooks, disconnectHooks, getAutostart, getSettings, saveSettings, setAutostart,
-  type HookStatus, type Settings, type Source,
+  agentClis, agentSetup, connectHooks, disconnectHooks, getAutostart, getSettings, saveSettings, setAutostart,
+  type AgentCli, type HookStatus, type Settings, type Source,
 } from "../api";
 import { AlertIcon, CheckIcon } from "../components/Icons";
 import { PhoneCard } from "../components/PhoneCard";
@@ -51,6 +51,10 @@ type Props = { onGuide?: () => void; initialTab?: Tab; status: HookStatus | null
 
 export function SetupView({ onGuide, initialTab = "general", status, setStatus, recheck, sources }: Props) {
   const [tab, setTab] = useState<Tab>(initialTab);
+  const [clis, setClis] = useState<AgentCli[]>([]);
+  const [setupError, setSetupError] = useState("");
+  const loadClis = () => agentClis().then(setClis).catch(() => setClis([]));
+  useEffect(() => { void loadClis(); }, []);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -117,6 +121,25 @@ export function SetupView({ onGuide, initialTab = "general", status, setStatus, 
               </li>
             ))}
           </ul>
+          <h3 className="card-title">Start chats from Jharoka</h3>
+          <p className="muted">"Found" above only means the agent's session logs exist. To start a chat here, its command-line tool has to be installed and signed in too.</p>
+          <ul className="sources">
+            {clis.map((c) => (
+              <li key={c.id} className={c.installed ? "ok" : "missing"}>
+                <ProviderTag provider={c.id} />
+                <span className="source-main">
+                  <strong>{c.label}</strong>
+                  <span className="muted">
+                    {c.id === "codex" ? "Chats with Codex aren't supported yet. Its sessions still show on the Live board." : c.installed ? "Ready: pick it as the Agent when you start a new task." : c.id === "copilot" ? "Not set up. The button opens a terminal that runs `copilot`; follow it to install and sign in with your GitHub account (the same one VS Code uses), then press Check again." : "Not installed."}
+                  </span>
+                </span>
+                {c.id === "copilot" && !c.installed && <button type="button" className="ghost" onClick={() => { setSetupError(""); agentSetup("copilot").catch((e) => setSetupError(String(e))); }}>Set up Copilot</button>}
+                {c.id === "codex" ? <span className="pill pill-off">Not yet</span> : <span className={`pill ${c.installed ? "pill-ok" : "pill-off"}`}>{c.installed ? <><CheckIcon /> Ready</> : "Not ready"}</span>}
+              </li>
+            ))}
+          </ul>
+          <button type="button" className="ghost" onClick={() => void loadClis()}>Check again</button>
+          {setupError && <p className="reply-error" role="alert">{setupError}</p>}
         </section>
       )}
 

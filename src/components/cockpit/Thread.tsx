@@ -162,8 +162,28 @@ function YouBubble({ taskId, text, onOpen }: { taskId: string; text: string; onO
   );
 }
 
+function earlierItems(messages: ThreadMessage[], before: number): TaskItem[] {
+  const out: TaskItem[] = [];
+  for (const m of messages) {
+    if (!(Date.parse(m.at) < before)) continue;
+    if (m.role === "you") out.push({ kind: "you", text: m.text });
+    else {
+      if (m.text) out.push({ kind: "agent", text: m.text });
+      for (const step of m.steps) out.push({ kind: "tool", text: step });
+    }
+  }
+  return out.length ? [...out, { kind: "note", text: "Continued here" }] : out;
+}
+
 export function TaskThread({ t, onChange, onError }: { t: AgentTask; onChange: () => void; onError: (m: string) => void }) {
-  const list = blocks(t.items);
+  const [before, setBefore] = useState<TaskItem[]>([]);
+  useEffect(() => {
+    if (!t.resumed) { setBefore([]); return; }
+    let alive = true;
+    readSessionThread(t.resumed).then((r) => { if (alive) setBefore(earlierItems(r.messages, Date.parse(t.started))); }).catch(() => {});
+    return () => { alive = false; };
+  }, [t.resumed, t.started]);
+  const list = blocks([...before, ...t.items]);
   const lightbox = useLightbox();
   return (
     <Feed follow={`${t.items.length}:${t.pending.length}:${t.status}`}>

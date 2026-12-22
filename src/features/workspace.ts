@@ -94,16 +94,16 @@ export type GroupBucket = {
     quiet: Bucket[];
 };
 
-export function buckets(projects: Listed[], moons: Moon[], limit = 8): GroupBucket[] {
+export function buckets(projects: Listed[], moons: Moon[], limit = 8, now = Date.now()): GroupBucket[] {
   const groups = new Map<string, GroupBucket>();
-  const rank = (b: Bucket) => (b.moons.some((m) => m.lane === "need") ? 0 : 1);
+  const rank = (b: Bucket) => (b.moons.some((m) => m.lane === "need") ? 0 : b.moons.some((m) => m.lane === "work") ? 1 : 2);
   for (const p of projects) {
     const key = p.group || "other";
     const g = groups.get(key) ?? { key, attention: [], active: [], quiet: [] };
     const own = moons.filter((m) => same(m.project, p.name));
     const b: Bucket = { name: p.name, moons: own };
-    if (own.some((m) => m.lane === "need" || m.lane === "review")) g.attention.push(b);
-    else if (own.some((m) => m.lane === "work")) g.active.push(b);
+    if (own.some((m) => m.lane === "need" || m.lane === "work" || m.lane === "review")) g.attention.push(b);
+    else if (p.last > 0 && now - p.last < DAY_MS) g.active.push(b);
     else g.quiet.push(b);
     groups.set(key, g);
   }

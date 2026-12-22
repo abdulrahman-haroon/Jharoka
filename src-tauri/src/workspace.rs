@@ -126,6 +126,7 @@ pub struct Task {
     pub worktree: Option<crate::isolation::Worktree>,
     pub lean: bool,
     pub agent: &'static str,
+    pub resumed: Option<String>,
 }
 
 #[derive(Default, Debug, PartialEq)]
@@ -282,6 +283,7 @@ impl Task {
             worktree: None,
             lean: false,
             agent: "claude",
+            resumed: None,
         })
     }
 
@@ -479,7 +481,18 @@ impl Task {
             self.error = cap(v["result"].as_str().unwrap_or("Claude Code reported an error."), MAX_ERROR_CHARS);
         } else {
             self.status = Status::Idle;
+            self.note_silent_command();
         }
+    }
+
+    fn note_silent_command(&mut self) {
+        let Some(last) = self.items.last().filter(|i| i.kind == "you") else { return };
+        let command = last.text.split_whitespace().next().unwrap_or("");
+        if !command.starts_with('/') {
+            return;
+        }
+        let text = if command == "/compact" { "Compacted: earlier messages were summarized, so the next messages cost less." } else { "The command finished. It prints nothing." };
+        self.push("note", text.into());
     }
 
     fn resume_if_clear(&mut self) {
@@ -605,6 +618,7 @@ impl Tasks {
         let mut task = Task::new(id.clone(), project.to_string(), folder)?;
         task.effort = effort.unwrap_or("").to_string();
         task.lean = lean;
+        task.resumed = resume.map(|(id, _)| id.to_string());
         let first = task.add_user(prompt, images);
         let mut child = actions::spawn_claude_task(folder, resume, model, effort, lean, extra)?;
         let (Some(stdin), Some(stdout), Some(stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else {
@@ -1034,6 +1048,25 @@ mod tests {
         }
         assert_eq!(t.status, Status::Idle);
         assert!(t.items.iter().any(|i| i.kind == "agent" && i.text == "Creating it."));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_command_that_prints_nothing_still_says_it_finished() {
+        let dir = sandbox("silent-command");
+        let mut t = task(&dir);
+        t.add_user("/compact", &[]);
+        t.apply_line(r#"{"type":"result","subtype":"success","is_error":false,"result":"","session_id":"s1"}"#);
+        assert_eq!(t.status, Status::Idle);
+        assert!(t.items.last().is_some_and(|i| i.kind == "note" && i.text.starts_with("Compacted")));
+        let mut other = task(&dir);
+        other.add_user("/review", &[]);
+        other.apply_line(r#"{"type":"result","subtype":"success","is_error":false,"result":"","session_id":"s2"}"#);
+        assert!(other.items.last().is_some_and(|i| i.text.contains("prints nothing")));
+        let mut plain = task(&dir);
+        plain.add_user("hello", &[]);
+        plain.apply_line(r#"{"type":"result","subtype":"success","is_error":false,"result":"","session_id":"s3"}"#);
+        assert_eq!(plain.items.last().map(|i| i.kind), Some("you"));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

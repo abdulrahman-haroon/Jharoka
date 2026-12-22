@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 
 const PROTOCOL: u64 = 1;
 const METHOD_NOT_FOUND: i64 = -32601;
+const AUTH_REQUIRED: i64 = -32000;
 const MAX_TOOLS: usize = 400;
 const QUIET_UPDATES: [&str; 5] = ["user_message_chunk", "agent_thought_chunk", "usage_update", "session_info_update", "plan_removed"];
 
@@ -206,7 +207,13 @@ impl Bridge {
 
     fn finish_turn(&mut self, response: &Value, step: &mut Step) {
         self.flush_text(step);
-        let failed = response.get("error").map(|e| e["message"].as_str().unwrap_or("Copilot reported an error.").to_string());
+        let failed = response.get("error").map(|e| {
+            if e["code"].as_i64() == Some(AUTH_REQUIRED) {
+                "Copilot needs you to sign in. Open Settings, Agents and hooks, Start chats from Jharoka, and use Set up Copilot.".to_string()
+            } else {
+                e["message"].as_str().unwrap_or("Copilot reported an error.").chars().take(300).collect()
+            }
+        });
         let session = self.session.clone().unwrap_or_default();
         step.to_task.push(json!({ "type": "result", "subtype": if failed.is_some() { "error" } else { "success" }, "is_error": failed.is_some(), "result": failed.unwrap_or_default(), "session_id": session }).to_string());
     }
@@ -504,5 +511,15 @@ mod tests {
         let cmds = b.from_agent(&update(json!({ "sessionUpdate": "available_commands_update", "availableCommands": [{ "name": "context", "description": "x" }, { "name": "compact" }] })));
         let line = &parse(&cmds.to_task)[0];
         assert_eq!((line["subtype"].as_str(), line["slash_commands"].clone()), (Some("init"), json!(["context", "compact"])));
+    }
+
+    #[test]
+    fn a_missing_sign_in_is_explained_in_plain_words() {
+        let (mut b, _) = Bridge::new("/w");
+        b.from_agent(r#"{"jsonrpc":"2.0","id":0,"result":{}}"#);
+        let step = b.from_agent(r#"{"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"auth_required"}}"#);
+        let result = &parse(&step.to_task)[0];
+        assert_eq!(result["is_error"], true);
+        assert!(result["result"].as_str().unwrap().contains("sign in"));
     }
 }
