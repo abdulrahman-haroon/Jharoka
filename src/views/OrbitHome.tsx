@@ -312,7 +312,7 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
   const cx = w / 2;
   const cy = h / 2;
   const reach = Math.max(Math.min(w / 2 - 90, h / 2 - LABEL_ROOM), 120);
-  const orb = Math.round(Math.max(72, Math.min(150, reach * 0.4)));
+  const orb = Math.round(Math.max(60, Math.min(104, reach * 0.28)));
   const rIn = Math.max(reach * 0.62, orb / 2 + 64);
   const R = Math.max(rIn + 72, reach);
   const moons = useMemo(() => moonsOf(tasks, sessions, Date.now(), reviewed), [tasks, sessions, reviewed]);

@@ -2449,9 +2449,9 @@ fn show_main(app: &AppHandle) {
 const LENS_HALF_WIDTH: f32 = 13.0;
 const LENS_HALF_HEIGHT: f32 = 8.4;
 const LENS_STROKE: f32 = 2.6;
-const IRIS_RADIUS: f32 = 5.6;
-const IRIS_STROKE: f32 = 1.8;
-const CORE_RADIUS: f32 = 3.2;
+
+const BAR_RADIUS: f32 = 1.45;
+const STATUS_AT: (f32, f32) = (25.5, 25.5);
 
 fn lens_cover(x: f32, y: f32) -> f32 {
     let radius = (LENS_HALF_WIDTH.powi(2) + LENS_HALF_HEIGHT.powi(2)) / (2.0 * LENS_HALF_HEIGHT);
@@ -2460,31 +2460,43 @@ fn lens_cover(x: f32, y: f32) -> f32 {
     (inside + 0.5).clamp(0.0, 1.0) * (LENS_STROKE + 0.5 - inside).clamp(0.0, 1.0)
 }
 
+fn bar_cover(x: f32, y: f32) -> f32 {
+    const BARS: [(f32, f32, f32); 3] = [(12.6, 14.2, 17.8), (16.0, 12.4, 19.6), (19.4, 14.2, 17.8)];
+    BARS.iter()
+        .map(|&(bx, top, bottom)| {
+            let d = (x - bx).hypot(y - y.clamp(top, bottom));
+            (BAR_RADIUS + 0.5 - d).clamp(0.0, 1.0)
+        })
+        .fold(0.0, f32::max)
+}
+
+/// The app's own logo (a teal eye with three voice bars on a dark disc), so the tray matches the
+/// taskbar and the window. The status is only a small dot in the lower corner, never the logo's colour.
 fn tray_icon(light: [u8; 3], badge: bool) -> Image<'static> {
     const N: usize = 32;
     const BG: [f32; 3] = [11.0, 23.0, 23.0];
     const LINE: [f32; 3] = [94.0, 234.0, 212.0];
     const DOT: [f32; 3] = [52.0, 211.0, 153.0];
     const DOT_AT: (f32, f32) = (25.5, 6.5);
+    let status = light != QUIET;
     let mut px = Vec::with_capacity(N * N * 4);
     for y in 0..N {
         for x in 0..N {
             let (cx, cy) = (x as f32 + 0.5, y as f32 + 0.5);
             let d_centre = (cx - 16.0).hypot(cy - 16.0);
             let disc = (16.0 - d_centre).clamp(0.0, 1.0);
-            let lens = lens_cover(cx, cy);
-            let iris = (IRIS_STROKE / 2.0 + 0.5 - (d_centre - IRIS_RADIUS).abs()).clamp(0.0, 1.0) * (1.0 - lens);
-            let core = (CORE_RADIUS + 0.5 - d_centre).clamp(0.0, 1.0);
+            let ink = lens_cover(cx, cy).max(bar_cover(cx, cy));
             let d = (cx - DOT_AT.0).hypot(cy - DOT_AT.1);
             let (dot, gap) = if badge { ((5.5 - d).clamp(0.0, 1.0), (7.5 - d).clamp(0.0, 1.0)) } else { (0.0, 0.0) };
+            let ds = (cx - STATUS_AT.0).hypot(cy - STATUS_AT.1);
+            let (lamp, cut) = if status { ((4.6 - ds).clamp(0.0, 1.0), (6.4 - ds).clamp(0.0, 1.0)) } else { (0.0, 0.0) };
             let c = |i: usize| {
-                let mut v = BG[i];
-                v = v * (1.0 - lens) + LINE[i] * lens;
-                v = v * (1.0 - iris) + LINE[i] * iris;
-                v = v * (1.0 - core) + light[i] as f32 * core;
+                let mut v = BG[i] * (1.0 - ink) + LINE[i] * ink;
+                v = v * (1.0 - lamp) + light[i] as f32 * lamp;
                 (v * (1.0 - dot) + DOT[i] * dot) as u8
             };
-            px.extend_from_slice(&[c(0), c(1), c(2), ((disc * (1.0 - gap)).max(dot) * 255.0) as u8]);
+            let alpha = (disc * (1.0 - gap.max(cut * (1.0 - lamp)))).max(dot).max(lamp);
+            px.extend_from_slice(&[c(0), c(1), c(2), (alpha * 255.0) as u8]);
         }
     }
     Image::new_owned(px, N as u32, N as u32)
@@ -3005,22 +3017,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tray_icon_is_a_round_lens_with_the_status_as_its_pupil() {
-        let px = tray_icon(WORKING, false).rgba().to_vec();
+    fn tray_icon_is_the_app_logo_a_round_lens_with_three_bars() {
+        let px = tray_icon(QUIET, false).rgba().to_vec();
         let at = |x: usize, y: usize| &px[(y * 32 + x) * 4..(y * 32 + x) * 4 + 4];
+        let teal = |p: &[u8]| (p[0] as i32 - 94).abs() < 12 && (p[1] as i32 - 234).abs() < 12 && (p[2] as i32 - 212).abs() < 12;
         assert_eq!(at(0, 0)[3], 0);
         assert_eq!(at(16, 2)[3], 255);
-        assert_eq!(&at(16, 16)[..3], &WORKING);
-        let line = (0..32).flat_map(|y| (0..32).map(move |x| (x, y))).filter(|&(x, y)| matches!(at(x, y), [r, g, b, 255] if (*r as i32 - 94).abs() < 12 && (*g as i32 - 234).abs() < 12 && (*b as i32 - 212).abs() < 12)).count();
-        assert!(line > 40, "the lens and iris are drawn: {line}");
-        assert_eq!(&at(25, 6)[..3], &[11, 23, 23]);
+        assert!(teal(at(16, 16)), "the middle bar is teal");
+        assert!(teal(at(13, 16)) || teal(at(12, 16)), "a side bar is teal");
+        assert!(!teal(at(8, 16)), "between the bar and the lens is dark");
+        let line = (0..32).flat_map(|y| (0..32).map(move |x| (x, y))).filter(|&(x, y)| teal(at(x, y)) && at(x, y)[3] == 255).count();
+        assert!(line > 60, "the lens and bars are drawn: {line}");
+        assert_eq!(&at(25, 25)[..3], &[11, 23, 23]);
     }
 
     #[test]
-    fn each_status_colours_only_the_core() {
-        for light in [QUIET, WORKING, NEEDS_YOU] {
+    fn each_status_is_only_a_lamp_in_the_lower_corner() {
+        let quiet = tray_icon(QUIET, false).rgba().to_vec();
+        for light in [WORKING, NEEDS_YOU] {
             let px = tray_icon(light, false).rgba().to_vec();
-            assert_eq!(&px[(16 * 32 + 16) * 4..(16 * 32 + 16) * 4 + 3], &light);
+            assert_eq!(&px[(25 * 32 + 25) * 4..(25 * 32 + 25) * 4 + 3], &light);
+            assert_eq!(&px[(16 * 32 + 16) * 4..(16 * 32 + 16) * 4 + 4], &quiet[(16 * 32 + 16) * 4..(16 * 32 + 16) * 4 + 4], "the logo itself never changes");
         }
         assert_ne!(tray_icon(QUIET, false).rgba(), tray_icon(NEEDS_YOU, false).rgba());
     }
@@ -3031,7 +3048,6 @@ mod tests {
         let at = |x: usize, y: usize| &px[(y * 32 + x) * 4..(y * 32 + x) * 4 + 4];
         assert_eq!(at(25, 6), &[0x34, 0xd3, 0x99, 255]);
         assert_eq!(at(19, 6)[3], 0);
-        assert_eq!(&at(16, 16)[..3], &QUIET);
     }
 
     #[test]
