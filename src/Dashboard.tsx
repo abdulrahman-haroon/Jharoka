@@ -3,7 +3,7 @@ import { gigabytes, useMachine } from "./features/machine";
 import { GROUPS, PAGES, type PageId } from "./features/pages";
 import { useShortcuts } from "./features/useShortcuts";
 import { refreshUsage as refreshUsageNow, autoCheckEnabled, backgroundTasks, appVersion, checkUpdate, claudePlugins, getSettings, hookStatus, takeNav, taskList, toggleWidget, useDashboard, voiceContext, workspaceProjects, projectGroups, type Groups, type AgentTask, type BackgroundTask, type HookStatus, type Nav, type PlanLimit, type Project, type UpdateInfo, type VoiceSettings } from "./api";
-import { HomeIcon, RefreshIcon, PlugIcon, SpinIcon } from "./components/Icons";
+import { HomeIcon, InfoIcon, RefreshIcon, PlugIcon, SpinIcon } from "./components/Icons";
 import { SessionsView } from "./views/SessionsView";
 import { ProjectsView } from "./views/ProjectsView";
 import { GraphView } from "./views/GraphView";
@@ -255,7 +255,6 @@ export default function Dashboard() {
           <span className="sh-hide-s">{micChip.text}</span>
         </button>
         {update?.available && <button type="button" className="sh-chip sh-chip-update" onClick={() => navigate("updates")} title={`Version ${update.available} is ready. Open Updates to install it`}>Update to {update.available}</button>}
-        {version && <button type="button" className="sh-chip sh-ver" onClick={() => navigate("updates")} title="Check for updates" aria-label={`Version ${version}. Open Updates`}>v{version}</button>}
       </header>
       <div className="sh-slot"><SetupBar setup={setup} onOpen={setWizard} /></div>
 
@@ -274,8 +273,6 @@ export default function Dashboard() {
           onChat={(project, session) => openCockpit(project, { session })}
           onAdd={() => setAdding("add")}
           onChange={loadAgentTasks}
-          version={version}
-          updateTo={update?.available ?? null}
           shortcuts={shortcuts.list.flatMap((id) => PAGES.filter((p) => p.id === id))}
           onGo={(id) => navigate(id as PageId)}
         />
@@ -346,6 +343,15 @@ export default function Dashboard() {
         </main>
       )}
 
+      <footer className="sh-foot">
+        {version && (
+          <button type="button" className={`sh-foot-ver ${update?.available ? "sh-foot-new" : ""}`} onClick={() => navigate("updates")} title={update?.available ? `Version ${update.available} is ready` : "Updates"} aria-label={`Version ${version}. Open Updates`}>
+            <InfoIcon size={13} />
+            <span>v{version}</span>
+            {update?.available && <span className="sh-foot-note">Update ready</span>}
+          </button>
+        )}
+      </footer>
       <NavDrawer
         open={menu}
         onClose={() => setMenu(false)}

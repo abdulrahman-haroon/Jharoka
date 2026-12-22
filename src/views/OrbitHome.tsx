@@ -32,8 +32,6 @@ type Props = {
   onChat: (project: string, session: string) => void;
   onAdd: () => void;
   onChange: () => void;
-  version: string;
-  updateTo: string | null;
   shortcuts: { id: string; label: string; subtitle: string; icon: ReactNode }[];
   onGo: (id: string) => void;
 };
@@ -185,20 +183,31 @@ function activity(tasks: AgentTask[], sessions: Session[]): Event[] {
   return out.filter((e) => Number.isFinite(e.at)).sort((a, b) => b.at - a.at).slice(0, 14);
 }
 
-function Sparkline({ values }: { values: number[] }) {
+function CostBars({ days }: { days: { date: string; cost: number }[] }) {
+  if (days.length < 2) return null;
   const w = 256;
-  const h = 32;
-  if (values.length < 2) return null;
-  const max = Math.max(...values, 0.0001);
-  const points = values.map((v, i) => `${((i / (values.length - 1)) * w).toFixed(1)},${(h - 3 - (v / max) * (h - 6)).toFixed(1)}`).join(" ");
+  const h = 56;
+  const gap = 4;
+  const bw = (w - gap * (days.length - 1)) / days.length;
+  const max = Math.max(...days.map((d) => d.cost), 0.0001);
+  const earlier = days.slice(0, -1);
+  const avg = earlier.reduce((s, d) => s + d.cost, 0) / earlier.length;
+  const avgY = h - 2 - (avg / max) * (h - 8);
   return (
-    <svg className="orbit-spark" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" role="img" aria-label={`Cost over the last ${values.length} days`}>
-      <polyline points={points} />
-    </svg>
+    <figure className="cost-chart">
+      <svg viewBox={`0 0 ${w} ${h}`} role="img" aria-label={`Cost per day over the last ${days.length} days; the dashed line is the average of the earlier days, ${money(avg)}`}>
+        <line x1="0" x2={w} y1={avgY} y2={avgY} className="cost-avg" />
+        {days.map((d, i) => {
+          const bh = Math.max(2, (d.cost / max) * (h - 8));
+          return <rect key={d.date} x={i * (bw + gap)} y={h - 2 - bh} width={bw} height={bh} rx="2" className={i === days.length - 1 ? "cost-now" : "cost-bar"}><title>{`${d.date}: ${money(d.cost)}`}</title></rect>;
+        })}
+      </svg>
+      <figcaption className="sh-s sh-t3"><span>{days.length} days</span><span>avg {money(avg)} a day</span></figcaption>
+    </figure>
   );
 }
 
-export function OrbitHome({ data, tasks, projects: everyProject, groups, group, onGroup, voice, onProject, onTask, onChat, onAdd, onChange, version, updateTo, shortcuts, onGo }: Props) {
+export function OrbitHome({ data, tasks, projects: everyProject, groups, group, onGroup, voice, onProject, onTask, onChat, onAdd, onChange, shortcuts, onGo }: Props) {
   const projects = group ? everyProject.filter((p) => p.group === group) : everyProject;
   const [fieldRef, size] = useSize<HTMLDivElement>();
   const zoom = useZoom(fieldRef, size);
@@ -377,17 +386,11 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
           ))}
         </section>
         <div className="sh-grow" />
-        {version && (
-          <button type="button" className={`orbit-ver ${updateTo ? "orbit-ver-new" : ""}`} onClick={() => onGo("updates")} title="Open Updates">
-            <span>{updateTo ? `Update to ${updateTo} available` : `Version ${version}`}</span>
-            <span className="orbit-ver-act">{updateTo ? "Install" : "Check for updates"}</span>
-          </button>
-        )}
         {data && (
           <section className="orbit-today" aria-labelledby="orbit-today">
             <h2 id="orbit-today" className="sh-cap">Today</h2>
             <div className="orbit-money"><span>{money(data.today_cost)}</span><span className="sh-s sh-t3">at API prices</span></div>
-            <Sparkline values={data.daily.slice(-14).map((d) => d.cost)} />
+            <CostBars days={data.daily.slice(-14)} />
             <div className="sh-s sh-t3">{data.today_requests} requests · {data.today_sessions} sessions · {tokens(data.today_tokens)} tokens</div>
           </section>
         )}

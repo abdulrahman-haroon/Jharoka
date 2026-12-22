@@ -50,7 +50,7 @@
 
 .shell {
   display: grid;
-  grid-template-rows: 40px auto minmax(0, 1fr);
+  grid-template-rows: 40px auto minmax(0, 1fr) 24px;
   height: 100vh;
   overflow: hidden;
   background: var(--sh-bg);
@@ -226,8 +226,6 @@ select.sh-input { padding-right: 6px; }
 .orbit-today { padding-top: 16px; border-top: 1px solid var(--sh-hair); }
 .orbit-money { display: flex; align-items: baseline; gap: 8px; margin-top: 8px; }
 .orbit-money > span:first-child { font-size: 16px; line-height: 24px; font-weight: 600; }
-.orbit-spark { display: block; width: 100%; height: 32px; margin: 8px 0 4px; overflow: visible; }
-.orbit-spark polyline { fill: none; stroke: var(--sh-accent); stroke-width: 1.25; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
 
 .orbit-stage { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: radial-gradient(520px 420px at 50% 42%, color-mix(in srgb, var(--sh-accent) 6%, transparent), transparent 70%); }
 .orbit-field { position: relative; flex: 1; min-height: 0; }
@@ -1135,10 +1133,17 @@ html, body, #root { height: 100%; overflow: hidden; }
 .ck-rail-top .ck-rail-find { margin: 0; }
 .ck-rail-top .ck-pj-add { width: auto; }
 .sh-chip-update { padding: 0 10px; background: var(--sh-accent); color: #04110e; font-weight: 600; cursor: pointer; }
-.sh-ver { color: var(--sh-t3); cursor: pointer; font-variant-numeric: tabular-nums; }
-.sh-ver:hover { color: var(--sh-t1); background: var(--sh-hover); }
 
-.orbit-ver { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; margin: 0 0 12px; padding: 8px 10px; border: 1px solid var(--sh-hair2); border-radius: 8px; background: transparent; color: var(--sh-t3); font: 400 12px/16px var(--sh-font); text-align: left; cursor: pointer; }
-.orbit-ver:hover { background: var(--sh-raise); color: var(--sh-t1); }
-.orbit-ver-act { color: var(--sh-accent); font-weight: 600; white-space: nowrap; }
-.orbit-ver-new { border-color: var(--sh-accent); background: var(--sh-accent-soft); color: var(--sh-t1); }
+
+.cost-chart { margin: 12px 0 0; }
+.cost-chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.cost-bar { fill: var(--sh-hair2); }
+.cost-now { fill: var(--sh-accent); }
+.cost-avg { stroke: var(--sh-t3); stroke-width: 1; stroke-dasharray: 3 3; opacity: 0.55; vector-effect: non-scaling-stroke; }
+.cost-chart figcaption { display: flex; justify-content: space-between; margin-top: 6px; }
+.cost-chart + .sh-s { margin-top: 8px; }
+.sh-foot { display: flex; align-items: center; min-width: 0; padding: 0 8px; border-top: 1px solid var(--sh-hair); background: var(--sh-bg); }
+.sh-foot-ver { display: inline-flex; align-items: center; gap: 6px; height: 20px; padding: 0 6px; border: 0; border-radius: 5px; background: transparent; color: var(--sh-t3); font: 400 12px/16px var(--sh-font); cursor: pointer; font-variant-numeric: tabular-nums; }
+.sh-foot-ver:hover { background: var(--sh-raise); color: var(--sh-t1); }
+.sh-foot-note { color: var(--sh-accent); font-weight: 600; }
+.sh-foot-new svg { color: var(--sh-accent); }
