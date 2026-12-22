@@ -17,3 +17,7 @@ export function imagesFor(key: string, body: string): SentImage[] {
   const wanted = body.trim();
   return (store.get(key) ?? []).find((e) => e.text === wanted)?.images ?? [];
 }
+
+// VS Code chats paste `[Pasted Image](file:///path/to/image.png)` into the text; the picture itself is shown, the path is noise.
+const PASTED = /\[Pasted Image\]\(file:\/\/[^)]*\)\s*/gi;
+export const withoutPastedPaths = (text: string) => text.replace(PASTED, "").trim();

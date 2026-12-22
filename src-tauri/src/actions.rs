@@ -82,6 +82,11 @@ pub fn is_uuid(id: &str) -> bool {
         && id.chars().enumerate().all(|(i, c)| if [8, 13, 18, 23].contains(&i) { c == '-' } else { c.is_ascii_hexdigit() })
 }
 
+/// Copilot model ids as it names them (`gpt-6-luna`, `auto`); nothing flag-like.
+pub fn valid_copilot_model(m: &str) -> bool {
+    !m.starts_with('-') && !m.is_empty() && m.len() <= 64 && m.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_'))
+}
+
 /// Model ids like "claude-opus-5-5"; rejects placeholders like "<synthetic>" and anything flag-like.
 fn valid_model(m: &str) -> bool {
     m.starts_with("claude-") && m.len() <= 64 && m.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_'))
@@ -119,13 +124,17 @@ pub fn open_copilot_setup() -> Result<(), String> {
     flags(&mut cmd, CREATE_NEW_CONSOLE).spawn().map(|_| ()).map_err(|e| format!("Couldn't open a terminal: {e}"))
 }
 
-pub fn spawn_copilot_acp(dir: &Path) -> Result<Child, String> {
+pub fn spawn_copilot_acp(dir: &Path, model: Option<&str>) -> Result<Child, String> {
     if !dir.is_dir() {
         return Err("This project's folder no longer exists.".into());
     }
     let exe = agent_exe("copilot").ok_or("The GitHub Copilot command-line tool isn't installed.")?;
     let mut cmd = command(&exe);
-    cmd.args(["--acp", "--stdio"]).env("JHAROKA_TASK", "1").current_dir(dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.args(["--acp", "--stdio"]);
+    if let Some(m) = model.filter(|m| valid_copilot_model(m)) {
+        cmd.args(["--model", m]);
+    }
+    cmd.env("JHAROKA_TASK", "1").current_dir(dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     flags(&mut cmd, CREATE_NO_WINDOW).spawn().map_err(|e| format!("Couldn't start Copilot: {e}"))
 }
 
@@ -134,8 +143,24 @@ pub fn claude_available() -> bool {
 }
 
 fn claude_exe() -> Result<PathBuf, String> {
-    let names: &[&str] = if cfg!(windows) { &["claude.exe", "claude.cmd"] } else { &["claude"] };
-    find_on_path(names).ok_or_else(|| "Couldn't find the `claude` command on PATH.".into())
+    agent_exe("claude").ok_or_else(|| "Couldn't find the `claude` command on PATH.".into())
+}
+
+/// PATH first, then where the agents' installers put them. An app started from the Start menu,
+/// at login or from an old terminal keeps the PATH of that moment, which may predate the install.
+fn find_agent(names: &[&str]) -> Option<PathBuf> {
+    if let Some(p) = find_on_path(names) {
+        return Some(p);
+    }
+    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from);
+    let mut dirs: Vec<PathBuf> = home.iter().flat_map(|h| [h.join(".local").join("bin"), h.join(".claude").join("local")]).collect();
+    if let Some(a) = std::env::var_os("APPDATA") {
+        dirs.push(Path::new(&a).join("npm"));
+    }
+    if let Some(l) = std::env::var_os("LOCALAPPDATA") {
+        dirs.push(Path::new(&l).join("Programs").join("Microsoft VS Code").join("bin").join("copilot-shim"));
+    }
+    dirs.iter().flat_map(|d| names.iter().map(move |n| d.join(n))).find(|p| p.is_file())
 }
 
 fn existing_dir(cwd: &str) -> Result<&Path, String> {
@@ -1109,7 +1134,7 @@ fn agent_exe(agent: &str) -> Option<PathBuf> {
         ("copilot", false) => &["copilot"],
         _ => return None,
     };
-    find_on_path(names)
+    find_agent(names)
 }
 
 /// Which agents' command-line tools can be started from here. Copilot's is only counted when it
@@ -1565,6 +1590,12 @@ pub fn start_reply(replies: &Replies, id: &str, cwd: &str, model: Option<&str>, 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn copilot_model_names_cannot_look_like_flags() {
+        assert!(valid_copilot_model("fusion") && valid_copilot_model("gpt-6.1-sol"));
+        assert!(!valid_copilot_model("") && !valid_copilot_model("--allow-all-tools") && !valid_copilot_model("a b"));
+    }
+
     use super::task_args;
 
     #[test]

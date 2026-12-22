@@ -677,7 +677,7 @@ impl Tasks {
         self.run(id, task, child, writer, BufReader::new(stdout).lines().map_while(Result::ok), stderr, &first, on_ask)
     }
 
-    pub fn start_copilot(&self, project: &str, folder: &Path, resume: Option<&str>, prompt: &str, images: &[Image], on_ask: OnAsk) -> Result<String, String> {
+    pub fn start_copilot(&self, project: &str, folder: &Path, resume: Option<&str>, prompt: &str, model: Option<&str>, images: &[Image], on_ask: OnAsk) -> Result<String, String> {
         let prompt = prompt.trim();
         if prompt.is_empty() {
             return Err("The task must be between 1 and 20,000 characters.".into());
@@ -691,7 +691,7 @@ impl Tasks {
         if !images.is_empty() {
             task.push("note", "Pictures and files are not sent to Copilot yet, only the text.".into());
         }
-        let mut child = actions::spawn_copilot_acp(folder)?;
+        let mut child = actions::spawn_copilot_acp(folder, model)?;
         let (Some(stdin), Some(stdout), Some(stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else {
             let _ = child.kill();
             return Err("Couldn't connect to Copilot.".into());

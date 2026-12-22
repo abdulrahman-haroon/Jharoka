@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { readAgentThread, readSessionThread, sessionImages, taskAllowAll, taskAnswer, taskDecide, type AgentTask, type Provider, type ThreadMessage, type Question, type TaskItem, type TaskRequest } from "../../api";
 import { providerName } from "../Agents";
 import { Markdown } from "../../features/Markdown";
-import { imagesFor, splitAttached } from "../../features/sentImages";
+import { imagesFor, splitAttached, withoutPastedPaths } from "../../features/sentImages";
 import { useLightbox } from "../Lightbox";
 import { toolLine } from "../../features/tools";
 import { ChevronIcon } from "../Icons";
@@ -95,7 +95,7 @@ export function Feed({ children, follow }: { children: ReactNode; follow: unknow
   );
 }
 
-export function Approval({ taskId, r, onDone, onError }: { taskId: string; r: TaskRequest; onDone: () => void; onError: (m: string) => void }) {
+export function Approval({ taskId, agent, r, onDone, onError }: { taskId: string; agent?: string; r: TaskRequest; onDone: () => void; onError: (m: string) => void }) {
   const [busy, setBusy] = useState(false);
   const shell = r.tool === "Bash" || r.tool === "PowerShell";
   const decide = (allow: boolean) => {
@@ -103,7 +103,7 @@ export function Approval({ taskId, r, onDone, onError }: { taskId: string; r: Ta
     taskDecide(taskId, r.request_id, allow).then(onDone).catch((e) => { onError(String(e)); setBusy(false); });
   };
   return (
-    <section className="ck-card" aria-label={`Claude asks: ${r.summary}`}>
+    <section className="ck-card" aria-label={`${agent === "copilot" ? "Copilot" : "Claude"} asks: ${r.summary}`}>
       <header className="ck-card-top">
         <span className="sh-dot sh-need" aria-hidden="true" />
         <b>{r.summary}</b>
@@ -185,8 +185,6 @@ function YouBubble({ taskId, text, onOpen }: { taskId: string; text: string; onO
   const shown = imagesFor(taskId, body);
   return (
     <div className="ck-you">
-      {body}
-      {count > 0 && shown.length === 0 && <div className="ck-you-note sh-s sh-t3">{count} image{count === 1 ? "" : "s"} attached</div>}
       {shown.length > 0 && (
         <ul className="ck-you-images" aria-label="Attached images">
           {shown.map((img, i) => (
@@ -194,6 +192,8 @@ function YouBubble({ taskId, text, onOpen }: { taskId: string; text: string; onO
           ))}
         </ul>
       )}
+      {withoutPastedPaths(body)}
+      {count > 0 && shown.length === 0 && <div className="ck-you-note sh-s sh-t3">{count} image{count === 1 ? "" : "s"} attached</div>}
     </div>
   );
 }
@@ -238,7 +238,7 @@ export function TaskThread({ t, onChange, onError }: { t: AgentTask; onChange: (
       {t.status === "working" && t.pending.length === 0 && <div className="ck-typing sh-s sh-t3" role="status"><span className="ck-pulse" aria-hidden="true" />{t.agent === "copilot" ? "Copilot" : "Claude"} is working</div>}
       {t.pending.map((r) => (r.kind === "question"
         ? <QuestionCard key={r.request_id} taskId={t.id} r={r} onDone={onChange} onError={onError} />
-        : <Approval key={r.request_id} taskId={t.id} r={r} onDone={onChange} onError={onError} />))}
+        : <Approval key={r.request_id} taskId={t.id} agent={t.agent} r={r} onDone={onChange} onError={onError} />))}
       {t.error && <p className="sh-error" role="alert">{t.error}</p>}
     </Feed>
   );
@@ -284,7 +284,7 @@ export function SessionThread({ id, provider, running, agent }: { id: string; pr
       {data?.hidden ? <div className="ck-note sh-s sh-t3"><span>{data.hidden} older messages not shown</span></div> : null}
       {data && data.messages.length === 0 && <p className="sh-s sh-t3 ck-center">No conversation text found for this session.</p>}
       {data?.messages.map((m, i) => (m.role === "you"
-        ? <div key={i} className="ck-you">{agent && <span className="sh-cap ck-task">Task given</span>}{m.text}{!agent && m.images > 0 && <SentPictures id={id} at={m.at} count={m.images} onOpen={lightbox.open} />}</div>
+        ? <div key={i} className="ck-you">{agent && <span className="sh-cap ck-task">Task given</span>}{!agent && m.images > 0 && <SentPictures id={id} at={m.at} count={m.images} onOpen={lightbox.open} />}{withoutPastedPaths(m.text)}</div>
         : <div key={i} className="ck-agent">{(i === 0 || data.messages[i - 1].role !== "agent") && <Who name={providerName(provider)} provider={provider} />}{m.text && <Prose text={m.text} />}{m.steps.length > 0 && <Steps steps={m.steps} />}</div>))}
     </Feed>
   );

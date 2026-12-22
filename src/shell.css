@@ -678,8 +678,8 @@ select.sh-input { padding-right: 6px; }
 
 .attach-open { display: block; padding: 0; border: 0; background: transparent; cursor: zoom-in; border-radius: 8px; }
 .attach-open:focus-visible { outline: 2px solid var(--sh-accent); outline-offset: 2px; }
-.ck-you-images { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 0; padding: 0; list-style: none; }
-.ck-you-images img { display: block; max-width: 220px; max-height: 140px; border-radius: 6px; border: 1px solid var(--sh-hair2); object-fit: cover; }
+.ck-you-images { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 8px; padding: 0; list-style: none; }
+.ck-you-images img { display: block; max-width: 340px; max-height: 240px; border-radius: 6px; border: 1px solid var(--sh-hair2); object-fit: cover; }
 .ck-you-note { margin-top: 4px; }
 .files-image-open img { max-width: 100%; }
 .lb { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; padding: 32px; background: rgba(0, 0, 0, 0.82); cursor: zoom-out; animation: insp-in 0.12s ease both; }

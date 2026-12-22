@@ -5,6 +5,7 @@ import { groupColor, type GroupInfo } from "../features/groups";
 import { AgentName, providerName } from "../components/Agents";
 import { PlusIcon, RefreshIcon, SearchIcon } from "../components/Icons";
 import { modelName } from "../features/models";
+import { CopilotModelSelect } from "../components/cockpit/CopilotModelSelect";
 import { ModelSelect } from "../components/cockpit/ModelSelect";
 import { PluginsModal } from "../components/PluginsModal";
 import { Composer } from "../components/cockpit/Composer";
@@ -125,6 +126,8 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
   const [newIsolate, setNewIsolate] = useState(false);
   const [newLean, setNewLean] = useState(false);
   const [newAgent, setNewAgent] = useState<"claude" | "copilot">("claude");
+  // The Copilot model you picked last time is used again; Copilot Fusion until you choose otherwise.
+  const [copilotModel, setCopilotModel] = useState(() => localStorage.getItem("agentpulse.copilotModel") || "fusion");
   const [clis, setClis] = useState<AgentCli[]>([]);
   useEffect(() => { agentClis().then(setClis).catch(() => {}); }, []);
   const copilotReady = clis.some((c) => c.id === "copilot" && c.installed);
@@ -187,6 +190,9 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
   useEffect(() => { setModelPick(""); setEffortPick(""); }, [selKey, project]);
   useEffect(() => setOpenAgent(null), [selKey, project]);
   const task = sel.kind === "task" ? tasks.find((t) => t.id === sel.id) ?? null : null;
+  // Copilot's ACP never says which model answers; its own session log does, once a reply exists.
+  const copilotRowModel = task?.agent === "copilot" ? history.find((s) => s.id === task.session_id)?.model?.replace(/^copilot$/, "") || undefined : undefined;
+  const copilotSeen = history.filter((s) => s.provider === "copilot").map((s) => s.model ?? "");
   const row = sel.kind === "session" ? history.find((s) => s.id === sel.id) ?? null : null;
   const [approvalsOn, setApprovalsOn] = useState(true);
   useEffect(() => { getSettings().then((s) => setApprovalsOn(s.approvals.enabled)).catch(() => {}); }, []);
@@ -238,7 +244,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
   };
   const commands = task?.commands.length ? task.commands : own.find((t) => t.commands.length)?.commands ?? tasks.find((t) => t.commands.length)?.commands ?? [];
   const startTask = (name: string, text: string, resume: string | null, images: Parameters<typeof taskStart>[3]) =>
-    taskStart(name, text, resume, images, (sel.kind === "new" ? newModel : modelPick) || null, (sel.kind === "new" ? newEffort : effortPick) || null, sel.kind === "new" && newIsolate && !resume, sel.kind === "new" && newLean && !resume && newAgent === "claude", (resume ? row?.provider === "copilot" || task?.agent === "copilot" : sel.kind === "new" && newAgent === "copilot") ? "copilot" : "claude").then((id) => {
+    taskStart(name, text, resume, images, (sel.kind === "new" && newAgent === "copilot" ? copilotModel.trim() : sel.kind === "new" ? newModel : modelPick) || null, (sel.kind === "new" ? newEffort : effortPick) || null, sel.kind === "new" && newIsolate && !resume, sel.kind === "new" && newLean && !resume && newAgent === "claude", (resume ? row?.provider === "copilot" || task?.agent === "copilot" : sel.kind === "new" && newAgent === "copilot") ? "copilot" : "claude").then((id) => {
       onChange();
       if (!sameProject(name, project)) onProject(name);
       setSel({ kind: "task", id });
@@ -392,7 +398,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
           {sel.kind === "session" && row && row.provider === "claude" && (
             <PhoneChip remote={remote.has(row.id)} inApp={false} canMove={!runningElsewhere && !row.saved && row.entrypoint !== "visual-studio"} busy={phoneBusy} onMove={() => { setPhoneBusy(true); setError(""); sessionToPhone(row.id).catch((e) => setError(String(e))).finally(() => setPhoneBusy(false)); }} />
           )}
-          {task && <span className="sh-s ck-meta ck-meta-bright">{modelName(task.model)}{task.context_pct != null && <ContextBadge pct={task.context_pct} />}{task.compacted && task.context_pct == null && <span className="sh-t2">Compacted · size shows after your next message</span>}{(task.status === "working" || task.status === "waiting") && <span>{duration(Date.now() - Date.parse(task.started))}</span>}</span>}
+          {task && <span className="sh-s ck-meta ck-meta-bright">{task.agent === "copilot" ? `Copilot · ${copilotRowModel ?? "model shown after the first reply"}` : modelName(task.model)}{task.context_pct != null && <ContextBadge pct={task.context_pct} />}{task.compacted && task.context_pct == null && <span className="sh-t2">Compacted · size shows after your next message</span>}{(task.status === "working" || task.status === "waiting") && <span>{duration(Date.now() - Date.parse(task.started))}</span>}</span>}
           {sel.kind === "session" && sessionProvider && <span className="sh-s sh-t3 ck-meta">{providerName(sessionProvider)}{(row?.model ?? liveSession?.model) ? ` · ${modelName(row?.model ?? liveSession?.model ?? "")}` : ""}</span>}
           {sel.kind === "session" && sessionProvider && liveSession?.context_pct != null && <span className="sh-s ck-meta ck-meta-bright"><ContextBadge pct={liveSession.context_pct} /></span>}
           {task && !live && <button type="button" className="sh-btn sh-ghost" title="Closes this live chat window. The conversation is kept: find it under Earlier and continue it any time." onClick={() => run(taskDismiss(task.id).then(() => setSel({ kind: "new" })))}>Close chat</button>}
@@ -424,6 +430,10 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
                     </select>
                   </label>
                 )}
+                {newAgent === "copilot" && <label className="ck-new-field">
+                  <span className="sh-cap">Copilot model</span>
+                  <CopilotModelSelect up={false} value={copilotModel} seen={copilotSeen} onPick={(m) => { setCopilotModel(m); localStorage.setItem("agentpulse.copilotModel", m); }} />
+                </label>}
                 {newAgent === "claude" && <label className="ck-new-field">
                   <span className="sh-cap">Model and effort</span>
                   <ModelSelect model="" picked={newModel} allowDefault effort={newEffort} pickedEffort={newEffort} onPick={setNewModel} onEffort={setNewEffort} />
@@ -476,7 +486,9 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
           )}
           {task && <ContextWarning used={task.context_tokens} busy={!(task.status === "idle" || ((task.status === "error" || task.status === "stopped") && !!task.session_id))} hint={live ? "Available when Claude has finished" : undefined} onCompact={() => (task.status === "idle" ? run(taskSend(task.id, "/compact", []).then(onChange)) : run(startTask(task.project, "/compact", task.session_id, [])))} />}
           {row && resumable && row.provider === "claude" && !runningElsewhere && liveSession?.context_pct != null && <ContextWarning used={Math.round((liveSession.context_pct / 100) * CONTEXT_WINDOW_TOKENS)} busy={false} onCompact={() => run(startTask(project, "/compact", row.id, []))} />}
+          {task && task.agent === "copilot" && task.status === "idle" && !!task.session_id && <div className="ck-strip sh-s" aria-label="Session"><span className="ck-strip-item" title="Copilot fixes the model when a chat starts, so a new choice restarts this chat on the same conversation when you send your next message"><CopilotModelSelect was={copilotRowModel ?? ""} value={modelPick} seen={copilotSeen} onPick={setModelPick} /><span className="sh-t3">{modelPick ? "restarts the chat on your next message" : copilotRowModel ?? "Copilot's default"}</span></span></div>}
           {task && task.agent === "claude" && <SessionStrip model={task.model} picked={liveTask ? "" : modelPick} context={task.context_pct} contextTokens={task.context_tokens} mode={task.details.permission_mode} applies={liveTask ? "now" : "next"} effort={task.effort} pickedEffort={liveTask ? "" : effortPick} effortLocked={liveTask} onPick={pickModel} onEffort={setEffortPick} onPlugins={() => setPluginsOpen(true)} />}
+          {row && resumable && row.provider === "copilot" && !runningElsewhere && <div className="ck-strip sh-s" aria-label="Session"><span className="ck-strip-item" title="Used when you continue this conversation"><CopilotModelSelect was={row.model && row.model !== "copilot" ? row.model : ""} value={modelPick} seen={copilotSeen} onPick={setModelPick} /><span className="sh-t3">{modelPick ? "when you continue" : row.model && row.model !== "copilot" ? row.model : "Copilot's default"}</span></span>{liveSession?.context_pct != null && <span className="ck-strip-item ck-strip-ctx" title="How full this chat's window is."><ContextBadge pct={liveSession.context_pct} label="used" /><span>{Math.max(0, 100 - liveSession.context_pct)}% left</span></span>}<span className="ck-strip-item" title="Copilot decides what to ask about">Asks before commands</span></div>}
           {row && resumable && row.provider === "claude" && !runningElsewhere && <SessionStrip model={row.model} picked={modelPick} context={liveSession?.context_pct ?? null} contextTokens={null} mode="default" applies="next" pickedEffort={effortPick} onPick={pickModel} onEffort={setEffortPick} onPlugins={() => setPluginsOpen(true)} />}
           {task && (
             <Composer key={task.id} imageKey={task.id} label="Your next message" voice={voice} commands={commands} onError={setError}
@@ -490,7 +502,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
               onUnqueue={(i) => run(taskUnqueue(task.id, i))}
               onStop={() => run(taskStop(task.id))}
               onReadAloud={task.items.some((i) => i.kind === "agent") ? () => run(taskReadAloud(task.id)) : undefined}
-              onSend={(text, images) => (task.status === "idle" ? taskSend(task.id, text, images).then(onChange) : startTask(task.project, text, task.session_id, images))} />
+              onSend={(text, images) => (task.status === "idle" ? (task.agent === "copilot" && modelPick && task.session_id ? taskDismiss(task.id).then(() => startTask(task.project, text, task.session_id, images)) : taskSend(task.id, text, images).then(onChange)) : startTask(task.project, text, task.session_id, images))} />
           )}
           {sel.kind === "session" && runningElsewhere && liveSession && liveSession.state !== "needs_you" && isBusy(liveSession) && (
             <div className="ck-working sh-s" role="status" aria-live="polite">
@@ -509,7 +521,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
           {sel.kind === "session" && runningElsewhere && liveSession?.state === "needs_you" && sessionProvider !== "claude" && <p className="ck-readonly sh-s sh-t3">{providerName(sessionProvider ?? liveSession.provider)} is waiting for your answer in its original app.</p>}
           {sel.kind === "session" && runningElsewhere && liveSession && <p className="ck-readonly sh-s sh-t3">This conversation is running in {where(liveSession.entrypoint)} right now, so Jharoka shows it live and can't send to it. {sessionProvider === "claude" ? "You can continue it here once it finishes." : "Use its original app to reply; the editor buttons open the project, not necessarily this chat."}</p>}
           {row && !runningElsewhere && (resumable
-            ? <Composer key={row.id} imageKey={`row:${row.id}`} label="Continue this conversation" placeholder="Continue this conversation with Claude" canSend working={false} commands={commands} voice={voice} sendLabel="Continue" onError={setError}
+            ? <Composer key={row.id} imageKey={`row:${row.id}`} label="Continue this conversation" placeholder={`Continue this conversation with ${row.provider === "copilot" ? "Copilot" : "Claude"}`} canSend working={false} commands={commands} voice={voice} sendLabel="Continue" onError={setError}
                 onSend={(text, images) => startTask(project, text, row.id, images)} />
             : <p className="ck-readonly sh-s sh-t3">{row.saved ? "Only a saved copy of this conversation is left, so it can't be continued." : `${providerName(row.provider)} conversations are read-only here. Use the original app to reply; the editor buttons open the project, not necessarily this chat.`}</p>)}
         </div>
