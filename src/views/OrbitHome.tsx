@@ -241,8 +241,13 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
     window.addEventListener("keydown", esc);
     return () => window.removeEventListener("keydown", esc);
   }, [linking]);
-  const enter = (name: string) => { window.clearTimeout(leaving.current); setHot(name); };
-  const leave = () => { window.clearTimeout(leaving.current); leaving.current = window.setTimeout(() => setHot(null), 160); };
+  const [peek, setPeek] = useState<string | null>(null);
+  const enter = (name: string) => {
+    window.clearTimeout(leaving.current);
+    setHot(name);
+    leaving.current = window.setTimeout(() => setPeek(name), 260);
+  };
+  const leave = () => { window.clearTimeout(leaving.current); setHot(null); setPeek(null); };
   const [copyBusy, setCopyBusy] = useState(false);
   const [copyNote, setCopyNote] = useState("");
   const [text, setText] = useSharedDraft();
@@ -326,7 +331,8 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
   });
   const hidden = arranged.chips.reduce((n, c) => n + c.names.length, 0);
   const at = new Map(nodes.map((n) => [n.p.name, n]));
-  const related = hot ? new Set([hot, ...neighbours(edges, hot)]) : null;
+  const linked = hot ? neighbours(edges, hot) : [];
+  const related = hot && linked.length > 0 ? new Set([hot, ...linked]) : null;
   const capsules = useMemo(() => {
     const byKey = new Map<string, typeof nodes>();
     for (const n of nodes) {
@@ -369,16 +375,22 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
     const bend = 0.5;
     return [{ key: `${e.a}|${e.b}`, d: `M ${a.x} ${a.y} Q ${cx + (mx - cx) * bend} ${cy + (my - cy) * bend} ${b.x} ${b.y}`, kind: e.kind, on }];
   });
-  const hotNode = hot ? at.get(hot) : undefined;
-  const cardWidth = Math.min(300, Math.max(220, w - 24));
+  const peekNode = peek && peek === hot ? at.get(peek) : undefined;
+  const cardWidth = Math.min(280, Math.max(200, w - 24));
   const cardStyle = (() => {
-    if (!hotNode) return {};
-    const sx = hotNode.x * zoom.view.scale + zoom.view.x;
-    const sy = hotNode.y * zoom.view.scale + zoom.view.y;
-    if (w < 560) return { left: 8, top: 52, width: cardWidth, maxHeight: Math.max(160, h - 64) };
-    const right = sx + 44 + cardWidth <= w - 8;
-    const left = Math.max(8, Math.min(w - cardWidth - 8, right ? sx + 44 : sx - 44 - cardWidth));
-    return { left, top: Math.max(52, Math.min(sy - 36, h - 280)), width: cardWidth, maxHeight: Math.max(160, h - 64) };
+    if (!peekNode) return {};
+    const sx = peekNode.x * zoom.view.scale + zoom.view.x;
+    const sy = peekNode.y * zoom.view.scale + zoom.view.y;
+    if (w < 560) return { left: 8, top: 8, width: cardWidth };
+    const toward = { x: cx * zoom.view.scale + zoom.view.x - sx, y: cy * zoom.view.scale + zoom.view.y - sy };
+    const len = Math.hypot(toward.x, toward.y) || 1;
+    const ux = toward.x / len;
+    const uy = toward.y / len;
+    const boxH = 150;
+    const reach = 64 + Math.abs(ux) * (cardWidth / 2) + Math.abs(uy) * (boxH / 2);
+    const left = Math.max(8, Math.min(w - cardWidth - 8, sx + ux * reach - cardWidth / 2));
+    const top = Math.max(8, Math.min(h - boxH - 8, sy + uy * reach - boxH / 2));
+    return { left, top, width: cardWidth };
   })();
   const relatedOf = (name: string): Related[] => edges.flatMap((e) => {
     const other = e.a === name ? e.b : e.b === name ? e.a : null;
@@ -493,7 +505,20 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
       </aside>
 
       <main className="orbit-stage" aria-label="Projects">
-        <GroupTabs groups={groups} value={group} total={everyProject.length} onChange={onGroup} />
+        <div className="orbit-top">
+          <GroupTabs groups={groups} value={group} total={everyProject.length} onChange={onGroup} />
+          <div className="orbit-tools" role="group" aria-label="Add a project and zoom">
+            <button type="button" className="orbit-tool" onClick={onAdd} aria-label="Add or clone a project"><PlusIcon size={14} /><span>Add</span></button>
+            <QuietChip groups={arranged.chips.map((c) => ({ label: groups.find((g) => g.key === c.group)?.label ?? c.group, names: c.names }))} open={openChip === "quiet"} onToggle={() => setOpenChip(openChip === "quiet" ? null : "quiet")} onClose={() => setOpenChip(null)} onPick={onProject} />
+            <InfoTip label="How to read the orbit" align="right">
+              Each small circle around a project is one chat. Its colour is its state: amber needs you, blue is running, green is a finished chat waiting for your review, grey is idle. The arc around it shows how full its context is, and a red arc means it is nearly full (75% or more), so a new chat or /compact would be cheaper. Hover a project for a quick look, click it to open it, and right-click it to link it with another project.
+            </InfoTip>
+            <span className="orbit-tools-sep" aria-hidden="true" />
+            <button type="button" className="orbit-tool" onClick={zoom.zoomOut} aria-label="Zoom out">−</button>
+            <button type="button" className="orbit-tool orbit-tool-pct" onClick={zoom.reset} aria-label="Reset zoom">{Math.round(zoom.view.scale * 100)}%</button>
+            <button type="button" className="orbit-tool" onClick={zoom.zoomIn} aria-label="Zoom in">+</button>
+          </div>
+        </div>
         <div className={`orbit-field ${working ? "orbit-field-work" : ""} ${zoom.dragging ? "orbit-field-drag" : ""}`} ref={fieldRef} {...zoom.bind}>
           {w > 0 && (
             <div className="orbit-world" style={{ transform: `translate(${zoom.view.x}px, ${zoom.view.y}px) scale(${zoom.view.scale})` }}>
@@ -525,8 +550,9 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
                 <Eye width={orb} level={phase === "listening" ? view?.level ?? 0 : 0} />
                 <span className="sr-only" role="status">{phase === "listening" ? "Listening" : phase === "working" ? "Understanding what you said" : needing ? "Something needs you" : working ? "Agents are working" : "All quiet"}</span>
               </div>
+              {threads.map((t) => <span key={`s${t.key}`} className={`orbit-spark orbit-spark-${t.kind} ${t.on ? "orbit-spark-on" : hot ? "orbit-spark-dim" : ""}`} style={{ offsetPath: `path("${t.d}")` }} aria-hidden="true" />)}
               {nodes.map(({ p, x, y, moons: own }) => (
-                <button key={p.name} type="button" className={`orbit-node orbit-node-${p.tone} ${related && !related.has(p.name) ? "orbit-node-dim" : ""} ${linking === p.name ? "orbit-node-linking" : ""}`} style={{ left: x, top: y }} onMouseEnter={() => enter(p.name)} onMouseLeave={leave} onFocus={() => enter(p.name)} onBlur={leave} onClick={() => (linking && linking !== p.name ? (toggleLink(linking, p.name), setLinking(null)) : linking ? setLinking(null) : onProject(p.name))} aria-label={linking && linking !== p.name ? `Link ${linking} with ${p.name}` : `${p.name}: ${p.sub}, ${moonSummary(own)}. Open cockpit`}>
+                <button key={p.name} type="button" className={`orbit-node orbit-node-${p.tone} ${related && !related.has(p.name) ? "orbit-node-dim" : ""} ${linking === p.name ? "orbit-node-linking" : ""}`} style={{ left: x, top: y }} onMouseEnter={() => enter(p.name)} onMouseLeave={leave} onFocus={() => enter(p.name)} onBlur={leave} onContextMenu={(e) => { e.preventDefault(); setLinking(p.name); leave(); }} onClick={() => (linking && linking !== p.name ? (toggleLink(linking, p.name), setLinking(null)) : linking ? setLinking(null) : onProject(p.name))} aria-label={linking && linking !== p.name ? `Link ${linking} with ${p.name}` : `${p.name}: ${p.sub}, ${moonSummary(own)}. Open cockpit`}>
                   <span className="orbit-disc">
                     {initials(p.name)}
                     <Ring tone={p.tone} size={48} />
@@ -540,20 +566,15 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
               {projects.length === 0 && <p className="orbit-hint-empty sh-s sh-t3" style={{ top: cy + orb / 2 + 28 }}>Add a folder or clone a repository to see it here.</p>}
             </div>
           )}
-          {hotNode && !linking && !zoom.dragging && (
+          {peekNode && !linking && !zoom.dragging && (
             <NodeCard
-              name={hotNode.p.name}
-              sub={hotNode.p.sub}
-              tone={hotNode.p.tone}
-              moons={hotNode.moons}
-              related={relatedOf(hotNode.p.name)}
+              name={peekNode.p.name}
+              sub={peekNode.p.sub}
+              tone={peekNode.p.tone}
+              moons={peekNode.moons}
+              related={relatedOf(peekNode.p.name)}
               remote={remote}
               style={cardStyle}
-              onOpen={() => onProject(hotNode.p.name)}
-              onLink={() => { setLinking(hotNode.p.name); setHot(null); }}
-              onUnlink={(other) => toggleLink(hotNode.p.name, other)}
-              onEnter={() => enter(hotNode.p.name)}
-              onLeave={leave}
             />
           )}
           {linking && (
@@ -562,17 +583,6 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
               <button type="button" className="sh-btn" onClick={() => setLinking(null)}>Cancel</button>
             </div>
           )}
-          <div className="orbit-tools" data-no-zoom role="group" aria-label="Add a project and zoom">
-            <button type="button" className="orbit-tool" onClick={onAdd} aria-label="Add or clone a project"><PlusIcon size={14} /><span>Add</span></button>
-            <QuietChip groups={arranged.chips.map((c) => ({ label: groups.find((g) => g.key === c.group)?.label ?? c.group, names: c.names }))} open={openChip === "quiet"} onToggle={() => setOpenChip(openChip === "quiet" ? null : "quiet")} onClose={() => setOpenChip(null)} onPick={onProject} />
-            <InfoTip label="How to read the orbit" align="right">
-              Each small circle around a project is one chat. Its colour is its state: amber needs you, blue is running, green is a finished chat waiting for your review, grey is idle. The arc around it shows how full its context is, and a red arc means it is nearly full (75% or more), so a new chat or /compact would be cheaper. Hover a circle for details.
-            </InfoTip>
-            <span className="orbit-tools-sep" aria-hidden="true" />
-            <button type="button" className="orbit-tool" onClick={zoom.zoomOut} aria-label="Zoom out">−</button>
-            <button type="button" className="orbit-tool orbit-tool-pct" onClick={zoom.reset} aria-label="Reset zoom">{Math.round(zoom.view.scale * 100)}%</button>
-            <button type="button" className="orbit-tool" onClick={zoom.zoomIn} aria-label="Zoom in">+</button>
-          </div>
         </div>
 
         {current && (

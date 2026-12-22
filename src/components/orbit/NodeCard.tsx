@@ -14,21 +14,16 @@ type Props = {
   related: Related[];
   remote: ReadonlySet<string>;
   style: CSSProperties;
-  onOpen: () => void;
-  onLink: () => void;
-  onUnlink: (other: string) => void;
-  onEnter: () => void;
-  onLeave: () => void;
 };
 
 const LANE: Record<Lane, string> = { need: "needs you", work: "running", review: "ready to look at", idle: "idle" };
 const ORDER: Lane[] = ["need", "review", "work", "idle"];
 const SHOWN = 4;
 
-export function NodeCard({ name, sub, tone, moons, related, remote, style, onOpen, onLink, onUnlink, onEnter, onLeave }: Props) {
+export function NodeCard({ name, sub, tone, moons, related, remote, style }: Props) {
   const chats = [...moons].sort((a, b) => ORDER.indexOf(a.lane) - ORDER.indexOf(b.lane));
   return (
-    <div className="orbit-card" style={style} data-no-zoom role="group" aria-label={`${name} details`} onMouseEnter={onEnter} onMouseLeave={onLeave}>
+    <div className="orbit-card" style={style} role="tooltip">
       <div className="orbit-card-head">
         <span className={`sh-dot sh-${tone === "need" ? "need" : tone === "work" ? "work" : tone === "done" ? "done" : "idle"}`} aria-hidden="true" />
         <b>{name}</b>
@@ -54,15 +49,11 @@ export function NodeCard({ name, sub, tone, moons, related, remote, style, onOpe
               <span className={`sh-dot sh-${r.tone === "need" ? "need" : r.tone === "work" ? "work" : r.tone === "done" ? "done" : "idle"}`} aria-hidden="true" />
               <span className="orbit-card-relname">{r.name}</span>
               <span className="sh-s sh-t3">{r.kind === "yours" ? "you linked" : "same product"} · {r.sub}</span>
-              {r.kind === "yours" && <button type="button" className="sh-link" onClick={() => onUnlink(r.name)} aria-label={`Remove the link to ${r.name}`}>Remove</button>}
             </div>
           ))}
         </div>
       )}
-      <div className="orbit-card-actions">
-        <button type="button" className="sh-btn sh-pri" onClick={onOpen}>Open</button>
-        <button type="button" className="sh-btn" onClick={onLink}>Link to…</button>
-      </div>
+      <p className="sh-s sh-t3 orbit-card-hint">Click to open · right-click to link</p>
     </div>
   );
 }
