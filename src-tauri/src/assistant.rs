@@ -449,7 +449,7 @@ pub fn run_intent(app: &AppHandle, intent: Intent) -> Result<String, String> {
             let prompt = prompt.as_str();
             let outcome = match pick_session(&project, &state.tasks.list(), &candidates, &prompt, preferred.as_deref()) {
                 Target::Task(id) => state.tasks.send(&id, &prompt, &images).map(|_| format!("Sent to the open chat in {project}.")),
-                Target::Queue(id) if images.is_empty() => state.tasks.queue(&id, &prompt).map(|_| format!("The chat in {project} is still working. I'll send it when it finishes.")),
+                Target::Queue(id) if images.is_empty() => state.tasks.queue(&id, &prompt, Vec::new(), "", Vec::new()).map(|_| format!("The chat in {project} is still working. I'll send it when it finishes.")),
                 Target::Queue(_) => start_task(app, &state, &project, &prompt, None, None, None, &images).map(|_| format!("Started a new chat in {project}: the open one is still working and can't take pictures later.")),
                 Target::Waiting => {
                     if let Ok(mut f) = state.follow.lock() {

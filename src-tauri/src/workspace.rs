@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex};
 
 pub const MAX_RUNNING: usize = 4;
 const MAX_QUEUED: usize = 5;
+const MAX_QUEUED_BYTES: usize = 64 * 1024 * 1024;
 const MAX_ITEMS: usize = 300;
 const MAX_TEXT_CHARS: usize = 20_000;
 const MAX_FILES: usize = 200;
@@ -96,6 +97,22 @@ pub struct Pending {
     input: Value,
 }
 
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Queued {
+    pub text: String,
+    pub files: Vec<String>,
+    #[serde(skip)]
+    body: String,
+    #[serde(skip)]
+    images: Vec<Image>,
+}
+
+impl Queued {
+    pub fn plain(text: &str) -> Queued {
+        Queued { text: text.to_string(), files: Vec::new(), body: text.to_string(), images: Vec::new() }
+    }
+}
+
 #[derive(Serialize, Clone, Debug)]
 pub struct Task {
     pub id: String,
@@ -122,13 +139,16 @@ pub struct Task {
     seen: HashSet<String>,
     #[serde(skip)]
     stopped_by_user: bool,
+    #[serde(skip)]
+    interrupting: bool,
     pub allow_all: bool,
     pub effort: String,
     pub worktree: Option<crate::isolation::Worktree>,
     pub lean: bool,
     pub agent: &'static str,
     pub resumed: Option<String>,
-    pub queued: Vec<String>,
+    pub queued: Vec<Queued>,
+    pub compacted: bool,
 }
 
 #[derive(Default, Debug, PartialEq)]
@@ -280,6 +300,7 @@ impl Task {
             shown_root: folder.to_path_buf(),
             seen: HashSet::new(),
             stopped_by_user: false,
+            interrupting: false,
             allow_all: false,
             effort: String::new(),
             worktree: None,
@@ -287,6 +308,7 @@ impl Task {
             agent: "claude",
             resumed: None,
             queued: Vec::new(),
+            compacted: false,
         })
     }
 
@@ -388,6 +410,7 @@ impl Task {
         let usage = &v["message"]["usage"];
         let used: u64 = ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"].iter().filter_map(|k| usage[*k].as_u64()).sum();
         if used > 0 {
+            self.compacted = false;
             self.context_tokens = used;
             self.context_pct = crate::stats::context_pct_for(used, &self.model);
         }
@@ -487,10 +510,20 @@ impl Task {
         }
         self.cost_usd = v["total_cost_usd"].as_f64().or(self.cost_usd);
         self.pending.clear();
-        if v["is_error"] == true {
+        let silent_command = self.items.last().is_some_and(|i| i.kind == "you" && i.text.trim_start().starts_with('/'));
+        if self.interrupting && v["subtype"] == "error_during_execution" {
+            self.interrupting = false;
+            self.status = Status::Idle;
+            self.push("note", "Interrupted. The chat is still open: send your next message when you are ready.".into());
+        } else if silent_command && v["subtype"] == "error_during_execution" {
+            self.status = Status::Idle;
+            self.push("note", "That command did not do anything. For /compact this usually means the conversation is still too short to summarise.".into());
+        } else if v["is_error"] == true {
+            self.interrupting = false;
             self.status = Status::Error;
             self.error = cap(v["result"].as_str().unwrap_or("Claude Code reported an error."), MAX_ERROR_CHARS);
         } else {
+            self.interrupting = false;
             self.status = Status::Idle;
             self.note_silent_command();
         }
@@ -505,6 +538,7 @@ impl Task {
         if command == "/compact" {
             self.context_tokens = 0;
             self.context_pct = None;
+            self.compacted = true;
         }
         let text = if command == "/compact" { "Compacted: earlier messages were summarized, so the next messages cost less. The context size shows again after your next message." } else { "The command finished. It prints nothing." };
         self.push("note", text.into());
@@ -701,7 +735,7 @@ impl Tasks {
                     on_ask(&project, pending);
                 }
                 if let Some(next) = tasks.take_queued(&id) {
-                    let _ = tasks.send(&id, &next, &[]);
+                    let _ = tasks.send(&id, &next.body, &next.images);
                 }
             }
             let _ = child.wait();
@@ -721,11 +755,11 @@ impl Tasks {
         }
     }
 
-    fn take_queued(&self, id: &str) -> Option<String> {
+    fn take_queued(&self, id: &str) -> Option<Queued> {
         self.with(id, |e| if e.task.status == Status::Idle && !e.task.queued.is_empty() { Some(e.task.queued.remove(0)) } else { None }).ok().flatten()
     }
 
-    pub fn queue(&self, id: &str, message: &str) -> Result<(), String> {
+    pub fn queue(&self, id: &str, message: &str, files: Vec<String>, body_extra: &str, images: Vec<Image>) -> Result<(), String> {
         let message = message.trim();
         if message.is_empty() || message.chars().count() > MAX_TEXT_CHARS {
             return Err("The message must be between 1 and 20,000 characters.".into());
@@ -737,13 +771,42 @@ impl Tasks {
             if e.task.queued.len() >= MAX_QUEUED {
                 return Err(format!("{MAX_QUEUED} messages are already waiting for that chat."));
             }
-            e.task.queued.push(message.to_string());
+            let held: usize = e.task.queued.iter().flat_map(|q| &q.images).map(|i| i.data.len()).sum();
+            if held + images.iter().map(|i| i.data.len()).sum::<usize>() > MAX_QUEUED_BYTES {
+                return Err("The waiting messages already hold too many files. Send some first.".to_string());
+            }
+            e.task.queued.push(Queued { text: message.to_string(), files, body: format!("{message}{body_extra}"), images });
             Ok(())
         })?
     }
 
     pub fn unqueue(&self, id: &str, index: usize) -> Result<(), String> {
         self.with(id, |e| if index < e.task.queued.len() { e.task.queued.remove(index); Ok(()) } else { Err("That message is no longer waiting.".to_string()) })?
+    }
+
+    pub fn steer(&self, id: &str, message: &str, images: &[Image]) -> Result<(), String> {
+        let message = message.trim();
+        if message.is_empty() || message.chars().count() > MAX_TEXT_CHARS {
+            return Err("The message must be between 1 and 20,000 characters.".into());
+        }
+        let (line, stdin) = self.with(id, |e| {
+            if e.task.agent != "claude" || e.task.status != Status::Working {
+                return Err("Steering only works while Claude is working. Queue the message instead.".to_string());
+            }
+            Ok((e.task.add_user(message, images), e.stdin.clone()))
+        })??;
+        write_line(&stdin, &line)
+    }
+
+    pub fn interrupt(&self, id: &str) -> Result<(), String> {
+        let (line, stdin) = self.with(id, |e| {
+            if e.task.agent != "claude" || !matches!(e.task.status, Status::Working | Status::Waiting) {
+                return Err("There is nothing to interrupt.".to_string());
+            }
+            e.task.interrupting = true;
+            Ok((json!({ "type": "control_request", "request_id": "jharoka-interrupt", "request": { "subtype": "interrupt" } }).to_string(), e.stdin.clone()))
+        })??;
+        write_line(&stdin, &line)
     }
 
     pub fn send(&self, id: &str, message: &str, images: &[Image]) -> Result<(), String> {
@@ -1125,22 +1188,81 @@ mod tests {
         let mut inner = tasks.0.lock().unwrap();
         inner.entries.insert(id.clone(), Entry { task: t, pid: 0, stdin: child_stdin });
         drop(inner);
-        tasks.queue(&id, " first ").unwrap();
-        tasks.queue(&id, "second").unwrap();
-        assert!(tasks.queue(&id, "   ").is_err());
-        assert_eq!(tasks.list()[0].queued, ["first", "second"]);
+        tasks.queue(&id, " first ", vec![], "", vec![]).unwrap();
+        tasks.queue(&id, "second", vec!["a.png".into()], "\n\nFILE", vec![Image { media_type: "image/png", data: "AAAA".into() }]).unwrap();
+        assert!(tasks.queue(&id, "   ", vec![], "", vec![]).is_err());
+        assert_eq!(tasks.list()[0].queued.iter().map(|q| q.text.as_str()).collect::<Vec<_>>(), ["first", "second"]);
         tasks.unqueue(&id, 0).unwrap();
         assert!(tasks.unqueue(&id, 5).is_err());
         assert_eq!(tasks.take_queued(&id), None);
         tasks.with(&id, |e| e.task.status = Status::Idle).unwrap();
-        assert_eq!(tasks.take_queued(&id).as_deref(), Some("second"));
+        let next = tasks.take_queued(&id).unwrap();
+        assert_eq!((next.text.as_str(), next.body.as_str(), next.files.clone(), next.images.len()), ("second", "second\n\nFILE", vec!["a.png".to_string()], 1));
         assert_eq!(tasks.take_queued(&id), None);
-        assert!(tasks.queue(&id, "late").is_err());
+        assert!(tasks.queue(&id, "late", vec![], "", vec![]).is_err());
         tasks.with(&id, |e| e.task.status = Status::Working).unwrap();
         for n in 0..5 {
-            tasks.queue(&id, &format!("m{n}")).unwrap();
+            tasks.queue(&id, &format!("m{n}"), vec![], "", vec![]).unwrap();
         }
-        assert!(tasks.queue(&id, "one too many").unwrap_err().contains("already waiting"));
+        assert!(tasks.queue(&id, "one too many", vec![], "", vec![]).unwrap_err().contains("already waiting"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_interrupted_chat_goes_back_to_ready_instead_of_failing() {
+        let dir = sandbox("interrupt");
+        let mut t = task(&dir);
+        t.add_user("go", &[]);
+        t.interrupting = true;
+        t.apply_line(r#"{"type":"result","subtype":"error_during_execution","is_error":true,"session_id":"s"}"#);
+        assert_eq!(t.status, Status::Idle);
+        assert!(t.items.last().is_some_and(|i| i.kind == "note" && i.text.starts_with("Interrupted")));
+        assert!(t.error.is_empty());
+        let mut other = task(&dir);
+        other.add_user("go", &[]);
+        other.apply_line(r#"{"type":"result","subtype":"error_during_execution","is_error":true,"result":"boom"}"#);
+        assert_eq!(other.status, Status::Error);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn steering_is_only_for_a_working_claude_chat() {
+        let dir = sandbox("steer");
+        let tasks = Tasks::default();
+        let writer: Writer = Arc::new(Mutex::new(Box::new(Vec::<u8>::new())));
+        let mut t = task(&dir);
+        t.status = Status::Working;
+        tasks.0.lock().unwrap().entries.insert("t1".into(), Entry { task: t, pid: 0, stdin: writer.clone() });
+        tasks.steer("t1", "  also do this  ", &[]).unwrap();
+        assert!(tasks.list()[0].items.last().is_some_and(|i| i.kind == "you" && i.text == "also do this"));
+        assert!(tasks.steer("t1", "  ", &[]).is_err());
+        tasks.with("t1", |e| e.task.status = Status::Idle).unwrap();
+        assert!(tasks.steer("t1", "late", &[]).is_err());
+        assert!(tasks.interrupt("t1").is_err());
+        tasks.with("t1", |e| { e.task.status = Status::Working; e.task.agent = "copilot"; }).unwrap();
+        assert!(tasks.steer("t1", "x", &[]).is_err());
+        assert!(tasks.interrupt("t1").is_err());
+        tasks.with("t1", |e| e.task.agent = "claude").unwrap();
+        tasks.interrupt("t1").unwrap();
+        assert!(tasks.with("t1", |e| e.task.interrupting).unwrap());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn compacting_marks_the_size_unknown_until_the_next_reply_and_an_empty_compact_is_not_a_failure() {
+        let dir = sandbox("compact-state");
+        let mut t = task(&dir);
+        t.add_user("/compact", &[]);
+        t.apply_line(r#"{"type":"result","subtype":"success","is_error":false,"result":"","session_id":"s"}"#);
+        assert!(t.compacted && t.context_pct.is_none());
+        t.add_user("carry on", &[]);
+        t.apply_line(&json!({ "type": "assistant", "message": { "id": "m", "content": [], "usage": { "input_tokens": 20_000 } } }).to_string());
+        assert!(!t.compacted && t.context_pct == Some(10));
+        let mut short = task(&dir);
+        short.add_user("/compact", &[]);
+        short.apply_line(r#"{"type":"result","subtype":"error_during_execution","is_error":true,"session_id":"s"}"#);
+        assert_eq!(short.status, Status::Idle);
+        assert!(short.items.last().is_some_and(|i| i.text.contains("too short")));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

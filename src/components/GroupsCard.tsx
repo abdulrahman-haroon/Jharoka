@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { groupMove, groupRename, projectGroups, projectMissing, workspaceProjects, type Groups, type MissingProject, type Project, projectHide, projectShow } from "../api";
 import { NO_GROUP, groupColor, groupLabel } from "../features/groups";
+import { ChevronIcon } from "./Icons";
 
 const slug = (s: string) => s.trim().toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
 
@@ -9,7 +10,7 @@ export function GroupsCard() {
   const [g, setG] = useState<Groups>({ labels: {}, moves: {} });
   const [fresh, setFresh] = useState("");
   const [error, setError] = useState("");
-  const [open, setOpen] = useState<string[]>([]);
+  const [closed, setClosed] = useState<string[]>([]);
   const [missing, setMissing] = useState<MissingProject[]>([]);
   const load = useCallback(() => { workspaceProjects(true).then(setProjects).catch(() => {}); projectMissing().then(setMissing).catch(() => {}); projectGroups().then(setG).catch(() => {}); }, []);
   useEffect(load, [load]);
@@ -23,16 +24,22 @@ export function GroupsCard() {
   };
   return (
     <section className="card">
-      <h3>Project groups</h3>
-      <p className="sh-s sh-t3">Projects are sorted by the GitHub account in their git remote (the SSH profile name, such as personal or work, else the owner). Rename a group or move a project if the guess is wrong.</p>
+      <div className="card-head">
+        <h2 className="card-title">Project groups</h2>
+        <span className="muted">{projects.filter((p) => !p.hidden).length} shown{projects.some((p) => p.hidden) ? ` · ${projects.filter((p) => p.hidden).length} hidden` : ""}</span>
+      </div>
+      <p className="muted">Projects are sorted by the GitHub account in their git remote (the SSH profile name, such as personal or work, else the owner). Rename a group or move a project if the guess is wrong. Hiding a project removes it from Home, the chat list and the floating window; nothing is deleted.</p>
       {keys.map((k) => (
         <div key={k} className="grp-block">
           <div className="grp-head">
             <i className="gt-dot" style={{ background: groupColor(k) }} aria-hidden="true" />
             <input className="text-input" defaultValue={groupLabel(k, g)} key={groupLabel(k, g)} maxLength={30} aria-label={`Name of group ${k}`} onBlur={(e) => { const v = e.target.value.trim(); if (v !== groupLabel(k, g)) run(groupRename(k, v)); }} />
-          <button type="button" className="btn grp-toggle" aria-expanded={open.includes(k)} onClick={() => setOpen((o) => o.includes(k) ? o.filter((x) => x !== k) : [...o, k])}>{projects.filter((p) => p.group === k).length} projects</button>
+          <button type="button" className="grp-toggle2" aria-expanded={!closed.includes(k)} onClick={() => setClosed((c) => c.includes(k) ? c.filter((x) => x !== k) : [...c, k])}>
+            {projects.filter((p) => p.group === k).length} projects
+            <span className={`files-chev ${closed.includes(k) ? "" : "files-chev-open"}`} aria-hidden="true"><ChevronIcon size={14} /></span>
+          </button>
           </div>
-          {open.includes(k) && projects.filter((p) => p.group === k).map((p) => (
+          {!closed.includes(k) && projects.filter((p) => p.group === k).map((p) => (
             <div key={p.name} className={`grp-row ${p.hidden ? "grp-hidden" : ""}`}>
               <span className="grp-name">{p.name}{p.hidden && <em> · hidden</em>}<span className="grp-path" title={p.path}>{p.path}</span></span>
               <select className="text-input" value={p.group} aria-label={`Group of ${p.name}`} onChange={(e) => run(groupMove(p.name, e.target.value))}>

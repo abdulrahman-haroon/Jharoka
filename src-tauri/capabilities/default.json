@@ -44,6 +44,8 @@
     "allow-project-hide",
     "allow-project-show",
     "allow-task-unqueue",
+    "allow-task-steer",
+    "allow-task-interrupt",
     "allow-refresh-usage",
     "allow-agent-setup",
     "allow-task-worktree-discard",

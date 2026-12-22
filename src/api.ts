@@ -357,7 +357,8 @@ export type AgentTask = {
   lean: boolean;
   agent: "claude" | "copilot";
   resumed: string | null;
-  queued: string[];
+  queued: { text: string; files: string[] }[];
+  compacted: boolean;
   id: string;
   project: string;
   status: TaskStatus;
@@ -387,7 +388,9 @@ export type TaskDetails = {
 };
 export type Attachment = { name: string; data: string };
 export const taskStart = (project: string, prompt: string, resume: string | null, images: Attachment[] = [], model: string | null = null, effort: string | null = null, isolate = false, lean = false, agent: "claude" | "copilot" = "claude") => invoke<string>("task_start", { project, prompt, resume, images, model, effort, isolate, lean, agent });
-export const taskQueue = (id: string, message: string) => invoke<void>("task_queue", { id, message });
+export const taskQueue = (id: string, message: string, images: Attachment[] = []) => invoke<void>("task_queue", { id, message, images });
+export const taskSteer = (id: string, message: string, images: Attachment[] = []) => invoke<void>("task_steer", { id, message, images });
+export const taskInterrupt = (id: string) => invoke<void>("task_interrupt", { id });
 export const taskUnqueue = (id: string, index: number) => invoke<void>("task_unqueue", { id, index });
 export const taskWorktreeAccept = (id: string) => invoke<string>("task_worktree_accept", { id });
 export type SystemStats = { cpu_percent: number | null; memory_percent: number; memory_used_mb: number; memory_total_mb: number };

@@ -38,6 +38,8 @@ fn main() {
         "project_hide",
         "project_show",
         "task_unqueue",
+        "task_steer",
+        "task_interrupt",
         "refresh_usage",
         "agent_setup",
         "task_worktree_discard",

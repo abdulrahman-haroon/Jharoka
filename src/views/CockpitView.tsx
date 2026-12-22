@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { GroupPicker } from "../components/GroupTabs";
-import { agentClis, taskQueue, taskUnqueue, availableProjectEditors, getSettings, openProjectEditor, projectBranch, saveSettings, sessionHistory, taskDismiss, taskReadAloud, taskSend, taskSetModel, taskStart, taskStop, workspaceForgetFolder, type Agent, type AgentCli, type AgentTask, type Dashboard, type Project, type ProjectEditor, type SessionRow } from "../api";
+import { agentClis, taskInterrupt, taskQueue, taskSteer, taskUnqueue, availableProjectEditors, getSettings, openProjectEditor, projectBranch, saveSettings, sessionHistory, taskDismiss, taskReadAloud, taskSend, taskSetModel, taskStart, taskStop, workspaceForgetFolder, type Agent, type AgentCli, type AgentTask, type Dashboard, type Project, type ProjectEditor, type SessionRow } from "../api";
 import { groupColor, type GroupInfo } from "../features/groups";
 import { providerName } from "../components/Agents";
 import { PlusIcon, SearchIcon } from "../components/Icons";
@@ -371,7 +371,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
           {sel.kind === "session" && runningElsewhere && liveSession && <span className="ck-state ck-state-work sh-s"><span className="sh-dot sh-work" aria-hidden="true" />{liveSession.state === "needs_you" ? "Waiting for you" : liveSession.state === "working" ? "Working" : "Agents working"} in {where(liveSession.entrypoint)} · live view</span>}
           {row && !runningElsewhere && <span className="ck-state sh-s sh-t3">Read only{resumable ? " · reply to continue it" : ""}</span>}
           <span className="sh-grow" />
-          {task && <span className="sh-s ck-meta ck-meta-bright">{modelName(task.model)}{task.context_pct != null && <ContextBadge pct={task.context_pct} />}{(task.status === "working" || task.status === "waiting") && <span>{duration(Date.now() - Date.parse(task.started))}</span>}</span>}
+          {task && <span className="sh-s ck-meta ck-meta-bright">{modelName(task.model)}{task.context_pct != null && <ContextBadge pct={task.context_pct} />}{task.compacted && task.context_pct == null && <span className="sh-t2">Compacted · size shows after your next message</span>}{(task.status === "working" || task.status === "waiting") && <span>{duration(Date.now() - Date.parse(task.started))}</span>}</span>}
           {sel.kind === "session" && sessionProvider && <span className="sh-s sh-t3 ck-meta">{providerName(sessionProvider)}{(row?.model ?? liveSession?.model) ? ` · ${modelName(row?.model ?? liveSession?.model ?? "")}` : ""}</span>}
           {sel.kind === "session" && sessionProvider && liveSession?.context_pct != null && <span className="sh-s ck-meta ck-meta-bright"><ContextBadge pct={liveSession.context_pct} /></span>}
           {task && !live && <button type="button" className="sh-btn sh-ghost" title="Closes this live chat window. The conversation is kept: find it under Earlier and continue it any time." onClick={() => run(taskDismiss(task.id).then(() => setSel({ kind: "new" })))}>Close chat</button>}
@@ -459,11 +459,13 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
           {row && resumable && row.provider === "claude" && !runningElsewhere && <SessionStrip model={row.model} picked={modelPick} context={liveSession?.context_pct ?? null} contextTokens={null} mode="default" applies="next" pickedEffort={effortPick} onPick={pickModel} onEffort={setEffortPick} onPlugins={() => setPluginsOpen(true)} />}
           {task && (
             <Composer key={task.id} imageKey={task.id} label="Your next message" voice={voice} commands={commands} onError={setError}
-              placeholder={task.status === "idle" ? "Reply, or give the next step" : task.status === "waiting" ? `${task.agent === "copilot" ? "Copilot" : "Claude"} is waiting for your answer above` : live ? `${task.agent === "copilot" ? "Copilot" : "Claude"} is working. Type a message to queue it, or press Stop.` : task.session_id ? "Continue this conversation" : "This task can't be continued"}
+              placeholder={task.status === "idle" ? "Reply, or give the next step" : task.status === "waiting" ? `${task.agent === "copilot" ? "Copilot" : "Claude"} is waiting for your answer above` : live ? `${task.agent === "copilot" ? "Copilot" : "Claude"} is working. Enter steers it now, Ctrl+Enter queues the message for later.` : task.session_id ? "Continue this conversation" : "This task can't be continued"}
               canSend={task.status === "idle" || ((task.status === "error" || task.status === "stopped") && !!task.session_id)}
               working={!!live}
               queued={task.queued}
-              onQueue={(text) => taskQueue(task.id, text).then(onChange)}
+              onQueue={(text, images) => taskQueue(task.id, text, images).then(onChange)}
+              onSteer={task.status === "working" && task.agent === "claude" ? (text, images) => taskSteer(task.id, text, images).then(onChange) : undefined}
+              onInterrupt={live && task.agent === "claude" ? () => run(taskInterrupt(task.id)) : undefined}
               onUnqueue={(i) => run(taskUnqueue(task.id, i))}
               onStop={() => run(taskStop(task.id))}
               onReadAloud={task.items.some((i) => i.kind === "agent") ? () => run(taskReadAloud(task.id)) : undefined}

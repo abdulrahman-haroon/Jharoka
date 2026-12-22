@@ -4,6 +4,7 @@ import {
   type AgentCli, type HookStatus, type Settings, type Source,
 } from "../api";
 import { AlertIcon, CheckIcon } from "../components/Icons";
+import { HomeShortcutsCard } from "../components/HomeShortcutsCard";
 import { PhoneCard } from "../components/PhoneCard";
 import { ApprovalsSettingsCard } from "../components/ApprovalsSettingsCard";
 import { SoundCard } from "../components/SoundCard";
@@ -34,7 +35,7 @@ const TABS: [Tab, string, string][] = [
   ["general", "General", "Appearance and startup"],
   ["voice", "Voice", "Talk to Jharoka and hear replies"],
   ["agents", "Agents and hooks", "Connect your coding agents"],
-  ["groups", "Project groups", "Sort projects by GitHub account"],
+  ["groups", "Projects", "Groups and hidden projects"],
   ["notifications", "Notifications", "Sound, alerts and your phone"],
   ["approvals", "Approvals", "Answer permission prompts here"],
   ["limits", "Plan limits", "Usage bars and estimates"],
@@ -208,6 +209,7 @@ export function SetupView({ onGuide, initialTab = "general", status, setStatus, 
         </section>
       )}
       {tab === "general" && <AppearanceCard />}
+      {tab === "general" && <HomeShortcutsCard />}
       {tab === "general" && <ShortcutsCard />}
       {settings && tab === "voice" && <VoiceCard voice={settings.voice} save={(voice) => savePart({ voice })} />}
       {settings && tab === "voice" && <SpeakCard speak={settings.speak} save={(speak) => savePart({ speak })} />}

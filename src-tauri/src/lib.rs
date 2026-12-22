@@ -1431,8 +1431,27 @@ fn task_list(state: TauriState<'_, AppState>) -> Vec<workspace::Task> {
 }
 
 #[tauri::command]
-async fn task_queue(app: AppHandle, id: String, message: String) -> Result<(), String> {
-    blocking(app, move |s| s.tasks.queue(&id, &message)).await
+async fn task_queue(app: AppHandle, id: String, message: String, images: Vec<images::Attachment>) -> Result<(), String> {
+    blocking(app, move |s| {
+        let names: Vec<String> = images.iter().map(|a| a.name.chars().filter(|c| !c.is_control()).take(60).collect()).collect();
+        let (pictures, files) = images::prepare(images)?;
+        s.tasks.queue(&id, &message, names, &files, pictures)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn task_steer(app: AppHandle, id: String, message: String, images: Vec<images::Attachment>) -> Result<(), String> {
+    blocking(app, move |s| {
+        let (pictures, files) = images::prepare(images)?;
+        s.tasks.steer(&id, &format!("{message}{files}"), &pictures)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn task_interrupt(app: AppHandle, id: String) -> Result<(), String> {
+    blocking(app, move |s| s.tasks.interrupt(&id)).await
 }
 
 #[tauri::command]
@@ -2679,6 +2698,8 @@ pub fn run() {
             project_hide,
             project_show,
             task_unqueue,
+            task_steer,
+            task_interrupt,
             system_stats,
             refresh_usage,
             agent_setup,

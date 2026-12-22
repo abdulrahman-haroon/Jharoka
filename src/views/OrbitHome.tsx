@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { decidePermission, taskDecide, taskWorktreeAccept, taskWorktreeDiscard, voiceClear, voiceConfirm, voicePick, voiceSubmitText, voiceAttach, voicePics, voiceSurface, type Pic, type AgentTask, type Approval, type Dashboard, type Session } from "../api";
 import { ApprovalCard } from "../components/ApprovalCard";
 import { GroupTabs } from "../components/GroupTabs";
@@ -32,6 +32,8 @@ type Props = {
   onChat: (project: string, session: string) => void;
   onAdd: () => void;
   onChange: () => void;
+  shortcuts: { id: string; label: string; subtitle: string; icon: ReactNode }[];
+  onGo: (id: string) => void;
 };
 
 const LABEL_ROOM = 84;
@@ -194,7 +196,7 @@ function Sparkline({ values }: { values: number[] }) {
   );
 }
 
-export function OrbitHome({ data, tasks, projects: everyProject, groups, group, onGroup, voice, onProject, onTask, onChat, onAdd, onChange }: Props) {
+export function OrbitHome({ data, tasks, projects: everyProject, groups, group, onGroup, voice, onProject, onTask, onChat, onAdd, onChange, shortcuts, onGo }: Props) {
   const projects = group ? everyProject.filter((p) => p.group === group) : everyProject;
   const [fieldRef, size] = useSize<HTMLDivElement>();
   const zoom = useZoom(fieldRef, size);
@@ -351,6 +353,14 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
                 </span>
               </button>
             ))}
+          </section>
+        )}
+        {shortcuts.length > 0 && (
+          <section className="orbit-sec" aria-labelledby="orbit-go">
+            <h2 id="orbit-go" className="sh-cap">Shortcuts</h2>
+            <div className="orbit-go">
+              {shortcuts.map((s) => <button key={s.id} type="button" className="orbit-go-btn" title={s.subtitle} onClick={() => onGo(s.id)}>{s.icon}<span>{s.label}</span></button>)}
+            </div>
           </section>
         )}
         <section className="orbit-sec orbit-try" aria-labelledby="orbit-try">
