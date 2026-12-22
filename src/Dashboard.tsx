@@ -288,6 +288,7 @@ export default function Dashboard() {
           onProject={(name) => openCockpit(name)}
           onAdd={(mode) => setAdding(mode)}
           onChange={loadAgentTasks}
+          onRefresh={() => { reload(); loadAgentTasks(); loadProjects(); }}
           onProjectsChange={loadProjects}
           onTitle={setCrumb}
         />

@@ -5,6 +5,10 @@ import { AgentsIcon, CheckIcon, SpinIcon } from "./Icons";
 const PROVIDER: Record<Provider, string> = { claude: "Claude", codex: "Codex", copilot: "Copilot" };
 export const providerName = (p: Provider) => PROVIDER[p] ?? p;
 
+export const AgentName = ({ provider }: { provider: Provider }) => (
+  <span className={`ck-ag ck-ag-${provider}`}>{providerName(provider)}</span>
+);
+
 /** Which coding agent a session belongs to. Text label, color is only a hint. */
 export const ProviderTag = ({ provider }: { provider: Provider }) => (
   <span className={`ptag ptag-${provider}`}>{providerName(provider)}</span>

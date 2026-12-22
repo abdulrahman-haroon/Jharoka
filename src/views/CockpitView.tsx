@@ -2,8 +2,8 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { GroupPicker } from "../components/GroupTabs";
 import { agentClis, taskInterrupt, taskQueue, taskSteer, taskUnqueue, availableProjectEditors, getSettings, openProjectEditor, projectBranch, saveSettings, sessionHistory, taskDismiss, taskReadAloud, taskSend, taskSetModel, taskStart, taskStop, workspaceForgetFolder, type Agent, type AgentCli, type AgentTask, type Dashboard, type Project, type ProjectEditor, type SessionRow } from "../api";
 import { groupColor, type GroupInfo } from "../features/groups";
-import { providerName } from "../components/Agents";
-import { PlusIcon, SearchIcon } from "../components/Icons";
+import { AgentName, providerName } from "../components/Agents";
+import { PlusIcon, RefreshIcon, SearchIcon } from "../components/Icons";
 import { modelName } from "../features/models";
 import { ModelSelect } from "../components/cockpit/ModelSelect";
 import { PluginsModal } from "../components/PluginsModal";
@@ -34,6 +34,7 @@ type Props = {
   onProject: (name: string) => void;
   onAdd: (mode: "add" | "clone" | "roots") => void;
   onChange: () => void;
+  onRefresh: () => void;
   onProjectsChange: () => void;
   onTitle: (title: string) => void;
 };
@@ -103,7 +104,9 @@ function RailRing({ tone }: { tone: Tone }) {
   );
 }
 
-export function CockpitView({ target, data, tasks, projects, rawProjects, groups, group, onGroup, voice, onProject, onAdd, onChange, onProjectsChange, onTitle }: Props) {
+export function CockpitView({ target, data, tasks, projects, rawProjects, groups, group, onGroup, voice, onProject, onAdd, onChange, onRefresh, onProjectsChange, onTitle }: Props) {
+  const [sync, setSync] = useState(0);
+  const refresh = () => { setSync((n) => n + 1); onRefresh(); };
   const project = target.project || projects[0]?.name || "";
   const raw = rawProjects.find((p) => sameProject(p.name, project));
   const [sel, setSel] = useState<Selection>({ kind: "new" });
@@ -305,11 +308,13 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
 
       <aside className="ck-list" aria-label="Conversations">
         <div className="ck-list-head">
-          <h1 className="ck-project" title={project}>{project || "No project"}</h1>
+          <div className="ck-title-row">
+            <h1 className="ck-project" title={project}>{project || "No project"}</h1>
+            <button type="button" className="sh-refresh" onClick={refresh} aria-label="Refresh conversations" title="Reload conversations and projects now"><RefreshIcon size={15} /></button>
+          </div>
           {raw && <div className="ck-path sh-mono" title={raw.path}>{raw.path}{branch ? ` · ${branch}` : ""}</div>}
           <div className="ck-list-btns">
             <button type="button" className="sh-btn sh-pri" disabled={!project} onClick={() => setSel({ kind: "new" })}>New task</button>
-            <button type="button" className="sh-btn" onClick={() => onAdd("clone")}>Clone</button>
           </div>
           <div className="ck-editor" onKeyDown={(e) => { if (e.key === "Escape") setEditorMenu(false); }}>
             <button type="button" className="sh-btn ck-editor-toggle" disabled={!raw} aria-expanded={editorMenu} aria-controls="ck-editors" title="Open the project in an installed editor; the selected conversation may not open automatically" onClick={showEditors}>Open in…</button>
@@ -330,7 +335,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
               <span className={`sh-dot sh-${s.state === "needs_you" ? "need" : "work"}`} aria-hidden="true" />
               <span className="ck-conv-title">{s.title || "Conversation"}</span>
               <span className="ck-conv-time">{since(s.state_since ?? s.last_active)}</span>
-              <span className="ck-conv-meta">{providerName(s.provider)} · {busyText(s)} in {where(s.entrypoint)}</span>
+              <span className="ck-conv-meta"><AgentName provider={s.provider} /> · {busyText(s)} in {where(s.entrypoint)}</span>
             </button>
           ))}
           {own.map((t) => (
@@ -338,7 +343,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
               <span className={`sh-dot sh-${taskTone(t.status)}`} aria-hidden="true" />
               <span className="ck-conv-title">{titleOf(t)}</span>
               <span className="ck-conv-time">{since(t.started)}</span>
-              <span className="ck-conv-meta">{t.agent === "copilot" ? "Copilot" : "Claude"} · {taskActivity(t)}</span>
+              <span className="ck-conv-meta"><AgentName provider={t.agent === "copilot" ? "copilot" : "claude"} /> · {taskActivity(t)}</span>
             </button>
           ))}
           <h2 className="sh-cap ck-grp">Earlier</h2>
@@ -348,7 +353,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
               <span className="sh-dot sh-idle" aria-hidden="true" />
               <span className="ck-conv-title">{s.marks.name || s.title || s.last_prompt || "Untitled"}</span>
               <span className="ck-conv-time">{since(s.last_active)}</span>
-              <span className="ck-conv-meta">{providerName(s.provider)} · {s.saved ? "saved copy" : `${duration(s.active_secs * 1000)} active`}</span>
+              <span className="ck-conv-meta"><AgentName provider={s.provider} /> · {s.saved ? "saved copy" : `${duration(s.active_secs * 1000)} active`}</span>
             </button>
           ))}
         </div>
@@ -442,7 +447,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
           </div>
         )}
         {sel.kind === "session" && sessionProvider && openAgent && <SessionThread key={openAgent.id} id={sel.id} provider={sessionProvider} running={(liveSession?.agents.find((a) => a.id === openAgent.id) ?? openAgent).running} agent={openAgent.id} />}
-        {sel.kind === "session" && sessionProvider && !openAgent && <SessionThread id={sel.id} provider={sessionProvider} running={runningElsewhere} />}
+        {sel.kind === "session" && sessionProvider && !openAgent && <SessionThread key={`${sel.id}:${sync}`} id={sel.id} provider={sessionProvider} running={runningElsewhere} />}
         {sel.kind === "session" && !sessionProvider && <div className="ck-feed"><p className="sh-s sh-t3 ck-center">Loading…</p></div>}
         {sel.kind === "task" && !task && <div className="ck-feed"><p className="sh-s sh-t3 ck-center">Opening the task…</p></div>}
 

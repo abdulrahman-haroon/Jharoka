@@ -1120,3 +1120,13 @@ html, body, #root { height: 100%; overflow: hidden; }
 .hs-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hs-ordered { grid-template-columns: minmax(0, 1fr); max-width: 420px; }
 .hs-order { margin-left: auto; }
+
+.ck-ag { font-weight: 600; color: var(--claude); }
+.ck-ag-codex { color: var(--codex); }
+.ck-ag-copilot { color: var(--copilot); }
+.ck-mark-claude { background: var(--claude); }
+.ck-mark-codex { background: var(--codex); }
+.ck-mark-copilot { background: var(--copilot); }
+.ck-title-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ck-title-row .ck-project { min-width: 0; }
+.ck-title-row .sh-refresh { flex: none; margin-left: 0; }

@@ -26,8 +26,8 @@ export function Prose({ text }: { text: string }) {
   return <Markdown text={text} />;
 }
 
-function Who({ name }: { name: string }) {
-  return <div className="ck-who"><span className="ck-mark" aria-hidden="true" />{name}</div>;
+function Who({ name, provider }: { name: string; provider: string }) {
+  return <div className="ck-who"><span className={`ck-mark ck-mark-${provider}`} aria-hidden="true" />{name}</div>;
 }
 
 function Steps({ steps }: { steps: string[] }) {
@@ -230,7 +230,7 @@ export function TaskThread({ t, onChange, onError }: { t: AgentTask; onChange: (
           ? <div key={i} className="ck-note sh-s sh-t3"><span>{b.text}</span></div>
           : (
             <div key={i} className="ck-agent">
-              {(i === 0 || list[i - 1].kind !== "agent") && <Who name={t.agent === "copilot" ? "Copilot" : "Claude"} />}
+              {(i === 0 || list[i - 1].kind !== "agent") && <Who name={t.agent === "copilot" ? "Copilot" : "Claude"} provider={t.agent === "copilot" ? "copilot" : "claude"} />}
               {b.text && <Prose text={b.text} />}
               <Steps steps={b.steps} />
             </div>
@@ -285,7 +285,7 @@ export function SessionThread({ id, provider, running, agent }: { id: string; pr
       {data && data.messages.length === 0 && <p className="sh-s sh-t3 ck-center">No conversation text found for this session.</p>}
       {data?.messages.map((m, i) => (m.role === "you"
         ? <div key={i} className="ck-you">{agent && <span className="sh-cap ck-task">Task given</span>}{m.text}{!agent && m.images > 0 && <SentPictures id={id} at={m.at} count={m.images} onOpen={lightbox.open} />}</div>
-        : <div key={i} className="ck-agent">{(i === 0 || data.messages[i - 1].role !== "agent") && <Who name={providerName(provider)} />}{m.text && <Prose text={m.text} />}{m.steps.length > 0 && <Steps steps={m.steps} />}</div>))}
+        : <div key={i} className="ck-agent">{(i === 0 || data.messages[i - 1].role !== "agent") && <Who name={providerName(provider)} provider={provider} />}{m.text && <Prose text={m.text} />}{m.steps.length > 0 && <Steps steps={m.steps} />}</div>))}
     </Feed>
   );
 }
