@@ -274,6 +274,8 @@ export default function Dashboard() {
           onChat={(project, session) => openCockpit(project, { session })}
           onAdd={() => setAdding("add")}
           onChange={loadAgentTasks}
+          version={version}
+          updateTo={update?.available ?? null}
           shortcuts={shortcuts.list.flatMap((id) => PAGES.filter((p) => p.id === id))}
           onGo={(id) => navigate(id as PageId)}
         />

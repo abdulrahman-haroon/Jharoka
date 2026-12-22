@@ -32,6 +32,8 @@ type Props = {
   onChat: (project: string, session: string) => void;
   onAdd: () => void;
   onChange: () => void;
+  version: string;
+  updateTo: string | null;
   shortcuts: { id: string; label: string; subtitle: string; icon: ReactNode }[];
   onGo: (id: string) => void;
 };
@@ -196,7 +198,7 @@ function Sparkline({ values }: { values: number[] }) {
   );
 }
 
-export function OrbitHome({ data, tasks, projects: everyProject, groups, group, onGroup, voice, onProject, onTask, onChat, onAdd, onChange, shortcuts, onGo }: Props) {
+export function OrbitHome({ data, tasks, projects: everyProject, groups, group, onGroup, voice, onProject, onTask, onChat, onAdd, onChange, version, updateTo, shortcuts, onGo }: Props) {
   const projects = group ? everyProject.filter((p) => p.group === group) : everyProject;
   const [fieldRef, size] = useSize<HTMLDivElement>();
   const zoom = useZoom(fieldRef, size);
@@ -375,6 +377,12 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
           ))}
         </section>
         <div className="sh-grow" />
+        {version && (
+          <button type="button" className={`orbit-ver ${updateTo ? "orbit-ver-new" : ""}`} onClick={() => onGo("updates")} title="Open Updates">
+            <span>{updateTo ? `Update to ${updateTo} available` : `Version ${version}`}</span>
+            <span className="orbit-ver-act">{updateTo ? "Install" : "Check for updates"}</span>
+          </button>
+        )}
         {data && (
           <section className="orbit-today" aria-labelledby="orbit-today">
             <h2 id="orbit-today" className="sh-cap">Today</h2>
@@ -535,7 +543,6 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
             ))}
           </ol>
         </section>
-        <div className="sh-s sh-t3 orbit-local">Usage is read from logs on this PC</div>
       </aside>
     </div>
   );
