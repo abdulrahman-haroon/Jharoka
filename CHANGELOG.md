@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.11.0
+
+- **A new Home:** Your projects sit on rings around the eye, and each chat is a small moon around its project: amber needs you, blue is running, green is finished and waiting for your review, grey is idle. Zoom with the wheel, drag to move, and a quiet-projects list holds the rest. A review panel goes through finished chats one at a time.
+- **Linked projects:** Projects of one product (for example `Shop_FE` and `Shop_BE`) are found by name and drawn side by side with glowing threads. Hover one to light up its family, right-click to link any two projects yourself. A quick hover card shows its chats, context size and links without getting in the way.
+- **Isolated copies:** Start a new chat in its own git worktree, then accept it into your branch or discard it. Nothing is merged unless the project is clean.
+- **Copilot chats:** Start, continue and answer GitHub Copilot CLI conversations inside Jharoka. Permissions go through the same safe policy as Claude chats.
+- **Steer, Queue and Interrupt:** While Claude works, send a message that joins the same task, queue up to five messages (with their files) for afterwards, or interrupt without closing the chat.
+- **Phone ready:** Chats that Claude Code has connected to Remote Control show a "Phone ready" badge. Continue on phone reopens an idle chat in a terminal with Remote Control on, so you can pick it up in the Claude app.
+- **Real Claude usage:** The 5-hour and weekly bars come from Claude Code's own usage report (no tokens spent, your login is never read), with a refresh button. CPU and memory meters sit in the top bar and the floating window.
+- **Cheaper chats:** An optional lean start trims the fixed start-up context of a new chat by about half.
+- **Cockpit:** Chats open at the bottom with jump buttons, colours show which agent each chat belongs to, a refresh button reloads the list, long-chat warnings are a compact card, and `/compact` is understood (including when you compact elsewhere). The Files tab is a tree, and there is a Plugins tab.
+- **Home shortcuts:** Pick up to eight pages as buttons on Home. Settings were reorganised, with a Projects tab to hide projects you don't want to see.
+- **Tidier app shell:** The version sits in the top bar with a badge when an update is ready, Add or clone is pinned to the top of the project list, and the tray icon is now the same logo as the taskbar with a small status lamp.
+
 ## 0.10.1
 
 - **Open in an editor:** The Cockpit detects supported installed editors and opens the selected project in one of them. Copilot conversations remain read-only in Jharoka.
