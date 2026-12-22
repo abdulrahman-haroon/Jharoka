@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { gigabytes, useMachine } from "./features/machine";
 import { GROUPS, PAGES, type PageId } from "./features/pages";
 import { useShortcuts } from "./features/useShortcuts";
-import { refreshUsage as refreshUsageNow, autoCheckEnabled, backgroundTasks, checkUpdate, claudePlugins, getSettings, hookStatus, takeNav, taskList, toggleWidget, useDashboard, voiceContext, workspaceProjects, projectGroups, type Groups, type AgentTask, type BackgroundTask, type HookStatus, type Nav, type PlanLimit, type Project, type UpdateInfo, type VoiceSettings } from "./api";
+import { refreshUsage as refreshUsageNow, autoCheckEnabled, backgroundTasks, appVersion, checkUpdate, claudePlugins, getSettings, hookStatus, takeNav, taskList, toggleWidget, useDashboard, voiceContext, workspaceProjects, projectGroups, type Groups, type AgentTask, type BackgroundTask, type HookStatus, type Nav, type PlanLimit, type Project, type UpdateInfo, type VoiceSettings } from "./api";
 import { HomeIcon, RefreshIcon, PlugIcon, SpinIcon } from "./components/Icons";
 import { SessionsView } from "./views/SessionsView";
 import { ProjectsView } from "./views/ProjectsView";
@@ -119,6 +119,8 @@ export default function Dashboard() {
   const recheck = useCallback(() => { hookStatus().then(setHooks).catch(() => {}); }, []);
   useEffect(recheck, [recheck]);
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
+  const [version, setVersion] = useState("");
+  useEffect(() => { appVersion().then(setVersion).catch(() => {}); }, []);
   useEffect(() => { if (autoCheckEnabled()) checkUpdate().then(setUpdate).catch(() => {}); }, []);
 
   useEffect(() => {
@@ -252,6 +254,8 @@ export default function Dashboard() {
           <span className="sh-dot sh-mic-dot" aria-hidden="true" />
           <span className="sh-hide-s">{micChip.text}</span>
         </button>
+        {update?.available && <button type="button" className="sh-chip sh-chip-update" onClick={() => navigate("updates")} title={`Version ${update.available} is ready. Open Updates to install it`}>Update to {update.available}</button>}
+        {version && <button type="button" className="sh-chip sh-ver" onClick={() => navigate("updates")} title="Check for updates" aria-label={`Version ${version}. Open Updates`}>v{version}</button>}
       </header>
       <div className="sh-slot"><SetupBar setup={setup} onOpen={setWizard} /></div>
 

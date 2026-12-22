@@ -269,9 +269,18 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
   return (
     <div ref={box} className={`cockpit ${inspector ? "" : "cockpit-no-insp"} ${railOpen ? "cockpit-rail-open" : ""}`} style={{ "--ck-rail": `${rail}px`, "--ck-insp": `${insp}px` } as React.CSSProperties}>
       <nav className={`ck-rail ${railOpen ? "ck-rail-open" : ""}`} aria-label="Projects">
+        <div className="ck-rail-top">
+        <div className="ck-rail-head">
         <button type="button" className="sh-icon-btn ck-rail-toggle" onClick={toggleRail} aria-expanded={railOpen} aria-label={railOpen ? "Collapse the project list" : "Show project names"} title={railOpen ? "Collapse" : "Show project names"}>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path d={railOpen ? "M15 6l-6 6 6 6" : "M9 6l6 6-6 6"} /></svg>
         </button>
+        {railOpen && <button type="button" className="sh-btn ck-rail-add" onClick={() => onAdd("add")} title="Add a folder or clone a repository"><PlusIcon size={14} />Add or clone</button>}
+        </div>
+        {!railOpen && (
+          <button type="button" className="ck-pj ck-pj-add" onClick={() => onAdd("add")} aria-label="Add or clone a project" title="Add or clone a project">
+            <span className="ck-pj-disc"><PlusIcon size={14} /></span>
+          </button>
+        )}
         {railOpen && (
           <div className="ck-rail-find">
             <label className="ck-rail-filter">
@@ -281,6 +290,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
             <GroupPicker groups={groups} value={group} total={projects.length} onChange={onGroup} />
           </div>
         )}
+        </div>
         {shownProjects.map((p, i) => (
           <Fragment key={p.name}>
           {groups.length > 1 && (i === 0 || shownProjects[i - 1].group !== p.group) && (railOpen ? <p className="ck-grp"><i className="gt-dot" style={{ background: groupColor(p.group) }} aria-hidden="true" />{groups.find((g) => g.key === p.group)?.label}</p> : <hr className="ck-grp-line" />)}
@@ -300,10 +310,6 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
           </Fragment>
         ))}
         {railOpen && shownProjects.length === 0 && <p className="sh-s sh-t3 ck-rail-none">No project matches.</p>}
-        <button type="button" className="ck-pj ck-pj-add" onClick={() => onAdd("add")} aria-label="Add or clone a project" title="Add or clone a project">
-          <span className="ck-pj-disc"><PlusIcon size={14} /></span>
-          {railOpen && <span className="ck-pj-text"><span className="ck-pj-name">Add or clone</span></span>}
-        </button>
       </nav>
 
       <aside className="ck-list" aria-label="Conversations">

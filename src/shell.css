@@ -365,7 +365,7 @@ select.sh-input { padding-right: 6px; }
 .cockpit { --ck-rail: 56px; --ck-insp: 392px; position: relative; display: grid; grid-template-columns: var(--ck-rail) 264px minmax(0, 1fr) var(--ck-insp); min-height: 0; height: 100%; overflow: hidden; }
 .cockpit-no-insp { grid-template-columns: var(--ck-rail) 264px minmax(0, 1fr); }
 .cockpit h1, .cockpit h2 { margin: 0; }
-.ck-rail { display: flex; flex-direction: column; align-items: center; gap: 12px; min-height: 0; padding: 12px 0 32px; border-right: 1px solid var(--sh-hair); overflow-y: auto; scrollbar-width: none; }
+.ck-rail { display: flex; flex-direction: column; align-items: center; gap: 12px; min-height: 0; padding: 0 0 32px; border-right: 1px solid var(--sh-hair); overflow-y: auto; scrollbar-width: none; }
 .ck-rail-toggle { flex: none; }
 .ck-pj { position: relative; display: flex; align-items: center; gap: 12px; flex: none; padding: 0; border: 0; background: transparent; color: var(--sh-t2); font: 600 11px/16px var(--sh-font); text-align: left; }
 .ck-pj-disc { position: relative; display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: 50%; background: var(--sh-raise); }
@@ -374,8 +374,7 @@ select.sh-input { padding-right: 6px; }
 .ck-pj-on::after { content: ""; position: absolute; left: -10px; top: 10px; width: 2px; height: 16px; border-radius: 1px; background: var(--sh-accent); }
 .ck-pj-add .ck-pj-disc { background: transparent; border: 1px dashed var(--sh-hair2); color: var(--sh-t3); }
 .ck-pj-add:hover .ck-pj-disc { background: transparent; border-color: var(--sh-accent); color: var(--sh-accent); }
-.ck-rail-open { align-items: stretch; gap: 4px; padding: 12px 8px 32px; }
-.ck-rail-open .ck-rail-toggle { align-self: flex-end; }
+.ck-rail-open { align-items: stretch; gap: 4px; padding: 0 8px 32px; }
 .ck-rail-open .ck-pj { width: 100%; padding: 6px 8px; border-radius: 8px; }
 .ck-rail-open .ck-pj:hover { background: var(--sh-raise); }
 .ck-rail-open .ck-pj-on { background: var(--sh-accent-soft); }
@@ -1130,3 +1129,13 @@ html, body, #root { height: 100%; overflow: hidden; }
 .ck-title-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .ck-title-row .ck-project { min-width: 0; }
 .ck-title-row .sh-refresh { flex: none; margin-left: 0; }
+
+.ck-rail-top { position: sticky; top: 0; z-index: 2; display: flex; flex-direction: column; align-items: center; gap: 8px; width: 100%; padding: 10px 0 8px; background: var(--sh-bg); }
+.ck-rail-open .ck-rail-top { align-items: stretch; padding: 10px 0 6px; }
+.ck-rail-head { display: flex; align-items: center; justify-content: center; gap: 8px; }
+.ck-rail-head .ck-rail-add { flex: 1; min-width: 0; justify-content: center; gap: 6px; color: var(--sh-accent); border-color: var(--sh-accent); background: var(--sh-accent-soft); }
+.ck-rail-top .ck-rail-find { margin: 0; }
+.ck-rail-top .ck-pj-add { width: auto; }
+.sh-chip-update { padding: 0 10px; background: var(--sh-accent); color: #04110e; font-weight: 600; cursor: pointer; }
+.sh-ver { color: var(--sh-t3); cursor: pointer; font-variant-numeric: tabular-nums; }
+.sh-ver:hover { color: var(--sh-t1); background: var(--sh-hover); }
