@@ -1294,10 +1294,10 @@ async fn task_start(app: AppHandle, project: String, prompt: String, resume: Opt
         let prompt = format!("{prompt}{files}");
         let options = assistant::NewChat { isolate: isolate == Some(true), lean: lean == Some(true), copilot: agent.as_deref() == Some("copilot") };
         if options.isolate || options.lean || options.copilot {
-            if resume.is_some() {
-                return Err("An isolated copy, a lean start or another agent only works for a new chat.".into());
+            if resume.is_some() && (options.isolate || options.lean || !options.copilot) {
+                return Err("An isolated copy or a lean start only works for a new chat.".into());
             }
-            return assistant::start_new_task(&handle, s, &project, &prompt, model, effort, options, &pictures);
+            return assistant::start_new_task(&handle, s, &project, &prompt, resume.as_deref(), model, effort, options, &pictures);
         }
         assistant::start_task(&handle, s, &project, &prompt, resume.as_deref().map(|r| (r, false)), model, effort, &pictures)
     })

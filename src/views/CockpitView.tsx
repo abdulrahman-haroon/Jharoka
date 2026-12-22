@@ -230,7 +230,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
   };
   const commands = task?.commands.length ? task.commands : own.find((t) => t.commands.length)?.commands ?? tasks.find((t) => t.commands.length)?.commands ?? [];
   const startTask = (name: string, text: string, resume: string | null, images: Parameters<typeof taskStart>[3]) =>
-    taskStart(name, text, resume, images, (sel.kind === "new" ? newModel : modelPick) || null, (sel.kind === "new" ? newEffort : effortPick) || null, sel.kind === "new" && newIsolate && !resume, sel.kind === "new" && newLean && !resume && newAgent === "claude", sel.kind === "new" && !resume && newAgent === "copilot" ? "copilot" : "claude").then((id) => {
+    taskStart(name, text, resume, images, (sel.kind === "new" ? newModel : modelPick) || null, (sel.kind === "new" ? newEffort : effortPick) || null, sel.kind === "new" && newIsolate && !resume, sel.kind === "new" && newLean && !resume && newAgent === "claude", (resume ? row?.provider === "copilot" || task?.agent === "copilot" : sel.kind === "new" && newAgent === "copilot") ? "copilot" : "claude").then((id) => {
       onChange();
       if (!sameProject(name, project)) onProject(name);
       setSel({ kind: "task", id });
@@ -260,7 +260,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
   const five = data ? claudeFiveHour(data.limits) : null;
   const week = data?.limits.find((l) => l.provider === "claude" && /week/i.test(l.window));
   const live = task && (task.status === "working" || task.status === "waiting");
-  const resumable = row && row.provider === "claude" && !row.saved;
+  const resumable = row && !row.saved && (row.provider === "claude" || (row.provider === "copilot" && copilotReady && row.entrypoint !== "visual-studio"));
 
   return (
     <div ref={box} className={`cockpit ${inspector ? "" : "cockpit-no-insp"} ${railOpen ? "cockpit-rail-open" : ""}`} style={{ "--ck-rail": `${rail}px`, "--ck-insp": `${insp}px` } as React.CSSProperties}>
@@ -441,9 +441,9 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
               onSend={(text, images) => startTask(newProject, text, null, images)} />
           )}
           {task && <ContextWarning used={task.context_tokens} busy={!(task.status === "idle" || ((task.status === "error" || task.status === "stopped") && !!task.session_id))} hint={live ? "Available when Claude has finished" : undefined} onCompact={() => (task.status === "idle" ? run(taskSend(task.id, "/compact", []).then(onChange)) : run(startTask(task.project, "/compact", task.session_id, [])))} />}
-          {row && resumable && !runningElsewhere && liveSession?.context_pct != null && <ContextWarning used={Math.round((liveSession.context_pct / 100) * CONTEXT_WINDOW_TOKENS)} busy={false} onCompact={() => run(startTask(project, "/compact", row.id, []))} />}
+          {row && resumable && row.provider === "claude" && !runningElsewhere && liveSession?.context_pct != null && <ContextWarning used={Math.round((liveSession.context_pct / 100) * CONTEXT_WINDOW_TOKENS)} busy={false} onCompact={() => run(startTask(project, "/compact", row.id, []))} />}
           {task && task.agent === "claude" && <SessionStrip model={task.model} picked={liveTask ? "" : modelPick} context={task.context_pct} contextTokens={task.context_tokens} mode={task.details.permission_mode} applies={liveTask ? "now" : "next"} effort={task.effort} pickedEffort={liveTask ? "" : effortPick} effortLocked={liveTask} onPick={pickModel} onEffort={setEffortPick} onPlugins={() => setPluginsOpen(true)} />}
-          {row && resumable && !runningElsewhere && <SessionStrip model={row.model} picked={modelPick} context={liveSession?.context_pct ?? null} contextTokens={null} mode="default" applies="next" pickedEffort={effortPick} onPick={pickModel} onEffort={setEffortPick} onPlugins={() => setPluginsOpen(true)} />}
+          {row && resumable && row.provider === "claude" && !runningElsewhere && <SessionStrip model={row.model} picked={modelPick} context={liveSession?.context_pct ?? null} contextTokens={null} mode="default" applies="next" pickedEffort={effortPick} onPick={pickModel} onEffort={setEffortPick} onPlugins={() => setPluginsOpen(true)} />}
           {task && (
             <Composer key={task.id} imageKey={task.id} label="Your next message" voice={voice} commands={commands} onError={setError}
               placeholder={task.status === "idle" ? "Reply, or give the next step" : task.status === "waiting" ? `${task.agent === "copilot" ? "Copilot" : "Claude"} is waiting for your answer above` : live ? `${task.agent === "copilot" ? "Copilot" : "Claude"} is working. Stop it to change course.` : task.session_id ? "Continue this conversation" : "This task can't be continued"}

@@ -7,7 +7,7 @@ const PROTOCOL: u64 = 1;
 const METHOD_NOT_FOUND: i64 = -32601;
 const AUTH_REQUIRED: i64 = -32000;
 const MAX_TOOLS: usize = 400;
-const QUIET_UPDATES: [&str; 5] = ["user_message_chunk", "agent_thought_chunk", "usage_update", "session_info_update", "plan_removed"];
+const QUIET_UPDATES: [&str; 6] = ["user_message_chunk", "agent_thought_chunk", "session_info_update", "plan_removed", "config_option_update", "current_mode_update"];
 
 #[derive(Debug, Clone, PartialEq)]
 struct Choice {
@@ -23,6 +23,8 @@ pub struct Step {
 
 pub struct Bridge {
     cwd: String,
+    resume: Option<String>,
+    loading: bool,
     next: u64,
     init_id: u64,
     session_request: Option<u64>,
@@ -83,9 +85,11 @@ pub fn claude_tool(tool: &Value) -> (String, Value) {
 }
 
 impl Bridge {
-    pub fn new(cwd: &str) -> (Bridge, String) {
+    pub fn new(cwd: &str, resume: Option<&str>) -> (Bridge, String) {
         let bridge = Bridge {
             cwd: cwd.to_string(),
+            resume: resume.map(String::from),
+            loading: false,
             next: 1,
             init_id: 0,
             session_request: None,
@@ -145,6 +149,9 @@ impl Bridge {
     }
 
     fn update(&mut self, update: &Value, step: &mut Step) {
+        if self.loading {
+            return;
+        }
         match update["sessionUpdate"].as_str() {
             Some("agent_message_chunk") => {
                 if update["content"]["type"] == "text" {
@@ -178,6 +185,11 @@ impl Bridge {
                     self.flush_text(step);
                     self.messages += 1;
                     step.to_task.push(assistant(self.messages, vec![json!({ "type": "tool_use", "id": format!("acp-plan-{}", self.messages), "name": "TodoWrite", "input": { "todos": todos } })]));
+                }
+            }
+            Some("usage_update") => {
+                if let (Some(used), Some(size)) = (update["used"].as_u64(), update["size"].as_u64().filter(|s| *s > 0)) {
+                    step.to_task.push(json!({ "type": "system", "subtype": "context", "used": used, "size": size }).to_string());
                 }
             }
             Some("available_commands_update") => {
@@ -238,11 +250,26 @@ impl Bridge {
             }
             let next = self.id();
             self.session_request = Some(next);
-            step.to_agent.push(request(next, "session/new", json!({ "cwd": self.cwd, "mcpServers": [] })));
+            match self.resume.clone() {
+                Some(old) if v["result"]["agentCapabilities"]["loadSession"] == true => {
+                    self.loading = true;
+                    step.to_agent.push(request(next, "session/load", json!({ "sessionId": old, "cwd": self.cwd, "mcpServers": [] })));
+                }
+                Some(_) => {
+                    let refusal = json!({ "error": { "code": 0, "message": "This version of Copilot can't continue an earlier conversation. Start a new task instead." } });
+                    self.finish_turn(&refusal, &mut step);
+                }
+                None => step.to_agent.push(request(next, "session/new", json!({ "cwd": self.cwd, "mcpServers": [] }))),
+            }
         } else if self.session_request == Some(id) {
-            let Some(session) = v["result"]["sessionId"].as_str().map(String::from) else {
-                self.finish_turn(&v, &mut step);
-                return step;
+            self.loading = false;
+            let session = match (&self.resume, v["result"]["sessionId"].as_str()) {
+                (Some(old), _) if v.get("error").is_none() => old.clone(),
+                (None, Some(new)) => new.to_string(),
+                _ => {
+                    self.finish_turn(&v, &mut step);
+                    return step;
+                }
             };
             self.session = Some(session.clone());
             step.to_task.push(json!({ "type": "system", "subtype": "init", "session_id": session, "model": "copilot" }).to_string());
@@ -368,7 +395,7 @@ mod tests {
     }
 
     fn ready(cwd: &str) -> Bridge {
-        let (mut b, first) = Bridge::new(cwd);
+        let (mut b, first) = Bridge::new(cwd, None);
         assert_eq!(serde_json::from_str::<Value>(&first).unwrap()["method"], "initialize");
         let step = b.from_agent(r#"{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":1,"agentCapabilities":{}}}"#);
         assert_eq!(parse(&step.to_agent)[0]["method"], "session/new");
@@ -378,7 +405,7 @@ mod tests {
 
     #[test]
     fn the_handshake_waits_for_the_session_before_sending_the_first_prompt() {
-        let (mut b, _) = Bridge::new("/work/app");
+        let (mut b, _) = Bridge::new("/work/app", None);
         let user = r#"{"type":"user","message":{"role":"user","content":"hello"}}"#;
         assert_eq!(b.from_task(user), Step::default());
         let step = b.from_agent(r#"{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":1}}"#);
@@ -484,7 +511,7 @@ mod tests {
     #[test]
     fn the_streams_translate_in_both_directions_over_plain_pipes() {
         let raw = Arc::new(Mutex::new(Vec::<u8>::new()));
-        let (bridge, init) = Bridge::new("/w");
+        let (bridge, init) = Bridge::new("/w", None);
         let bridge: Shared = Arc::new(Mutex::new(bridge));
         raw.lock().unwrap().extend_from_slice(format!("{init}\n").as_bytes());
         let mut out = Translator::new(raw.clone(), bridge.clone());
@@ -515,11 +542,57 @@ mod tests {
 
     #[test]
     fn a_missing_sign_in_is_explained_in_plain_words() {
-        let (mut b, _) = Bridge::new("/w");
+        let (mut b, _) = Bridge::new("/w", None);
         b.from_agent(r#"{"jsonrpc":"2.0","id":0,"result":{}}"#);
         let step = b.from_agent(r#"{"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"auth_required"}}"#);
         let result = &parse(&step.to_task)[0];
         assert_eq!(result["is_error"], true);
         assert!(result["result"].as_str().unwrap().contains("sign in"));
+    }
+
+    #[test]
+    fn continuing_an_earlier_conversation_loads_it_quietly_and_then_prompts() {
+        let (mut b, first) = Bridge::new("/w", Some("old-session"));
+        assert_eq!(serde_json::from_str::<Value>(&first).unwrap()["method"], "initialize");
+        b.from_task(r#"{"type":"user","message":{"role":"user","content":"carry on"}}"#);
+        let step = b.from_agent(r#"{"jsonrpc":"2.0","id":0,"result":{"agentCapabilities":{"loadSession":true}}}"#);
+        let load = &parse(&step.to_agent)[0];
+        assert_eq!((load["method"].as_str(), load["params"]["sessionId"].as_str()), (Some("session/load"), Some("old-session")));
+        let replay = json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "update": { "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "OLD HISTORY" } } } }).to_string();
+        assert_eq!(b.from_agent(&replay), Step::default());
+        let done = b.from_agent(&format!(r#"{{"jsonrpc":"2.0","id":{},"result":{{}}}}"#, load["id"]));
+        let sent = parse(&done.to_agent);
+        assert_eq!((sent[0]["method"].as_str(), sent[0]["params"]["sessionId"].as_str(), sent[0]["params"]["prompt"][0]["text"].as_str()), (Some("session/prompt"), Some("old-session"), Some("carry on")));
+        assert_eq!(parse(&done.to_task)[0]["session_id"], "old-session");
+        let pid = sent[0]["id"].as_u64().unwrap();
+        b.from_agent(&json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "update": { "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "Sure." } } } }).to_string());
+        let end = b.from_agent(&format!(r#"{{"jsonrpc":"2.0","id":{pid},"result":{{"stopReason":"end_turn"}}}}"#));
+        assert_eq!(parse(&end.to_task)[0]["message"]["content"][0]["text"], "Sure.");
+    }
+
+    #[test]
+    fn an_agent_that_cannot_load_sessions_is_never_silently_replaced_by_a_new_one() {
+        let (mut b, _) = Bridge::new("/w", Some("old"));
+        let step = b.from_agent(r#"{"jsonrpc":"2.0","id":0,"result":{"agentCapabilities":{}}}"#);
+        assert!(step.to_agent.is_empty());
+        let result = &parse(&step.to_task)[0];
+        assert_eq!((result["is_error"].as_bool(), result["result"].as_str().unwrap().contains("can't continue")), (Some(true), true));
+        let (mut failing, _) = Bridge::new("/w", Some("old"));
+        let load = parse(&failing.from_agent(r#"{"jsonrpc":"2.0","id":0,"result":{"agentCapabilities":{"loadSession":true}}}"#).to_agent).remove(0);
+        let failed = failing.from_agent(&format!(r#"{{"jsonrpc":"2.0","id":{},"error":{{"code":-32602,"message":"No such session"}}}}"#, load["id"]));
+        assert_eq!(parse(&failed.to_task)[0]["result"], "No such session");
+    }
+
+    #[test]
+    fn the_context_size_and_chatty_updates_are_handled_without_noise() {
+        let mut b = ready("/w");
+        let update = |u: Value| json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "update": u } }).to_string();
+        let usage = b.from_agent(&update(json!({ "sessionUpdate": "usage_update", "used": 18310, "size": 922000 })));
+        let line = &parse(&usage.to_task)[0];
+        assert_eq!((line["subtype"].as_str(), line["used"].as_u64(), line["size"].as_u64()), (Some("context"), Some(18310), Some(922000)));
+        assert!(b.from_agent(&update(json!({ "sessionUpdate": "usage_update", "used": 5 }))).to_task.is_empty());
+        for quiet in ["config_option_update", "current_mode_update", "session_info_update"] {
+            assert!(b.from_agent(&update(json!({ "sessionUpdate": quiet }))).to_task.is_empty());
+        }
     }
 }

@@ -319,6 +319,7 @@ impl Task {
         let Ok(v) = serde_json::from_str::<Value>(line) else { return out };
         match v["type"].as_str() {
             Some("system") if v["subtype"] == "init" => self.apply_init(&v),
+            Some("system") if v["subtype"] == "context" => self.apply_context(&v),
             Some("assistant") => {
                 self.apply_usage(&v);
                 self.apply_assistant(&v);
@@ -339,6 +340,13 @@ impl Task {
             _ => {}
         }
         out
+    }
+
+    fn apply_context(&mut self, v: &Value) {
+        if let (Some(used), Some(size)) = (v["used"].as_u64(), v["size"].as_u64().filter(|s| *s > 0)) {
+            self.context_tokens = used;
+            self.context_pct = Some(((used as f64 / size as f64) * 100.0).round().min(100.0) as u8);
+        }
     }
 
     fn apply_init(&mut self, v: &Value) {
@@ -629,7 +637,7 @@ impl Tasks {
         self.run(id, task, child, writer, BufReader::new(stdout).lines().map_while(Result::ok), stderr, &first, on_ask)
     }
 
-    pub fn start_copilot(&self, project: &str, folder: &Path, prompt: &str, images: &[Image], on_ask: OnAsk) -> Result<String, String> {
+    pub fn start_copilot(&self, project: &str, folder: &Path, resume: Option<&str>, prompt: &str, images: &[Image], on_ask: OnAsk) -> Result<String, String> {
         let prompt = prompt.trim();
         if prompt.is_empty() {
             return Err("The task must be between 1 and 20,000 characters.".into());
@@ -637,6 +645,7 @@ impl Tasks {
         let id = self.next_id()?;
         let mut task = Task::new(id.clone(), project.to_string(), folder)?;
         task.agent = "copilot";
+        task.resumed = resume.map(String::from);
         let first = task.add_user(prompt, images);
         task.push("note", "Copilot decides what to ask about. Its own settings can allow some actions without asking, which Jharoka cannot see.".into());
         if !images.is_empty() {
@@ -648,7 +657,7 @@ impl Tasks {
             return Err("Couldn't connect to Copilot.".into());
         };
         let raw = Arc::new(Mutex::new(stdin));
-        let (bridge, initialize) = acp::Bridge::new(&folder.to_string_lossy());
+        let (bridge, initialize) = acp::Bridge::new(&folder.to_string_lossy(), resume);
         let bridge: acp::Shared = Arc::new(Mutex::new(bridge));
         if let Err(e) = raw.lock().map_err(|e| e.to_string()).and_then(|mut w| w.write_all(format!("{initialize}\n").as_bytes()).and_then(|_| w.flush()).map_err(|e| e.to_string())) {
             let _ = child.kill();
@@ -1000,7 +1009,7 @@ mod tests {
         t.agent = "copilot";
         let user = t.add_user("Make a file and run the tests", &[]);
         let raw = Arc::new(Mutex::new(Vec::<u8>::new()));
-        let (bridge, init) = acp::Bridge::new(&dir.to_string_lossy());
+        let (bridge, init) = acp::Bridge::new(&dir.to_string_lossy(), None);
         let bridge: acp::Shared = Arc::new(Mutex::new(bridge));
         raw.lock().unwrap().extend_from_slice(format!("{init}\n").as_bytes());
         let mut writer = acp::Translator::new(raw.clone(), bridge.clone());
@@ -1067,6 +1076,19 @@ mod tests {
         plain.add_user("hello", &[]);
         plain.apply_line(r#"{"type":"result","subtype":"success","is_error":false,"result":"","session_id":"s3"}"#);
         assert_eq!(plain.items.last().map(|i| i.kind), Some("you"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_reported_context_size_sets_the_percentage_against_its_own_window() {
+        let dir = sandbox("context-size");
+        let mut t = task(&dir);
+        t.apply_line(r#"{"type":"system","subtype":"context","used":18310,"size":922000}"#);
+        assert_eq!((t.context_tokens, t.context_pct), (18310, Some(2)));
+        t.apply_line(r#"{"type":"system","subtype":"context","used":500000,"size":1000000}"#);
+        assert_eq!(t.context_pct, Some(50));
+        t.apply_line(r#"{"type":"system","subtype":"context","used":5,"size":0}"#);
+        assert_eq!(t.context_pct, Some(50));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

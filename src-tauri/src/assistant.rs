@@ -170,14 +170,14 @@ pub struct NewChat {
     pub copilot: bool,
 }
 
-pub fn start_new_task(app: &AppHandle, state: &AppState, project: &str, prompt: &str, model: Option<&str>, effort: Option<&str>, options: NewChat, images: &[Image]) -> Result<String, String> {
+pub fn start_new_task(app: &AppHandle, state: &AppState, project: &str, prompt: &str, resume: Option<&str>, model: Option<&str>, effort: Option<&str>, options: NewChat, images: &[Image]) -> Result<String, String> {
     let folder = folder_of(state, project).ok_or("This project's folder is unknown.")?;
     let dir = starter::existing_dir(&folder)?;
     let launch = |at: &Path| {
         if options.copilot {
-            start_copilot_in(app, state, project, at, prompt, images)
+            start_copilot_in(app, state, project, at, resume, prompt, images)
         } else {
-            start_in(app, state, project, at, prompt, None, model, effort, options.lean, images)
+            start_in(app, state, project, at, prompt, resume.map(|r| (r, false)), model, effort, options.lean, images)
         }
     };
     if !options.isolate {
@@ -193,10 +193,10 @@ pub fn start_new_task(app: &AppHandle, state: &AppState, project: &str, prompt: 
     }
 }
 
-fn start_copilot_in(app: &AppHandle, state: &AppState, project: &str, dir: &Path, prompt: &str, images: &[Image]) -> Result<String, String> {
+fn start_copilot_in(app: &AppHandle, state: &AppState, project: &str, dir: &Path, resume: Option<&str>, prompt: &str, images: &[Image]) -> Result<String, String> {
     let handle = app.clone();
     let on_ask: workspace::OnAsk = Arc::new(move |project, pending| crate::notify_task_waiting(&handle, project, pending));
-    state.tasks.start_copilot(project, dir, prompt, images, on_ask)
+    state.tasks.start_copilot(project, dir, resume, prompt, images, on_ask)
 }
 
 fn start_in(app: &AppHandle, state: &AppState, project: &str, dir: &Path, prompt: &str, resume: Option<(&str, bool)>, model: Option<&str>, effort: Option<&str>, lean: bool, images: &[Image]) -> Result<String, String> {

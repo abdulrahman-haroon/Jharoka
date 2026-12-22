@@ -1043,3 +1043,11 @@ html, body, #root { height: 100%; overflow: hidden; }
 .sh-refresh:hover:not(:disabled) { background: var(--sh-hover); color: var(--sh-t1); }
 .sh-refresh:focus-visible { outline: 2px solid var(--sh-accent); outline-offset: 1px; }
 .sh-refresh:disabled { cursor: default; }
+.agent-rows { display: flex; flex-direction: column; gap: 10px; margin: 14px 0 12px; padding: 0; list-style: none; }
+.agent-row { display: grid; grid-template-columns: 96px minmax(0, 1fr) auto; align-items: center; gap: 14px; padding: 14px 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--card-2, transparent); }
+.agent-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.agent-main .muted { font-size: 12.5px; }
+.agent-status { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; }
+.agent-paths { margin-top: 4px; }
+.agent-paths summary { cursor: pointer; color: var(--muted); font-size: 13px; padding: 6px 0; }
+@media (max-width: 760px) { .agent-row { grid-template-columns: 1fr; } .agent-status { justify-content: flex-start; } }
