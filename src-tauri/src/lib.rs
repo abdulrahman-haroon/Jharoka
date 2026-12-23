@@ -88,6 +88,10 @@ struct AppState {
     /// Claude Code's plan-limit numbers, saved by the status-line wrapper.
     claude_limits_path: PathBuf,
     claude_probe: Mutex<Vec<logs::PlanLimit>>,
+    claude_models: Mutex<Vec<String>>,
+    claude_catalog: Mutex<Vec<actions::ClaudeModel>>,
+    copilot_probe_dir: PathBuf,
+    copilot_models: Mutex<Vec<copilot::CopilotModel>>,
     claude_usage_path: PathBuf,
     claude_probe_tried: std::sync::atomic::AtomicBool,
     machine: Mutex<system::Sampler>,
@@ -547,6 +551,92 @@ fn spawn_usage_probe(app: AppHandle) {
             std::thread::sleep(USAGE_EVERY);
         }
     });
+}
+
+/// What Claude Code itself resolves its aliases to (`opus`, `sonnet`...), so a new release shows up
+/// without an update of Jharoka. Checked at start and every 6 hours; costs no tokens.
+fn spawn_model_probe(app: AppHandle) {
+    std::thread::spawn(move || loop {
+        let state = app.state::<AppState>();
+        if let Some(home) = copilot_home(&app) {
+            let fill = |s: &AppState| { let m = read_copilot_models(&home, &s.copilot_probe_dir); if !m.is_empty() { if let Ok(mut g) = s.copilot_models.lock() { *g = m } } };
+            fill(&state);
+            if actions::agent_exe("copilot").is_some() {
+                actions::copilot_models_probe(&state.copilot_probe_dir, Duration::from_secs(60));
+                fill(&state);
+            }
+        }
+        if actions::claude_available() {
+            let found = actions::claude_model_ids(Duration::from_secs(40));
+            if !found.is_empty() {
+                if let Ok(mut m) = state.claude_models.lock() {
+                    *m = found;
+                }
+            }
+            let catalog = claude_catalog_read(&app);
+            if !catalog.is_empty() {
+                if let Ok(mut c) = state.claude_catalog.lock() { *c = catalog }
+            }
+        }
+        std::thread::sleep(Duration::from_secs(6 * 3600));
+    });
+}
+
+/// Copilot's own model list: the newest debug logs of the CLI (and Visual Studio's), else the
+/// database it caches the list in. Read-only; each file is capped at 8 MB.
+fn read_copilot_models(home: &std::path::Path, probe: &std::path::Path) -> Vec<copilot::CopilotModel> {
+    use std::io::Read;
+    let read = |p: &std::path::Path, cap: u64| { let mut b = Vec::new(); let _ = std::fs::File::open(p).map(|f| f.take(cap).read_to_end(&mut b)); b };
+    let mut dirs = vec![probe.to_path_buf(), home.join("logs")];
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        dirs.push(PathBuf::from(local).join("Microsoft/VisualStudio/CopilotCli/logs"));
+    }
+    let mut all: Vec<copilot::CopilotModel> = Vec::new();
+    for dir in dirs {
+        let mut files: Vec<_> = std::fs::read_dir(&dir).into_iter().flatten().flatten().filter(|e| e.path().extension().is_some_and(|x| x == "log")).filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path()))).collect();
+        files.sort_by(|a, b| b.0.cmp(&a.0));
+        for (_, path) in files.into_iter().take(4) {
+            for m in copilot::models_from_log(&String::from_utf8_lossy(&read(&path, 8 << 20))) {
+                if !all.iter().any(|x| x.id == m.id) { all.push(m) }
+            }
+        }
+    }
+    if all.is_empty() {
+        for f in ["data.db", "data.db-wal"] {
+            for m in copilot::model_catalog(&read(&home.join(f), 16 << 20)) {
+                if !all.iter().any(|x| x.id == m.id) { all.push(m) }
+            }
+        }
+    }
+    all
+}
+
+fn claude_catalog_read(app: &AppHandle) -> Vec<actions::ClaudeModel> {
+    let Ok(home) = app.path().home_dir() else { return Vec::new() };
+    let dir = logs::claude_dir(&home).join("cache").join("model-catalog");
+    let newest = std::fs::read_dir(dir).into_iter().flatten().flatten()
+        .filter(|e| e.file_name().to_string_lossy().ends_with("-cc.json"))
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path()))).max();
+    newest.and_then(|(_, p)| std::fs::read_to_string(p).ok()).map(|t| actions::claude_catalog_from(&t)).unwrap_or_default()
+}
+
+#[tauri::command]
+fn claude_catalog(app: AppHandle) -> Vec<actions::ClaudeModel> {
+    app.state::<AppState>().claude_catalog.lock().map(|m| m.clone()).unwrap_or_default()
+}
+
+fn copilot_home(app: &AppHandle) -> Option<PathBuf> {
+    std::env::var_os("COPILOT_HOME").map(PathBuf::from).or_else(|| app.path().home_dir().ok().map(|h| h.join(".copilot")))
+}
+
+#[tauri::command]
+fn copilot_models(app: AppHandle) -> Vec<copilot::CopilotModel> {
+    app.state::<AppState>().copilot_models.lock().map(|m| m.clone()).unwrap_or_default()
+}
+
+#[tauri::command]
+fn claude_models(state: tauri::State<'_, AppState>) -> Vec<String> {
+    state.claude_models.lock().map(|m| m.clone()).unwrap_or_default()
 }
 
 #[tauri::command]
@@ -2760,6 +2850,9 @@ pub fn run() {
             task_interrupt,
             system_stats,
             refresh_usage,
+            claude_models,
+            copilot_models,
+            claude_catalog,
             agent_setup,
             task_worktree_accept,
             task_worktree_discard,
@@ -2895,6 +2988,10 @@ pub fn run() {
                 states: Mutex::new(HashMap::new()),
                 script_path,
                 claude_limits_path: data.join("claude-limits.json"),
+                claude_models: Mutex::new(Vec::new()),
+                claude_catalog: Mutex::new(Vec::new()),
+                copilot_models: Mutex::new(Vec::new()),
+                copilot_probe_dir: data.join("copilot-probe"),
                 claude_probe: Mutex::new(limits::usage_from_snapshot(&std::fs::read_to_string(data.join("claude-usage.json")).unwrap_or_default())),
                 claude_usage_path: data.join("claude-usage.json"),
                 claude_probe_tried: std::sync::atomic::AtomicBool::new(false),
@@ -2984,6 +3081,7 @@ pub fn run() {
             spawn_keeper(app.handle().clone());
             spawn_alerter(app.handle().clone(), data.join("alerts-sent.json"));
             spawn_usage_probe(app.handle().clone());
+            spawn_model_probe(app.handle().clone());
             Ok(())
         })
         // Closing a window hides it; "Quit" in the tray menu exits.

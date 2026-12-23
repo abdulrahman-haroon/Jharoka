@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { gigabytes, useMachine } from "./features/machine";
 import { GROUPS, PAGES, type PageId } from "./features/pages";
 import { useShortcuts } from "./features/useShortcuts";
-import { refreshUsage as refreshUsageNow, autoCheckEnabled, backgroundTasks, appVersion, checkUpdate, claudePlugins, getSettings, hookStatus, takeNav, taskList, toggleWidget, useDashboard, voiceContext, workspaceProjects, projectGroups, type Groups, type AgentTask, type BackgroundTask, type HookStatus, type Nav, type PlanLimit, type Project, type UpdateInfo, type VoiceSettings } from "./api";
+import { claudeCatalog, claudeModels, type ClaudeModelInfo, refreshUsage as refreshUsageNow, autoCheckEnabled, backgroundTasks, appVersion, checkUpdate, claudePlugins, getSettings, hookStatus, takeNav, taskList, toggleWidget, useDashboard, voiceContext, workspaceProjects, projectGroups, type Groups, type AgentTask, type BackgroundTask, type HookStatus, type Nav, type PlanLimit, type Project, type UpdateInfo, type VoiceSettings } from "./api";
 import { HomeIcon, RefreshIcon, PlugIcon, SpinIcon } from "./components/Icons";
 import { SessionsView } from "./views/SessionsView";
 import { ProjectsView } from "./views/ProjectsView";
@@ -16,7 +16,7 @@ import { HistoryView } from "./views/HistoryView";
 import { SetupView } from "./views/SetupView";
 import { SetupBar } from "./components/onboarding/SetupBar";
 import { PluginsModal } from "./components/PluginsModal";
-import { ModelCatalog } from "./components/cockpit/ModelSelect";
+import { ModelCatalog, ClaudeCatalog } from "./components/cockpit/ModelSelect";
 import { Wizard } from "./components/onboarding/Wizard";
 import { useSetup } from "./components/onboarding/useSetup";
 import { RecapView } from "./views/RecapView";
@@ -145,7 +145,16 @@ export default function Dashboard() {
     else setup.finish();
   }, [setup.ready, setup.onboarded, setup.required.length]);
   const sessions = data?.sessions ?? [];
-  const seenModels = useMemo(() => [...sessions].sort((a, b) => b.last_active.localeCompare(a.last_active)).map((s) => s.model).filter(Boolean), [sessions]);
+  // Ids Claude Code itself resolves its aliases to (checked in the background), then what your sessions used.
+  const [liveModels, setLiveModels] = useState<string[]>([]);
+  const [catalog, setCatalog] = useState<ClaudeModelInfo[]>([]);
+  useEffect(() => {
+    let stop = false;
+    const ask = () => Promise.all([claudeModels(), claudeCatalog()]).then(([m, c]) => { if (stop) return; setLiveModels(m); setCatalog(c); if (!c.length) setTimeout(ask, 20000); }).catch(() => {});
+    ask();
+    return () => { stop = true; };
+  }, []);
+  const seenModels = useMemo(() => [...liveModels, ...[...sessions].sort((a, b) => b.last_active.localeCompare(a.last_active)).map((s) => s.model).filter(Boolean)], [sessions, liveModels]);
   const infos = useMemo(() => projectInfos(projects, agentTasks, sessions), [projects, agentTasks, sessions]);
   const groups = useMemo(() => buildGroups(infos, groupMap), [infos, groupMap]);
   const groupPick = groups.some((x) => x.key === group) ? group : "";
@@ -201,7 +210,7 @@ export default function Dashboard() {
   const fullBleed = !openSessionId && (page === "home" || page === "cockpit");
 
   return (
-    <ModelCatalog.Provider value={seenModels}>
+    <ModelCatalog.Provider value={seenModels}><ClaudeCatalog.Provider value={catalog}>
     <div className="shell">
       <header className="sh-bar">
         <button type="button" className="sh-menu" onClick={() => setMenu(true)} aria-label={`Menu${needs ? `, ${needs} need you` : ""}`} aria-haspopup="dialog" aria-expanded={menu} title="Menu (Ctrl+K)">
@@ -372,6 +381,6 @@ export default function Dashboard() {
         <Wizard setup={setup} hooks={hooks} setHooks={setHooks} start={wizard} onClose={() => { setup.finish(); setWizard(null); setup.refresh(); }} onSettings={(tab) => { navigate("setup"); setSetupTab(tab === "notifications" ? "general" : tab); }} />
       )}
     </div>
-    </ModelCatalog.Provider>
+    </ClaudeCatalog.Provider></ModelCatalog.Provider>
   );
 }

@@ -31,11 +31,48 @@ export const FAMILIES: Family[] = [
 
 export type CatalogEntry = Family & { resolved: string; version: string; seen: boolean };
 
+// "claude-sonnet-5-6-20260101" -> family "sonnet", version [5, 6]; other shapes are ignored.
+function parse(id: string): { family: string; ver: number[] } | null {
+  const m = /^claude-([a-z]+)-(\d{1,2}(?:-\d{1,2})?)(?!\d)/.exec(id.toLowerCase());
+  return m ? { family: m[1], ver: m[2].split("-").map(Number) } : null;
+}
+
+const newer = (a: number[], b: number[]) => (a[0] - b[0] || (a[1] ?? 0) - (b[1] ?? 0)) > 0;
+
+/**
+ * Families come from the models your own sessions used (newest version of each wins), so a release
+ * shows up as soon as you have used it. The aliases we pass to `claude --model` always mean the
+ * latest version, so a family never seen yet is shown as "latest" instead of a guessed number.
+ */
 export function catalog(seen: string[]): CatalogEntry[] {
-  return FAMILIES.map((f) => {
-    const resolved = seen.find((id) => id.toLowerCase().includes(f.id)) ?? f.fallback;
-    return { ...f, resolved, version: modelName(resolved).replace(/^\S+\s*/, ""), seen: resolved !== f.fallback || seen.some((id) => id.toLowerCase().includes(f.id)) };
+  const best = new Map<string, { id: string; ver: number[] }>();
+  for (const id of seen) {
+    const p = parse(id);
+    if (!p) continue;
+    const cur = best.get(p.family);
+    if (!cur || newer(p.ver, cur.ver)) best.set(p.family, { id: `claude-${p.family}-${p.ver.join("-")}`, ver: p.ver });
+  }
+  const known = FAMILIES.map((f) => {
+    const hit = best.get(f.id);
+    const resolved = hit?.id ?? f.fallback;
+    return { ...f, resolved, version: hit ? hit.ver.join(".") : "latest", seen: !!hit };
   });
+  const extra = [...best].filter(([f]) => !FAMILIES.some((x) => x.id === f))
+    .map(([f, hit]) => ({ id: f, label: f[0].toUpperCase() + f.slice(1), hint: "Seen in your sessions.", fallback: hit.id, resolved: hit.id, version: hit.ver.join("."), seen: true }));
+  return [...known, ...extra];
+}
+
+/** Earlier versions your sessions used (the newest of each family is already in `catalog`), newest first. */
+export function older(seen: string[]): { id: string; name: string }[] {
+  const latest = new Set(catalog(seen).map((e) => e.resolved));
+  const ids = new Map<string, number[]>();
+  for (const s of seen) {
+    const p = parse(s);
+    if (p) ids.set(`claude-${p.family}-${p.ver.join("-")}`, p.ver);
+  }
+  return [...ids].filter(([id]) => !latest.has(id))
+    .sort((a, b) => (newer(a[1], b[1]) ? -1 : newer(b[1], a[1]) ? 1 : a[0].localeCompare(b[0])))
+    .map(([id]) => ({ id, name: modelName(id) }));
 }
 
 export const EFFORTS: { id: string; label: string; hint: string }[] = [

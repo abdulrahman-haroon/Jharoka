@@ -856,6 +856,12 @@ html, body, #root { height: 100%; overflow: hidden; }
 .mp-btn:disabled { opacity: 0.5; }
 .mp-eff { padding: 0 7px; border-radius: 999px; background: color-mix(in srgb, var(--sh-accent) 16%, transparent); color: var(--sh-accent); font-size: 11px; font-weight: 600; }
 .mp-pop { position: absolute; left: 0; z-index: 40; width: 340px; padding: 14px; border: 1px solid var(--sh-hair2); border-radius: 14px; background: var(--sh-pane); box-shadow: 0 16px 48px rgba(0, 0, 0, 0.45); animation: sh-rise 0.12s ease both; }
+.mp-pop { display: flex; flex-direction: column; max-height: min(72vh, 520px); }
+.mp-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; margin-right: -8px; padding-right: 8px; }
+.mp-foot { flex: none; }
+.mp-cap-gap { margin-top: 12px; }
+.mp-opt-slim { padding: 6px 10px; }
+.mp-grp { margin: 10px 0 4px; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--sh-t3); }
 .mp-up { bottom: calc(100% + 8px); }
 .mp-down { top: calc(100% + 8px); }
 .mp-cap { margin: 0 0 6px; font-size: 11px; line-height: 14px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--sh-t3); }

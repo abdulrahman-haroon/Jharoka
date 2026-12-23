@@ -46,6 +46,62 @@ const QUESTION_TOOLS: [&str; 2] = ["ask_question", "ask_user"];
 /// `entrypoint` of sessions from Visual Studio's own Copilot folder.
 pub const VISUAL_STUDIO: &str = "visual-studio";
 
+#[derive(serde::Serialize, Clone, Debug, PartialEq)]
+pub struct CopilotModel {
+    pub id: String,
+    pub name: String,
+    pub vendor: String,
+    /// Reasoning-effort levels the model accepts (`--reasoning-effort`); empty when unknown.
+    pub efforts: Vec<String>,
+}
+
+/// Copilot CLI keeps the model list it last fetched from GitHub inside its own database. We read
+/// the file as plain bytes (no SQL, read-only, 16 MB cap per file) and pick out each
+/// `"id":"..."` that has a `"name"` and `"vendor"` right after it or before it in the same entry.
+pub fn model_catalog(bytes: &[u8]) -> Vec<CopilotModel> {
+    let text = String::from_utf8_lossy(bytes);
+    let field = |s: &str, key: &str| -> Option<String> {
+        let at = s.find(key)? + key.len();
+        let v: String = s[at..].chars().take_while(|c| *c != '"').take(60).collect();
+        (!v.is_empty()).then_some(v)
+    };
+    let mut out: Vec<CopilotModel> = Vec::new();
+    for (i, _) in text.match_indices("\"id\":\"") {
+        let rest = &text[i..];
+        let end = rest.char_indices().nth(700).map_or(rest.len(), |(b, _)| b);
+        let mut win = &rest[..end];
+        // Another entry's fields can't belong to this one: stop at the next "id".
+        if let Some(n) = win[6..].find("\"id\":\"") { win = &win[..n + 6]; }
+        let (Some(id), Some(name), Some(vendor)) = (field(win, "\"id\":\""), field(win, "\"name\":\""), field(win, "\"vendor\":\"")) else { continue };
+        if !crate::actions::valid_copilot_model(&id) || id == "auto" || out.iter().any(|m| m.id == id) { continue }
+        out.push(CopilotModel { id, name, vendor, efforts: Vec::new() });
+    }
+    out
+}
+
+/// Copilot writes the list it fetched from GitHub into its debug log
+/// (`fetched model catalog from CAPI {"count":N,"models":"[...]"}`). Only models you can chat
+/// with are kept; helper models (utility, decision, search, embedding) are not offered.
+pub fn models_from_log(text: &str) -> Vec<CopilotModel> {
+    let mut out: Vec<CopilotModel> = Vec::new();
+    for line in text.lines().filter(|l| l.contains("fetched model catalog from CAPI")) {
+        let Some(at) = line.find("{\"count\"") else { continue };
+        let Some(Ok(outer)) = serde_json::Deserializer::from_str(&line[at..]).into_iter::<Value>().next() else { continue };
+        let Some(Ok(Value::Array(models))) = outer["models"].as_str().map(serde_json::from_str::<Value>) else { continue };
+        for m in models {
+            let (Some(id), Some(name), Some(vendor)) = (m["id"].as_str(), m["name"].as_str(), m["vendor"].as_str()) else { continue };
+            let helper = ["utility", "decision", "search", "embedding", "free-auto"].iter().any(|w| id.contains(w));
+            let usable = m["model_picker_enabled"] == true || m["supported_endpoints"].as_array().is_some_and(|e| !e.is_empty());
+            if m["capabilities"]["type"] != "chat" || helper || !usable || id == "auto" || !crate::actions::valid_copilot_model(id) || out.iter().any(|x| x.id == id) {
+                continue;
+            }
+            let efforts = m["capabilities"]["supports"]["reasoning_effort"].as_array().into_iter().flatten().filter_map(|e| e.as_str()).filter(|e| crate::actions::EFFORTS.contains(e)).map(String::from).collect();
+            out.push(CopilotModel { id: id.into(), name: name.chars().take(60).collect(), vendor: vendor.chars().take(40).collect(), efforts });
+        }
+    }
+    out
+}
+
 pub fn mark_visual_studio(d: &mut FileData, session: &str) {
     let m = d.meta.entry(session.to_string()).or_default();
     m.provider = Provider::Copilot;
@@ -210,6 +266,24 @@ pub fn ingest(d: &mut FileData, line: &str, session: &str) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn models_from_log_keeps_chat_models_only() {
+        let models = r#"[{"id":"claude-opus-5.6","name":"Claude Opus 5.6","vendor":"Anthropic","model_picker_enabled":false,"supported_endpoints":["/v1/messages"],"capabilities":{"type":"chat","supports":{"reasoning_effort":["none","low","max","bogus"]}}},{"id":"gpt-6-luna-utility","name":"x","vendor":"OpenAI","model_picker_enabled":true,"capabilities":{"type":"chat"}},{"id":"text-embedding-3-small","name":"e","vendor":"Azure","model_picker_enabled":true,"capabilities":{"type":"embeddings"}},{"id":"gpt-4","name":"GPT 4","vendor":"Azure","model_picker_enabled":false,"supported_endpoints":[],"capabilities":{"type":"chat"}}]"#;
+        let line = format!("2026-12-22T13:21:17Z [DEBUG] [rust:capi_models] fetched model catalog from CAPI {}\nnoise", serde_json::json!({"count": 4, "models": models}));
+        let got = models_from_log(&line);
+        assert_eq!(got.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["claude-opus-5.6"]);
+        assert_eq!(got[0].efforts, ["low", "max"]);
+        assert!(models_from_log("nothing here").is_empty());
+    }
+
+    #[test]
+    fn model_catalog_reads_entries_in_both_field_orders() {
+        let raw = br#"junk{"capabilities":{"limits":{"max":1}},"id":"gpt-6.1-sol","modelPickerCategory":"powerful","name":"GPT-6.1 Sol","policy":{"state":"enabled"},"vendor":"OpenAI"},{"id":"claude-opus-5.5","name":"Claude Opus 5.5","vendor":"Anthropic"},{"id":"no-name-here"},{"id":"bad id","name":"x","vendor":"y"}"#;
+        let got = model_catalog(raw);
+        let ids: Vec<_> = got.iter().map(|m| (m.id.as_str(), m.name.as_str())).collect();
+        assert_eq!(ids, [("gpt-6.1-sol", "GPT-6.1 Sol"), ("claude-opus-5.5", "Claude Opus 5.5")]);
+    }
+
     use super::*;
 
     // Synthetic lines in the real shape (values made up).

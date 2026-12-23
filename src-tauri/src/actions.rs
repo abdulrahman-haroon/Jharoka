@@ -124,7 +124,7 @@ pub fn open_copilot_setup() -> Result<(), String> {
     flags(&mut cmd, CREATE_NEW_CONSOLE).spawn().map(|_| ()).map_err(|e| format!("Couldn't open a terminal: {e}"))
 }
 
-pub fn spawn_copilot_acp(dir: &Path, model: Option<&str>) -> Result<Child, String> {
+pub fn spawn_copilot_acp(dir: &Path, model: Option<&str>, effort: Option<&str>) -> Result<Child, String> {
     if !dir.is_dir() {
         return Err("This project's folder no longer exists.".into());
     }
@@ -133,6 +133,12 @@ pub fn spawn_copilot_acp(dir: &Path, model: Option<&str>) -> Result<Child, Strin
     cmd.args(["--acp", "--stdio"]);
     if let Some(m) = model.filter(|m| valid_copilot_model(m)) {
         cmd.args(["--model", m]);
+    }
+    if let Some(e) = effort.filter(|e| !e.is_empty()) {
+        if !EFFORTS.contains(&e) {
+            return Err("That isn't an effort level.".into());
+        }
+        cmd.args(["--reasoning-effort", e]);
     }
     cmd.env("JHAROKA_TASK", "1").current_dir(dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     flags(&mut cmd, CREATE_NO_WINDOW).spawn().map_err(|e| format!("Couldn't start Copilot: {e}"))
@@ -1124,7 +1130,7 @@ pub struct AgentCli {
     pub install_url: &'static str,
 }
 
-fn agent_exe(agent: &str) -> Option<PathBuf> {
+pub fn agent_exe(agent: &str) -> Option<PathBuf> {
     let names: &[&str] = match (agent, cfg!(windows)) {
         ("claude", true) => &["claude.exe", "claude.cmd"],
         ("codex", true) => &["codex.exe", "codex.cmd"],
@@ -1232,6 +1238,58 @@ pub fn claude_usage(timeout: std::time::Duration) -> Result<String, String> {
     cmd.args(["-p", "/usage", "--output-format", "json", "--no-session-persistence", "--settings", "{\"disableAllHooks\":true}"]).current_dir(std::env::temp_dir());
     let output = exec_with_input(cmd, "", timeout).map(|f| f.stdout).map_err(|e| if e.contains("in time") { "Claude Code didn't answer in time.".to_string() } else { format!("Couldn't start Claude Code: {e}") })?;
     crate::limits::usage_result(&output)
+}
+
+#[derive(serde::Serialize, Clone, Debug, PartialEq)]
+pub struct ClaudeModel {
+    pub id: String,
+    pub name: String,
+    pub short: String,
+    pub hint: String,
+    /// "main" (the picker's own list) or "overflow" (earlier versions).
+    pub section: String,
+}
+
+/// Claude Code caches the model list it shows in its own picker (`cache/model-catalog/*.json`).
+/// Disabled and deprecated entries are left out.
+pub fn claude_catalog_from(json: &str) -> Vec<ClaudeModel> {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(json) else { return Vec::new() };
+    let text = |m: &serde_json::Value, k: &str| m[k].as_str().unwrap_or("").chars().take(80).collect::<String>();
+    v["catalog"]["config"]["models"].as_array().into_iter().flatten()
+        .filter(|m| m["disabled"] != true && matches!(m["section"].as_str(), Some("main" | "overflow")) && valid_model(m["id"].as_str().unwrap_or("")))
+        .map(|m| ClaudeModel { id: text(m, "id"), name: text(m, "name"), short: text(m, "short_name"), hint: text(m, "description"), section: text(m, "section") })
+        .collect()
+}
+
+/// The model id in the `init` line of stream-json output (`/usage` answers without a model call).
+pub fn init_model(output: &str) -> Option<String> {
+    output.lines().filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .find(|v| v["type"] == "system" && v["subtype"] == "init")
+        .and_then(|v| v["model"].as_str().map(String::from))
+        .filter(|m| m.len() < 80 && m.chars().all(|c| c.is_ascii_alphanumeric() || "-._[]".contains(c)))
+}
+
+/// Resolves each Claude alias to the model id Claude Code picks today. Fixed argv, no tokens used.
+pub fn claude_model_ids(timeout: std::time::Duration) -> Vec<String> {
+    let Ok(exe) = claude_exe() else { return Vec::new() };
+    ["opus", "sonnet", "haiku", "fable"].iter().filter_map(|alias| {
+        let mut cmd = command(&exe);
+        cmd.args(["-p", "/usage", "--model", alias, "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--settings", "{\"disableAllHooks\":true}"]).current_dir(std::env::temp_dir());
+        init_model(&exec_with_input(cmd, "", timeout).ok()?.stdout)
+    }).collect()
+}
+
+/// Asks Copilot for a model that does not exist. It first fetches its model list (written to
+/// `log_dir` at debug level) and then refuses, so no model is called and nothing is billed.
+pub fn copilot_models_probe(log_dir: &Path, timeout: std::time::Duration) {
+    let Some(exe) = agent_exe("copilot") else { return };
+    let _ = std::fs::remove_dir_all(log_dir);
+    if std::fs::create_dir_all(log_dir).is_err() {
+        return;
+    }
+    let mut cmd = command(&exe);
+    cmd.args(["-p", "x", "--model", "jharoka-list-probe", "--log-level", "debug", "--log-dir"]).arg(log_dir).env("JHAROKA_TASK", "1").current_dir(std::env::temp_dir());
+    let _ = exec_with_input(cmd, "", timeout);
 }
 
 pub fn run_tool(exe: &Path, args: &[&str], timeout: std::time::Duration) -> Result<(bool, String, String), String> {
@@ -1590,6 +1648,26 @@ pub fn start_reply(replies: &Replies, id: &str, cwd: &str, model: Option<&str>, 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn claude_catalog_keeps_main_and_overflow_only() {
+        let json = r#"{"catalog":{"config":{"models":[
+          {"id":"claude-opus-5-6","name":"Opus 5.6","short_name":"Opus","description":"d","section":"main"},
+          {"id":"claude-opus-4-8","name":"Opus 4.8","short_name":"Opus","section":"overflow"},
+          {"id":"claude-sonnet-4-6","name":"Sonnet 4.6","section":"deprecated","disabled":true},
+          {"id":"--bad","name":"x","section":"main"}]}}}"#;
+        let got = claude_catalog_from(json);
+        assert_eq!(got.iter().map(|m| (m.id.as_str(), m.section.as_str())).collect::<Vec<_>>(), [("claude-opus-5-6", "main"), ("claude-opus-4-8", "overflow")]);
+        assert!(claude_catalog_from("nope").is_empty());
+    }
+
+    #[test]
+    fn init_model_reads_the_resolved_alias() {
+        let out = "{\"type\":\"system\",\"subtype\":\"hook\"}\n{\"type\":\"system\",\"subtype\":\"init\",\"model\":\"claude-sonnet-5-6\"}\n";
+        assert_eq!(init_model(out).as_deref(), Some("claude-sonnet-5-6"));
+        assert_eq!(init_model("not json"), None);
+        assert_eq!(init_model("{\"type\":\"system\",\"subtype\":\"init\",\"model\":\"a b; rm\"}"), None);
+    }
+
     #[test]
     fn copilot_model_names_cannot_look_like_flags() {
         assert!(valid_copilot_model("fusion") && valid_copilot_model("gpt-6.1-sol"));

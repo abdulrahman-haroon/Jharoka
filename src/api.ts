@@ -394,6 +394,11 @@ export const taskInterrupt = (id: string) => invoke<void>("task_interrupt", { id
 export const taskUnqueue = (id: string, index: number) => invoke<void>("task_unqueue", { id, index });
 export const taskWorktreeAccept = (id: string) => invoke<string>("task_worktree_accept", { id });
 export type SystemStats = { cpu_percent: number | null; memory_percent: number; memory_used_mb: number; memory_total_mb: number };
+export type CopilotModelInfo = { id: string; name: string; vendor: string; efforts: string[] };
+export const copilotModels = () => invoke<CopilotModelInfo[]>("copilot_models");
+export type ClaudeModelInfo = { id: string; name: string; short: string; hint: string; section: string };
+export const claudeCatalog = () => invoke<ClaudeModelInfo[]>("claude_catalog");
+export const claudeModels = () => invoke<string[]>("claude_models");
 export const refreshUsage = () => invoke<void>("refresh_usage");
 export const agentSetup = (agent: "copilot") => invoke<void>("agent_setup", { agent });
 export const systemStats = () => invoke<SystemStats | null>("system_stats");
