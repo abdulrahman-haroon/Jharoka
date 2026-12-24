@@ -128,16 +128,28 @@ fn clean(s: &str) -> String {
 
 /// A message's role and raw text, if this log line is one.
 fn parse(line: &str, provider: Provider) -> Option<(&'static str, String, String)> {
+    message_of(&json(line, provider)?, provider)
+}
+
+/// The session and time of a message the user typed in Claude Code, if this log line is one.
+pub fn claude_prompt(line: &str) -> Option<(Option<String>, Timestamp)> {
+    let v = json(line, Provider::Claude)?;
+    let (role, _, at) = message_of(&v, Provider::Claude)?;
+    (role == "you").then_some(())?;
+    Some((v["sessionId"].as_str().map(String::from), at.parse().ok()?))
+}
+
+fn json(line: &str, provider: Provider) -> Option<Value> {
     let wanted = match provider {
         // Most of a Claude log is tool results; skip them before parsing.
         Provider::Claude => (line.contains("\"user\"") || line.contains("\"assistant\"")) && !line.contains("\"type\":\"tool_result\""),
         Provider::Codex => line.contains("_message\""),
         Provider::Copilot => line.contains(".message\""),
     };
-    if !wanted {
-        return None;
-    }
-    let v: Value = serde_json::from_str(line).ok()?;
+    wanted.then(|| serde_json::from_str(line).ok())?
+}
+
+fn message_of(v: &Value, provider: Provider) -> Option<(&'static str, String, String)> {
     let at = v["timestamp"].as_str().unwrap_or("").to_string();
     let (role, text) = match provider {
         Provider::Claude => {

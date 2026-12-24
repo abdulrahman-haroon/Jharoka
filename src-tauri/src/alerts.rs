@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 /// Silent this much longer than the threshold = left over from long ago, not worth a ping.
 const STUCK_STALE: SignedDuration = SignedDuration::from_mins(60);
 /// A gap longer than this between two requests is a break, not work (for the digest).
-const BREAK_SECS: i64 = 10 * 60;
+pub const BREAK_SECS: i64 = 10 * 60;
 /// A limit that reset longer ago than this no longer gets a "ready to continue" ping.
 const LIMIT_RESET_STALE: SignedDuration = SignedDuration::from_hours(12);
 

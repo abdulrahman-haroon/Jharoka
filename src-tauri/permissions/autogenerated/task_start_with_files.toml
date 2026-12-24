@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-task-start-with-files"
+description = "Enables the task_start_with_files command without any pre-configured scope."
+commands.allow = ["task_start_with_files"]
+
+[[permission]]
+identifier = "deny-task-start-with-files"
+description = "Denies the task_start_with_files command without any pre-configured scope."
+commands.deny = ["task_start_with_files"]

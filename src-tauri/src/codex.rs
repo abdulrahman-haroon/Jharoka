@@ -50,6 +50,7 @@ pub fn ingest(d: &mut FileData, line: &str, fallback: &str) {
             if !text.is_empty() {
                 d.titles.entry(session.clone()).or_insert_with(|| logs::title_from(&text));
                 m.last_prompt = text;
+                d.prompts.entry(session.clone()).or_default().extend(ts);
             }
             m.last_stop = None;
         }

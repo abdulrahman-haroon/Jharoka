@@ -173,6 +173,8 @@ pub struct FileData {
     pub titles: HashMap<String, String>,
     pub meta: HashMap<String, SessionMeta>,
     pub agents: HashMap<String, SubAgent>,
+    /// When the user sent a message, per session.
+    pub prompts: HashMap<String, Vec<Timestamp>>,
     /// Newest plan limits seen in this file, with when they were reported.
     pub limits: Option<(Timestamp, Vec<PlanLimit>)>,
     by_key: HashMap<String, usize>,
@@ -306,6 +308,11 @@ impl FileData {
         }
         if ["\"backgroundTaskId\"", "<task-notification>", "\"task_id\""].iter().any(|k| line.contains(k)) {
             self.ingest_background(line, fallback_session);
+        }
+        if line.contains("\"type\":\"user\"") {
+            if let Some((session, at)) = crate::transcript::claude_prompt(line) {
+                self.prompts.entry(session.unwrap_or_else(|| fallback_session.to_string())).or_default().push(at);
+            }
         }
         // Cheap skip: most lines are large records with no usage, title or prompt summary.
         if !["\"usage\"", "\"ai-title\"", "\"last-prompt\"", "\"compact_boundary\""].iter().any(|k| line.contains(k)) {
@@ -563,6 +570,11 @@ impl LogCache {
         self.files.values().flat_map(|f| f.data.requests.iter())
     }
 
+    /// When the user sent a message, per session. A resumed session can list one twice.
+    pub fn prompts(&self) -> impl Iterator<Item = (&str, Timestamp)> {
+        self.files.values().flat_map(|f| f.data.prompts.iter()).flat_map(|(id, times)| times.iter().map(move |t| (id.as_str(), *t)))
+    }
+
     pub fn titles(&self) -> HashMap<&str, &str> {
         self.files.values().flat_map(|f| f.data.titles.iter().map(|(k, v)| (k.as_str(), v.as_str()))).collect()
     }
@@ -816,6 +828,16 @@ pub mod tests {
         assert_eq!(m.entrypoint, "cli");
         assert_eq!(m.last_stop.as_deref(), Some("end_turn"));
         assert_eq!(m.model.as_deref(), Some("claude-haiku-5-5"));
+    }
+
+    #[test]
+    fn prompt_times_skip_tool_results_and_injected_text() {
+        let user = |content: serde_json::Value| serde_json::json!({"type":"user","sessionId":"s1","timestamp":"2026-06-15T12:00:00Z","message":{"content":content}}).to_string();
+        let mut d = FileData::default();
+        d.ingest(&user(serde_json::json!("Fix the totals")), "f");
+        d.ingest(&user(serde_json::json!("<system-reminder>ignore</system-reminder>")), "f");
+        d.ingest(&user(serde_json::json!([{"type":"tool_result","content":"ok"}])), "f");
+        assert_eq!(d.prompts["s1"], ["2026-06-15T12:00:00Z".parse::<Timestamp>().unwrap()]);
     }
 
     #[test]

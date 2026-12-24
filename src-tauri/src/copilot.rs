@@ -193,6 +193,7 @@ pub fn ingest(d: &mut FileData, line: &str, session: &str) {
             if !t.is_empty() {
                 d.titles.entry(session.to_string()).or_insert_with(|| logs::title_from(&t));
                 m.last_prompt = t;
+                d.prompts.entry(session.to_string()).or_default().extend(ts);
             }
             m.last_stop = None;
             m.ended = false;

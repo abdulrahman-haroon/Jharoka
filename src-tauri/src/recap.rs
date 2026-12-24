@@ -1,7 +1,7 @@
 //! A day per project (cost, active time, files, how long finished replies waited for you) and
 //! active sessions editing the same file. Pure: lib.rs reads the logs and passes the facts in.
 
-use crate::alerts::active_secs;
+use crate::alerts::{active_secs, BREAK_SECS};
 use crate::logs::{Provider, Request};
 use crate::transcript::Message;
 use jiff::Timestamp;
@@ -118,6 +118,41 @@ pub fn build(sessions: impl IntoIterator<Item = SessionFacts>, from: Timestamp, 
     out
 }
 
+#[derive(Serialize, Clone, Copy, Debug, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum SpanKind {
+    Work,
+    Wait,
+}
+
+/// A stretch of a session's day, in Unix seconds.
+#[derive(Serialize, Debug, PartialEq)]
+pub struct Span {
+    pub from: i64,
+    pub to: i64,
+    pub kind: SpanKind,
+}
+
+/// When the agent worked and when its finished reply waited for the next message. Longer gaps than
+/// a normal break are left empty: nobody was working and you were away.
+pub fn spans(prompts: &[i64], requests: &[i64]) -> Vec<Span> {
+    let mut moments: Vec<(i64, bool)> = requests.iter().map(|t| (*t, false)).chain(prompts.iter().map(|t| (*t, true))).collect();
+    moments.sort_unstable();
+    let mut out: Vec<Span> = Vec::new();
+    for pair in moments.windows(2) {
+        let ((from, from_you), (to, to_you)) = (pair[0], pair[1]);
+        let (kind, longest) = if to_you && !from_you { (SpanKind::Wait, MAX_WAIT_SECS) } else { (SpanKind::Work, BREAK_SECS) };
+        if to == from || to - from > longest {
+            continue;
+        }
+        match out.last_mut() {
+            Some(last) if last.kind == kind && last.to == from => last.to = to,
+            _ => out.push(Span { from, to, kind }),
+        }
+    }
+    out
+}
+
 #[derive(Serialize, Debug, PartialEq)]
 pub struct Collision {
     pub sessions: [String; 2],
@@ -185,6 +220,24 @@ mod tests {
         let web = &r.projects[0];
         assert_eq!((web.name.as_str(), web.cost, web.active_secs, web.sessions.len(), web.files.len()), ("web", 2.0, 360, 2, 2));
         assert_eq!(r.projects[1].name, "api");
+    }
+
+    #[test]
+    fn spans_split_a_day_into_work_and_waiting() {
+        let min = |m: i64| m * 60;
+        let span = |from, to, kind| Span { from: min(from), to: min(to), kind };
+        let prompts = [min(0), min(12), min(100)];
+        let requests = [min(1), min(5), min(5), min(13), min(40), min(42)];
+        assert_eq!(
+            spans(&prompts, &requests),
+            [
+                span(0, 5, SpanKind::Work),
+                span(5, 12, SpanKind::Wait),
+                span(12, 13, SpanKind::Work),
+                span(40, 42, SpanKind::Work), // 27 silent minutes before it, and nobody was there after
+            ]
+        );
+        assert_eq!(spans(&[], &[min(3)]), []);
     }
 
     #[test]

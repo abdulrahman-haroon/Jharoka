@@ -317,6 +317,23 @@ fn pic_infos(state: &AppState) -> Vec<crate::images::PicInfo> {
     state.pics.lock().map(|p| p.iter().map(|x| crate::images::PicInfo { name: x.name.clone(), kind: x.kind }).collect()).unwrap_or_default()
 }
 
+/// Hands the files waiting on the voice card or Home to `send` along with the prompt. They go back
+/// on the list when nothing was sent.
+pub fn with_waiting_files<T>(state: &AppState, prompt: &str, send: impl FnOnce(&str, &[Image]) -> Result<T, String>) -> Result<T, String> {
+    let pics = state.pics.lock().map(|mut p| std::mem::take(&mut *p)).unwrap_or_default();
+    sync_screen(state);
+    let images: Vec<Image> = pics.iter().filter(|p| p.text.is_none()).map(|p| p.image.clone()).collect();
+    let files: String = pics.iter().filter_map(|p| p.text.as_ref().map(|t| format!("\n\n{}{}\">\n{t}\n{}", workspace::FILE_OPEN, p.name.replace('"', "'"), workspace::FILE_CLOSE))).collect();
+    let sent = send(&format!("{prompt}{files}"), &images);
+    if sent.is_err() && !pics.is_empty() {
+        if let Ok(mut p) = state.pics.lock() {
+            *p = pics;
+        }
+        sync_screen(state);
+    }
+    sent
+}
+
 fn add_pic(state: &AppState, pic: crate::images::Pic) -> Result<Vec<crate::images::PicInfo>, String> {
     {
         let mut pics = state.pics.lock().map_err(|e| e.to_string())?;
@@ -441,16 +458,10 @@ pub fn run_intent(app: &AppHandle, intent: Intent) -> Result<String, String> {
             let background = state.settings.lock().is_ok_and(|s| s.voice.auto_start);
             let preferred = state.voice.take_chosen(&project);
             let candidates = session_candidates(&state, &project, preferred.as_deref().and_then(|p| p.strip_prefix("session:")));
-            let pics: Vec<crate::images::Pic> = state.pics.lock().map(|mut p| std::mem::take(&mut *p)).unwrap_or_default();
-            sync_screen(&state);
-            let images: Vec<Image> = pics.iter().filter(|p| p.text.is_none()).map(|p| p.image.clone()).collect();
-            let files: String = pics.iter().filter_map(|p| p.text.as_ref().map(|t| format!("\n\n{}{}\">\n{t}\n{}", workspace::FILE_OPEN, p.name.replace('"', "'"), workspace::FILE_CLOSE))).collect();
-            let prompt = format!("{prompt}{files}");
-            let prompt = prompt.as_str();
-            let outcome = match pick_session(&project, &state.tasks.list(), &candidates, &prompt, preferred.as_deref()) {
-                Target::Task(id) => state.tasks.send(&id, &prompt, &images).map(|_| format!("Sent to the open chat in {project}.")),
-                Target::Queue(id) if images.is_empty() => state.tasks.queue(&id, &prompt, Vec::new(), "", Vec::new()).map(|_| format!("The chat in {project} is still working. I'll send it when it finishes.")),
-                Target::Queue(_) => start_task(app, &state, &project, &prompt, None, None, None, &images).map(|_| format!("Started a new chat in {project}: the open one is still working and can't take pictures later.")),
+            let outcome = with_waiting_files(&state, &prompt, |prompt, images| match pick_session(&project, &state.tasks.list(), &candidates, prompt, preferred.as_deref()) {
+                Target::Task(id) => state.tasks.send(&id, prompt, images).map(|_| format!("Sent to the open chat in {project}.")),
+                Target::Queue(id) if images.is_empty() => state.tasks.queue(&id, prompt, Vec::new(), "", Vec::new()).map(|_| format!("The chat in {project} is still working. I'll send it when it finishes.")),
+                Target::Queue(_) => start_task(app, &state, &project, prompt, None, None, None, images).map(|_| format!("Started a new chat in {project}: the open one is still working and can't take pictures later.")),
                 Target::Waiting => {
                     if let Ok(mut f) = state.follow.lock() {
                         *f = Some(project.clone());
@@ -459,23 +470,16 @@ pub fn run_intent(app: &AppHandle, intent: Intent) -> Result<String, String> {
                 }
                 Target::Resume { session, .. } if candidates.iter().any(|c| c.id == session && c.tokens > BIG_CHAT_TOKENS) => {
                     let tokens = candidates.iter().find(|c| c.id == session).map_or(0, |c| c.tokens);
-                    start_task(app, &state, &project, &prompt, None, None, None, &images).map(|_| format!("Started a new chat in {project}: the latest one already holds {}K tokens, and every step of a new task would read all of it again.", tokens / 1000))
+                    start_task(app, &state, &project, prompt, None, None, None, images).map(|_| format!("Started a new chat in {project}: the latest one already holds {}K tokens, and every step of a new task would read all of it again.", tokens / 1000))
                 }
-                Target::Resume { session, fork } => start_task(app, &state, &project, &prompt, Some((&session, fork)), None, None, &images).map(|_| {
+                Target::Resume { session, fork } => start_task(app, &state, &project, prompt, Some((&session, fork)), None, None, images).map(|_| {
                     let big = candidates.iter().find(|c| c.id == session).map_or(0, |c| c.tokens);
                     let heavy = if big > BIG_CHAT_TOKENS { format!(" It already holds {}K tokens, so each step costs more; ask for /compact when you can.", big / 1000) } else { String::new() };
                     format!("Continued the latest chat in {project}{}.{heavy}", if fork { " as a copy" } else { "" })
                 }),
-                Target::Busy { place } => start_task(app, &state, &project, &prompt, None, None, None, &images).map(|_| format!("Started a new chat in {project}: the latest one is busy in {place}.")),
-                Target::New => start_task(app, &state, &project, &prompt, None, None, None, &images).map(|_| format!("Started a task in {project}.")),
-            };
-            if outcome.is_err() && !pics.is_empty() {
-                if let Ok(mut p) = state.pics.lock() {
-                    *p = pics;
-                }
-                sync_screen(&state);
-            }
-            let outcome = outcome?;
+                Target::Busy { place } => start_task(app, &state, &project, prompt, None, None, None, images).map(|_| format!("Started a new chat in {project}: the latest one is busy in {place}.")),
+                Target::New => start_task(app, &state, &project, prompt, None, None, None, images).map(|_| format!("Started a task in {project}.")),
+            })?;
             if background {
                 if let Ok(mut f) = state.follow.lock() {
                     *f = Some(project.clone());

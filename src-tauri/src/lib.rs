@@ -1401,6 +1401,18 @@ async fn task_start(app: AppHandle, project: String, prompt: String, resume: Opt
     .await
 }
 
+/// Starts a new chat with the files waiting on Home and the voice card.
+#[tauri::command]
+async fn task_start_with_files(app: AppHandle, project: String, prompt: String, model: Option<String>, agent: Option<String>) -> Result<String, String> {
+    let handle = app.clone();
+    blocking(app, move |s| {
+        let options = assistant::NewChat { isolate: false, lean: false, copilot: agent.as_deref() == Some("copilot") };
+        let model = model.as_deref().filter(|m| !m.is_empty());
+        assistant::with_waiting_files(s, &prompt, |prompt, images| assistant::start_new_task(&handle, s, &project, prompt, None, model, None, options, images))
+    })
+    .await
+}
+
 fn finished_copy(state: &AppState, id: &str) -> Result<(isolation::Worktree, String), String> {
     let (copy, title, status) = state.tasks.copy_of(id)?;
     if matches!(status, workspace::Status::Working | workspace::Status::Waiting) {
@@ -2027,6 +2039,25 @@ async fn day_recap(app: AppHandle, date: String) -> Result<recap::Recap, String>
             s.files = transcript::changed_files(&logs, Some((from, to))).into_iter().map(|p| shorten(&cwd, p)).collect();
         }
         Ok(recap::build(sessions.into_values(), from, to))
+    })
+    .await
+}
+
+/// When each session's agent worked and waited for you since midnight, by session id.
+#[tauri::command]
+async fn day_activity(app: AppHandle) -> Result<HashMap<String, Vec<recap::Span>>, String> {
+    blocking(app, |state| {
+        let midnight = ZonedDateTime::now().start_of_day().map_err(|e| e.to_string())?.timestamp();
+        let mut cache = state.cache.lock().map_err(|e| e.to_string())?;
+        refresh(state, &mut cache);
+        let mut days: HashMap<String, (Vec<i64>, Vec<i64>)> = HashMap::new();
+        for r in cache.requests().filter(|r| r.ts >= midnight) {
+            days.entry(r.session.clone()).or_default().1.push(r.ts.as_second());
+        }
+        for (id, at) in cache.prompts().filter(|(_, at)| *at >= midnight) {
+            days.entry(id.to_string()).or_default().0.push(at.as_second());
+        }
+        Ok(days.into_iter().map(|(id, (prompts, requests))| (id, recap::spans(&prompts, &requests))).collect())
     })
     .await
 }
@@ -2797,6 +2828,7 @@ pub fn run() {
             session_changes,
             day_recap,
             edit_collisions,
+            day_activity,
             project_blueprint,
             start_prompt,
             map_prompt,
@@ -2825,6 +2857,7 @@ pub fn run() {
             cancel_reply,
             dismiss_reply,
             task_start,
+            task_start_with_files,
             task_list,
             task_send,
             task_decide,
