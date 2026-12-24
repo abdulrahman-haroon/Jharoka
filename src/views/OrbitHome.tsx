@@ -1,15 +1,16 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { projectLink, projectLinks, decidePermission, taskDecide, taskWorktreeAccept, taskWorktreeDiscard, voiceClear, voiceConfirm, voicePick, voiceSubmitText, voiceAttach, voicePics, voiceSurface, type Pic, type AgentTask, type Approval, type Dashboard, type Session } from "../api";
+import { projectLink, projectLinks, decidePermission, taskDecide, taskWorktreeAccept, taskWorktreeDiscard, voiceSubmitText, voiceSurface, type AgentTask, type Approval, type Dashboard, type Session } from "../api";
 import { ApprovalCard } from "../components/ApprovalCard";
 import { GroupTabs } from "../components/GroupTabs";
 import type { GroupInfo } from "../features/groups";
 import { providerName } from "../components/Agents";
-import { CheckIcon, PlusIcon, SpinIcon } from "../components/Icons";
+import { PlusIcon } from "../components/Icons";
 import { useSharedDraft } from "../features/draft";
+import { useWaitingFiles } from "../features/useWaitingFiles";
 import { VoicePics } from "../components/VoicePics";
-import { intentQuestion } from "../components/VoiceCard";
+import { VoiceStatus } from "../components/VoiceStatus";
 import { busyText, clock, initials, isBusy, limitLabel, limitLevel, sameProject, taskActivity, taskTitle, taskTone, type ProjectInfo, type Tone } from "../features/projects";
-import { Level, MicButton, hotkeyLabel, type VoiceInfo } from "../features/voice";
+import { MicButton, type VoiceInfo } from "../features/voice";
 import { baseProject, bigChats, buckets, lastReply, layout, moonsOf, reviewKey, reviewQueue } from "../features/workspace";
 import { useReviewed } from "../features/reviewed";
 import { ReviewPanel } from "../components/orbit/ReviewPanel";
@@ -254,24 +255,7 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
   useEffect(() => { voiceSurface(true).catch(() => {}); return () => { voiceSurface(false).catch(() => {}); }; }, []);
   const [error, setError] = useState("");
   const [sending, setSending] = useState(false);
-  const [pics, setPics] = useState<Pic[]>([]);
-  useEffect(() => {
-    const tick = () => voicePics().then(setPics).catch(() => {});
-    tick();
-    const t = setInterval(tick, 1500);
-    return () => clearInterval(t);
-  }, []);
-  const take = (list: FileList, e: React.SyntheticEvent) => {
-    const files = [...list];
-    if (files.length === 0) return;
-    e.preventDefault();
-    Promise.all(files.map((f) => new Promise<{ name: string; data: string }>((ok, no) => {
-      const r = new FileReader();
-      r.onload = () => ok({ name: f.name || "Pasted image", data: String(r.result).split(",")[1] ?? "" });
-      r.onerror = () => no(new Error("That image could not be read."));
-      r.readAsDataURL(f);
-    }))).then((images) => voiceAttach(images)).then(setPics).catch((err) => setError(String(err)));
-  };
+  const { pics, setPics, take } = useWaitingFiles(setError);
   const input = useRef<HTMLInputElement>(null);
   const now = useNow(1000);
   const sessions = data?.sessions ?? [];
@@ -282,7 +266,6 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
   const needSessions = outsideSessions.filter((s) => s.state === "needs_you" && !approvals.some((a) => sameProject(a.project, s.project)));
   const view = voice.view;
   const phase = view?.phase ?? "idle";
-  const confirming = phase === "ready" && !!view?.confirm;
   const target = projects[0]?.name ?? "a project";
   const working = projects.some((p) => p.tone === "work");
   const needing = projects.some((p) => p.tone === "need") || approvals.length > 0;
@@ -410,9 +393,7 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
     setError("");
     voiceSubmitText(words).then(() => setText("")).catch((e) => setError(String(e))).finally(() => setSending(false));
   };
-  const question = intentQuestion(view?.intent ?? null, view?.suggest ?? "");
   const agents = new Set(sessions.map((s) => s.provider)).size + (tasks.length && !sessions.some((s) => s.provider === "claude") ? 1 : 0);
-  const hotkey = voice.settings?.enabled ? hotkeyLabel(voice.settings.hotkey) : "";
 
   return (
     <div className="orbit">
@@ -603,33 +584,7 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
           />
         )}
         <div className="orbit-dock">
-          <div className="orbit-voice" role="status" aria-live="polite">
-            {phase === "listening" && <><Level level={view?.level ?? 0} bars={13} /><span className="sh-accent-t">Listening</span>{view?.partial ? <span className="sh-t2 orbit-clip">“{view.partial}”</span> : <span className="sh-s sh-t3">{voice.settings?.mode === "toggle" ? `press ${hotkey} again to stop` : "let go when you are done"}</span>}</>}
-            {phase === "working" && <><SpinIcon size={12} /><span className="sh-t2 orbit-clip">{view?.partial ? `“${view.partial}”` : view?.busy || "Understanding…"}</span></>}
-            {phase === "ready" && view && (
-              <span className="orbit-heard">
-                <span className="orbit-quote-l">“{view.transcript}”</span>
-                {confirming && view.picks.length > 0 && (
-                  <span className="orbit-confirm">
-                    <span className="sh-t2">Continue a chat, or start a new one?</span>
-                    {view.picks.map((p, i) => <button key={p.id} type="button" className={`sh-btn ${i === 0 ? "sh-pri" : ""}`} title={p.detail} onClick={() => voicePick(p.id).catch((e) => setError(String(e)))}>{i === 0 ? `${p.label} (recommended)` : p.label}</button>)}
-                    <button type="button" className="sh-btn" onClick={() => voicePick("new").catch((e) => setError(String(e)))}>New chat</button>
-                    <button type="button" className="sh-btn" onClick={() => voiceClear().catch(() => {})}>Cancel</button>
-                  </span>
-                )}
-                {confirming && view.picks.length === 0 && (
-                  <span className="orbit-confirm">
-                    <span className="sh-t2">{question.before}<b>{question.bold}</b>{question.after}</span>
-                    {(view.intent?.kind !== "unknown" || !!view.suggest) && <button type="button" className="sh-btn sh-pri" onClick={() => voiceConfirm(view.intent?.kind === "unknown" ? view.suggest : null).catch((e) => setError(String(e)))}>Send</button>}
-                    <button type="button" className="sh-btn" onClick={() => voiceClear().catch(() => {})}>Cancel</button>
-                  </span>
-                )}
-              </span>
-            )}
-            {phase === "done" && view && <><CheckIcon size={12} /><span className="sh-t2">{view.outcome}</span></>}
-            {phase === "failed" && view && <span className="sh-error-t">{view.error}</span>}
-            {phase === "idle" && <span className="sh-s sh-t3">{hotkey ? `${voice.settings?.mode === "toggle" ? "Press" : "Hold"} ${hotkey} anywhere and speak, or type below` : "Type what you want, or turn on voice in Settings"}</span>}
-          </div>
+          <VoiceStatus voice={voice} onError={setError} />
           <form className="orbit-bar" onDragOver={(e) => e.preventDefault()} onDrop={(e) => take(e.dataTransfer.files, e)} onSubmit={(e) => { e.preventDefault(); submit(); }}>
             <input
               ref={input}

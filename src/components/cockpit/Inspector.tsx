@@ -29,7 +29,7 @@ export function splitPatch(patch: string): FilePatch[] {
   return out.map(({ lines, ...rest }) => ({ ...rest, body: lines.join("\n").replace(/\n+$/, "") }));
 }
 
-function useChanges(task: AgentTask | null, row: SessionRow | null) {
+export function useChanges(task: AgentTask | null, row: { id: string } | null) {
   const [changes, setChanges] = useState<Changes | null>(null);
   const [error, setError] = useState("");
   const id = task?.id ?? row?.id ?? "";

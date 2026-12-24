@@ -10,7 +10,8 @@ A local Windows tray app for AI coding agents. See what Claude Code, GitHub Copi
 
 ## What it does
 
-- **Home orbit:** your projects on rings around an eye, each chat a small moon coloured by state (needs you, running, ready to review, idle). Zoom, drag, review finished chats one by one, and see related projects (a front end and its back end) linked by glowing threads. You can link projects yourself.
+- **Home worklist:** the chats that need you first, then finished work to review, running chats and earlier today. Each row shows when the agent worked and when it waited for you. Answer a request, or accept or discard an isolated copy, without leaving the page.
+- **Orbit view:** one click away on Home: your projects on rings around an eye, each chat a small moon coloured by state (needs you, running, ready to review, idle). Zoom, drag, review finished chats one by one, and see related projects (a front end and its back end) linked by glowing threads. You can link projects yourself.
 - **Live view:** which sessions and sub-agents are working, finished or waiting for you, with desktop notifications and a floating widget.
 - **Chats:** start, continue and reply to Claude Code and GitHub Copilot CLI chats, approve or deny permission requests, pick the model and effort. While Claude works you can steer it, queue messages with files, or interrupt. A new chat can run in its own isolated git copy that you accept or discard.
 - **Phone:** chats that Claude Code has connected to Remote Control show "Phone ready", and an idle chat can be continued on your phone.

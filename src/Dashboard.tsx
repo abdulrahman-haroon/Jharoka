@@ -3,7 +3,7 @@ import { gigabytes, useMachine } from "./features/machine";
 import { GROUPS, PAGES, type PageId } from "./features/pages";
 import { useShortcuts } from "./features/useShortcuts";
 import { claudeCatalog, claudeModels, type ClaudeModelInfo, refreshUsage as refreshUsageNow, autoCheckEnabled, backgroundTasks, appVersion, checkUpdate, claudePlugins, getSettings, hookStatus, takeNav, taskList, toggleWidget, useDashboard, voiceContext, workspaceProjects, projectGroups, type Groups, type AgentTask, type BackgroundTask, type HookStatus, type Nav, type PlanLimit, type Project, type UpdateInfo, type VoiceSettings } from "./api";
-import { HomeIcon, RefreshIcon, PlugIcon, SpinIcon } from "./components/Icons";
+import { RefreshIcon, PlugIcon, SpinIcon } from "./components/Icons";
 import { SessionsView } from "./views/SessionsView";
 import { ProjectsView } from "./views/ProjectsView";
 import { GraphView } from "./views/GraphView";
@@ -27,26 +27,28 @@ import { StartView } from "./views/StartView";
 import { UpdatesCard } from "./components/UpdatesCard";
 import { HomeView } from "./views/HomeView";
 import { OrbitHome } from "./views/OrbitHome";
+import { WorklistHome } from "./views/WorklistHome";
 import { CockpitView, type CockpitTarget } from "./views/CockpitView";
 import { NavDrawer } from "./components/NavDrawer";
+import { Sidebar } from "./components/Sidebar";
+import { HomeSwitch, useHomeView } from "./components/HomeSwitch";
 import { AddProjectDialog } from "./components/AddProjectDialog";
 import { buildGroups, useGroupPick } from "./features/groups";
 import { claudeFiveHour, claudeWeek, projectInfos } from "./features/projects";
 import { hotkeyLabel, useVoiceView, type VoiceInfo } from "./features/voice";
-
-
+import { money } from "./format";
 
 function usageTitle(l: PlanLimit) {
   const resets = l.resets_at ? `, resets ${new Date(l.resets_at).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" })}` : "";
   return `Claude ${l.window}${l.estimate ? ", estimate" : ""}${resets}`;
 }
 
-function Meter({ label, value, tone, estimate, title }: { label: string; value: number | null; tone?: "claude"; estimate?: boolean; title?: string }) {
+function Meter({ label, value, estimate, title }: { label: string; value: number | null; estimate?: boolean; title?: string }) {
   const level = value == null ? "" : value >= 90 ? "sh-meter-high" : value >= 75 ? "sh-meter-warn" : "";
   return (
     <span className="sh-meter-row" title={title}>
       {label}
-      <span className={`sh-meter ${tone ? `sh-meter-${tone}` : ""} ${level}`} role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={value ?? undefined}><i style={{ width: `${value ?? 0}%` }} /></span>
+      <span className={`sh-meter ${level}`} role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={value ?? undefined}><i style={{ width: `${value ?? 0}%` }} /></span>
       <b className={level.replace("sh-meter-", "sh-lvl-")}>{value == null ? "…" : `${estimate ? "~" : ""}${value}%`}</b>
     </span>
   );
@@ -54,6 +56,7 @@ function Meter({ label, value, tone, estimate, title }: { label: string; value: 
 
 export default function Dashboard() {
   const [page, setPage] = useState<PageId>("home");
+  const [homeView, setHomeView] = useHomeView();
   const [fast, setFast] = useState(false);
   const [project, setProject] = useState("");
   const [query, setQuery] = useState("");
@@ -72,7 +75,7 @@ export default function Dashboard() {
   useEffect(() => setFast(!!data && (data.approvals.length > 0 || data.replies.some((r) => r.status === "running"))), [data]);
   const [tasks, setTasks] = useState<BackgroundTask[]>([]);
   const [agentTasks, setAgentTasks] = useState<AgentTask[]>([]);
-  const [nav, setNav] = useState<Nav | null>(null);
+  const [target, setTarget] = useState<Nav | null>(null);
 
   const openCockpit = useCallback((name: string, target: { task?: string | null; session?: string | null } = {}) => {
     setOpenSessionId(null);
@@ -95,7 +98,7 @@ export default function Dashboard() {
     taskList().then(setAgentTasks).catch(() => {});
     takeNav().then((n) => {
       if (!n) return;
-      setNav(n);
+      setTarget(n);
       setOpenSessionId(null);
       setMenu(false);
       if (n.page === "compare") setPage("compare");
@@ -171,6 +174,7 @@ export default function Dashboard() {
   const shortcuts = useShortcuts();
   const five = data ? claudeFiveHour(data.limits) : null;
   const week = data ? claudeWeek(data.limits) : null;
+  const copilot = data?.limits.find((l) => l.provider === "copilot");
   const [refreshing, setRefreshing] = useState(false);
   const [refreshError, setRefreshError] = useState("");
   const refreshUsage = () => {
@@ -179,15 +183,15 @@ export default function Dashboard() {
     refreshUsageNow().then(reload).catch((e) => setRefreshError(String(e))).finally(() => setRefreshing(false));
   };
 
-  const navigate = (target: string) => {
+  const navigate = (id: string) => {
     setMenu(false);
     setProject("");
     setQuery("");
     setOpenProject(null);
     setOpenSessionId(null);
-    if (target === "setup") setSetupTab("general");
-    if (target === "cockpit") { openCockpit(cockpit.project || infos[0]?.name || ""); return; }
-    setPage(target as PageId);
+    if (id === "setup") setSetupTab("general");
+    if (id === "cockpit") { openCockpit(cockpit.project || infos[0]?.name || ""); return; }
+    setPage(id as PageId);
   };
 
   const current = PAGES.find((p) => p.id === page)!;
@@ -208,28 +212,39 @@ export default function Dashboard() {
         : { cls: "", text: `${voiceSettings.mode === "toggle" ? "Press" : "Hold"} ${hotkeyLabel(voiceSettings.hotkey)}`, title: "Talk to Jharoka from anywhere in Windows" };
 
   const fullBleed = !openSessionId && (page === "home" || page === "cockpit");
+  const onHome = fullBleed && page === "home";
+  const nav = {
+    pages: PAGES,
+    groups: GROUPS,
+    current: openSessionId ? "" : page,
+    projects: infos,
+    onPage: navigate,
+    onProject: (name: string) => openCockpit(name),
+    onWidget: () => toggleWidget(),
+  };
+  const live = data ? Math.max(data.needs_you, data.approvals.length) || undefined : undefined;
+  const badges = { live, review: data?.unchecked.length || undefined, cockpit: taskPending || undefined, setup: setupNeeded ? "dot" as const : undefined, updates: update?.available ? "dot" as const : undefined };
+  const refreshAll = () => { reload(); loadAgentTasks(); };
 
   return (
     <ModelCatalog.Provider value={seenModels}><ClaudeCatalog.Provider value={catalog}>
     <div className="shell">
+      <Sidebar {...nav} badges={badges} version={version} onSearch={() => setMenu(true)} onAdd={() => setAdding("add")} />
       <header className="sh-bar">
-        <button type="button" className="sh-menu" onClick={() => setMenu(true)} aria-label={`Menu${needs ? `, ${needs} need you` : ""}`} aria-haspopup="dialog" aria-expanded={menu} title="Menu (Ctrl+K)">
+        <button type="button" className="sh-menu sh-narrow" onClick={() => setMenu(true)} aria-label={`Menu${needs ? `, ${needs} need you` : ""}`} aria-haspopup="dialog" aria-expanded={menu} title="Menu (Ctrl+K)">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10" /></svg>
           {(needs > 0 || setupNeeded || !!update?.available) && <span className={`sh-menu-badge ${needs > 0 ? "sh-need-bg" : ""}`}>{needs > 0 ? needs : ""}</span>}
         </button>
-        {(page !== "home" || openSessionId) && (
-          <button type="button" className="sh-menu" onClick={() => navigate("home")} aria-label="Home" title="Home">
-            <HomeIcon size={16} />
-          </button>
+        {onHome ? <HomeSwitch view={homeView} onView={setHomeView} /> : (
+          <nav className="sh-crumbs" aria-label="Breadcrumb">
+            {crumbs.map((c, i) => (
+              <span key={i} className="sh-crumb">
+                {i > 0 && <span className="sh-sep" aria-hidden="true">/</span>}
+                {c.onClick ? <button type="button" onClick={c.onClick}>{c.label}</button> : <span aria-current={i === crumbs.length - 1 ? "page" : undefined} className={i === crumbs.length - 1 ? "sh-crumb-on" : ""}>{c.label}</span>}
+              </span>
+            ))}
+          </nav>
         )}
-        <nav className="sh-crumbs" aria-label="Breadcrumb">
-          {crumbs.map((c, i) => (
-            <span key={i} className="sh-crumb">
-              {i > 0 && <span className="sh-sep" aria-hidden="true">/</span>}
-              {c.onClick ? <button type="button" onClick={c.onClick}>{c.label}</button> : <span aria-current={i === crumbs.length - 1 ? "page" : undefined} className={i === crumbs.length - 1 ? "sh-crumb-on" : ""}>{c.label}</span>}
-            </span>
-          ))}
-        </nav>
         <div className="sh-grow" />
         {tasks.length > 0 && (
           <span className="sh-bg-task sh-s" role="status" title="Jharoka is working in the background">
@@ -238,42 +253,56 @@ export default function Dashboard() {
           </span>
         )}
         <div className="sh-status" role="status" aria-live="polite">
-          {working > 0 && <span className="sh-stat"><span className="sh-dot sh-work" aria-hidden="true" />{working} working</span>}
-          {needs > 0 && <button type="button" className="sh-stat sh-stat-need" onClick={() => navigate("home")}><span className="sh-dot sh-need" aria-hidden="true" />{needs} need{needs === 1 ? "s" : ""} you</button>}
-          {data && working === 0 && needs === 0 && <span className="sh-stat sh-t3">All quiet</span>}
-          {machine && <span className="sh-stat sh-hide-s" title={`This computer: ${machine.cpu_percent ?? "measuring"}% of the processor, ${gigabytes(machine.memory_used_mb)} of ${gigabytes(machine.memory_total_mb)} memory`}><Meter label="CPU" value={machine.cpu_percent} /><Meter label="RAM" value={machine.memory_percent} /></span>}
+          {!onHome && (
+            <>
+              {working > 0 && <span className="sh-stat"><span className="sh-dot sh-work" aria-hidden="true" />{working} working</span>}
+              {needs > 0 && <button type="button" className="sh-stat sh-stat-need" onClick={() => navigate("home")}><span className="sh-dot sh-need" aria-hidden="true" />{needs} need{needs === 1 ? "s" : ""} you</button>}
+              {data && working === 0 && needs === 0 && <span className="sh-stat sh-t3">All quiet</span>}
+            </>
+          )}
+          {machine && <span className="sh-stat sh-wide" title={`This computer: ${machine.cpu_percent ?? "measuring"}% of the processor, ${gigabytes(machine.memory_used_mb)} of ${gigabytes(machine.memory_total_mb)} memory`}><span>CPU {machine.cpu_percent ?? "…"}%</span><span>RAM {machine.memory_percent}%</span></span>}
           {five && (
             <span className="sh-stat sh-hide-s">
-              <Meter label="Claude 5h" value={Math.round(five.used_percent)} tone="claude" estimate={five.estimate} title={usageTitle(five)} />
-              {week && <Meter label="Week" value={Math.round(week.used_percent)} tone="claude" estimate={week.estimate} title={usageTitle(week)} />}
+              <Meter label="Claude 5h" value={Math.round(five.used_percent)} estimate={five.estimate} title={usageTitle(five)} />
+              {week && <Meter label="Week" value={Math.round(week.used_percent)} estimate={week.estimate} title={usageTitle(week)} />}
               <button type="button" className="sh-refresh" onClick={refreshUsage} disabled={refreshing} aria-label="Refresh Claude usage now" title={refreshError || "Ask Claude Code for the real usage now"}>
                 {refreshing ? <SpinIcon size={13} /> : <RefreshIcon size={13} />}
               </button>
             </span>
           )}
+          {copilot && <span className="sh-stat sh-wide"><Meter label="Copilot" value={Math.round(copilot.used_percent)} estimate={copilot.estimate} title={copilot.detail ?? undefined} /></span>}
+          {data && <span className="sh-stat" title="At API prices"><span><b>{money(data.today_cost)}</b> today</span></span>}
         </div>
         <span className="sh-vrule" aria-hidden="true" />
         {pluginCount !== null && pluginCount > 0 && (
-          <button type="button" className="sh-chip" title="The Claude Code plugins that are turned on" onClick={() => setPluginsOpen(true)} aria-label={`${pluginCount} Claude Code plugins`}>
+          <button type="button" className="sh-chip sh-wide" title="The Claude Code plugins that are turned on" onClick={() => setPluginsOpen(true)} aria-label={`${pluginCount} Claude Code plugins`}>
             <PlugIcon size={13} />
-            <span className="sh-hide-s">{pluginCount} plugin{pluginCount === 1 ? "" : "s"}</span>
+            <span>{pluginCount} plugin{pluginCount === 1 ? "" : "s"}</span>
           </button>
         )}
         <button type="button" className={`sh-chip ${micChip.cls}`} title={micChip.title} onClick={() => { if (!voiceSettings?.enabled) { setSetupTab("voice"); navigate("setup"); } }} aria-label={`Voice: ${micChip.text}`}>
           <span className="sh-dot sh-mic-dot" aria-hidden="true" />
-          <span className="sh-hide-s">{micChip.text}</span>
+          <span className="sh-wide">{micChip.text}</span>
         </button>
-        {version && (
-          <button type="button" className="sh-chip sh-ver" onClick={() => navigate("updates")} title={update?.available ? `Version ${update.available} is ready. Open Updates` : "Updates"} aria-label={update?.available ? `Version ${version}. Update ${update.available} available` : `Version ${version}. Open Updates`}>
-            v{version}
-            {update?.available && <span className="sh-ver-dot" aria-hidden="true" />}
-          </button>
-        )}
       </header>
       <div className="sh-slot"><SetupBar setup={setup} onOpen={setWizard} /></div>
 
       {fullBleed && !data && !error && <BootScreen />}
-      {fullBleed && (!!data || !!error) && page === "home" && (
+      {onHome && (!!data || !!error) && homeView === "worklist" && (
+        <WorklistHome
+          data={data}
+          tasks={agentTasks}
+          projects={infos}
+          voice={voice}
+          onTask={(t) => openCockpit(t.project, { task: t.id })}
+          onChat={(project, session) => openCockpit(project, { session })}
+          onProject={(name) => openCockpit(name)}
+          onAdd={() => setAdding("add")}
+          onAllSessions={() => navigate("sessions")}
+          onChange={refreshAll}
+        />
+      )}
+      {onHome && (!!data || !!error) && homeView === "orbit" && (
         <OrbitHome
           data={data}
           tasks={agentTasks}
@@ -334,7 +363,7 @@ export default function Dashboard() {
           ) : page === "github" ? (
             <GithubView />
           ) : page === "compare" ? (
-            <CompareView prefill={nav} />
+            <CompareView prefill={target} />
           ) : page === "recap" ? (
             <RecapView />
           ) : page === "report" ? (
@@ -357,18 +386,7 @@ export default function Dashboard() {
         </main>
       )}
 
-      <NavDrawer
-        open={menu}
-        onClose={() => setMenu(false)}
-        pages={PAGES}
-        groups={GROUPS}
-        current={openSessionId ? "" : page}
-        badges={{ home: needs || undefined, live: data ? Math.max(data.needs_you, data.approvals.length) || undefined : undefined, cockpit: taskPending || undefined, setup: setupNeeded ? "dot" : undefined, updates: update?.available ? "dot" : undefined }}
-        projects={infos}
-        onPage={navigate}
-        onProject={(name) => openCockpit(name)}
-        onWidget={() => toggleWidget()}
-      />
+      <NavDrawer {...nav} open={menu} onClose={() => setMenu(false)} badges={{ ...badges, home: needs || undefined }} />
       {adding && (
         <AddProjectDialog
           focus={adding}

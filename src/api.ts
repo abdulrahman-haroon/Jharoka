@@ -155,6 +155,10 @@ export type Recap = {
   waits: number;
 };
 export const dayRecap = (date: string) => invoke<Recap>("day_recap", { date });
+export type Span = { from: number; to: number; kind: "work" | "wait" };
+/** Today per session id: when the agent worked and when it waited for you (Unix seconds). */
+export type DayActivity = Record<string, Span[]>;
+export const dayActivity = () => invoke<DayActivity>("day_activity");
 export type Collision = { sessions: [string, string]; files: string[] };
 export const editCollisions = () => invoke<Collision[]>("edit_collisions");
 export const deleteSavedCopies = () => invoke<number>("delete_saved_copies");
@@ -388,6 +392,8 @@ export type TaskDetails = {
 };
 export type Attachment = { name: string; data: string };
 export const taskStart = (project: string, prompt: string, resume: string | null, images: Attachment[] = [], model: string | null = null, effort: string | null = null, isolate = false, lean = false, agent: "claude" | "copilot" = "claude") => invoke<string>("task_start", { project, prompt, resume, images, model, effort, isolate, lean, agent });
+/** A new chat that takes the files waiting on Home and the voice card with it. */
+export const taskStartWithFiles = (project: string, prompt: string, model: string | null, agent: AgentTask["agent"]) => invoke<string>("task_start_with_files", { project, prompt, model, agent });
 export const taskQueue = (id: string, message: string, images: Attachment[] = []) => invoke<void>("task_queue", { id, message, images });
 export const taskSteer = (id: string, message: string, images: Attachment[] = []) => invoke<void>("task_steer", { id, message, images });
 export const taskInterrupt = (id: string) => invoke<void>("task_interrupt", { id });

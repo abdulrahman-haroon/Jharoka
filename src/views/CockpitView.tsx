@@ -45,6 +45,8 @@ type Props = {
 const INSPECTOR_KEY = "agentpulse.cockpitInspector";
 const WIDTH_KEY = "agentpulse.cockpitInspectorWidth";
 const RAIL_KEY = "agentpulse.cockpitRail";
+/** Keep in step with the cockpit breakpoint in shell.css. */
+const INSPECTOR_COVERS_BELOW = 1220;
 const MIN_INSPECTOR = 320;
 const DEFAULT_INSPECTOR = 392;
 const RAIL_OPEN = 240;
@@ -54,10 +56,11 @@ const MIN_THREAD = 420;
 const where = (entrypoint: string) => (entrypoint.includes("vscode") ? "VS Code" : entrypoint === "visual-studio" ? "Visual Studio" : entrypoint === "copilot-cli" ? "another app" : "a terminal");
 const STATUS_TEXT: Record<AgentTask["status"], string> = { working: "Working", waiting: "Waiting for you", idle: "Ready", error: "Failed", stopped: "Stopped" };
 
+/** Closed at first on a window where it would cover the chat. */
 function readInspector() {
+  if (window.innerWidth < INSPECTOR_COVERS_BELOW) return false;
   try {
-    const saved = localStorage.getItem(INSPECTOR_KEY);
-    return saved ? saved === "open" : window.innerWidth >= 1024;
+    return localStorage.getItem(INSPECTOR_KEY) !== "closed";
   } catch {
     return true;
   }

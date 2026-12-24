@@ -1,9 +1,8 @@
-import { useCallback, useState } from "react";
 import type { Groups } from "../api";
 import type { ProjectInfo } from "./projects";
+import { useStored } from "./useStored";
 
 export const NO_GROUP = "other";
-const KEY = "agentpulse.group";
 
 export type GroupInfo = { key: string; label: string; hue: number; count: number; need: number; work: number };
 
@@ -28,13 +27,4 @@ export function buildGroups(infos: ProjectInfo[], g: Groups): GroupInfo[] {
   return [...map.values()].sort((a, b) => Number(a.key === NO_GROUP) - Number(b.key === NO_GROUP) || a.label.localeCompare(b.label));
 }
 
-export function useGroupPick(): [string, (key: string) => void] {
-  const [pick, setPick] = useState(() => {
-    try { return localStorage.getItem(KEY) ?? ""; } catch { return ""; }
-  });
-  const set = useCallback((key: string) => {
-    setPick(key);
-    try { localStorage.setItem(KEY, key); } catch { return; }
-  }, []);
-  return [pick, set];
-}
+export const useGroupPick = () => useStored("agentpulse.group", "");

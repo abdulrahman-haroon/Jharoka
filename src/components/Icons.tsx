@@ -45,3 +45,4 @@ export const BellOffIcon = ({ size = 14 }: P) => svg(size, <><path d="M8.7 3.7A6
 export const PlayIcon =({ size = 12 }: P) => svg(size, <path d="M7 5l12 7-12 7z" />);
 export const RefreshIcon = ({ size = 18 }: P) => svg(size, <><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8" /><path d="M4 4v4h4" /><path d="M4 13a8 8 0 0 0 14.3 4.9L20 16" /><path d="M20 20v-4h-4" /></>);
 export const GaugeIcon = ({ size = 14 }: P) => svg(size, <><path d="M4.5 17a8.5 8.5 0 1 1 15 0" /><path d="M12 13l4-4" /></>);
+export const ClipIcon = ({ size = 16 }: P) => svg(size, <path d="M20 11.5l-8.2 8.2a5 5 0 0 1-7-7L13 4.5a3.3 3.3 0 0 1 4.7 4.7l-8.2 8.2a1.7 1.7 0 0 1-2.4-2.4L14.5 7.6" />);

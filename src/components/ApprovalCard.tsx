@@ -1,17 +1,8 @@
 import { useEffect, useState } from "react";
-import { decidePermission, type Approval, type Question } from "../api";
+import { decidePermission, type Approval } from "../api";
+import { questionsOf } from "../features/ask";
 import { answerOf, noPick, QuestionBody, type Pick } from "./cockpit/Thread";
 import { AlertIcon } from "./Icons";
-
-/** The questions inside an AskUserQuestion request, texts untouched (they key the answers). */
-function questionsOf(a: Approval): Question[] {
-  if (a.tool_name !== "AskUserQuestion") return [];
-  try {
-    return JSON.parse(a.detail).questions.map((q: Question & { multiSelect?: boolean }) => ({ ...q, multi_select: q.multiSelect === true, options: q.options ?? [] }));
-  } catch {
-    return [];
-  }
-}
 
 /** A permission prompt held open by the hook. Shows the full tool input; nothing is pre-selected.
  *  Compact (floating widget): same request and buttons, no deny reason. */

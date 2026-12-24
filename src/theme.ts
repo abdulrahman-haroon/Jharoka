@@ -2,7 +2,7 @@ export type SchemeId = "jharoka" | "indigo" | "ocean" | "meadow" | "ember" | "ro
 export type Mode = "system" | "light" | "dark";
 
 export const SCHEMES: { id: SchemeId; label: string; swatch: string }[] = [
-  { id: "jharoka", label: "Jharoka", swatch: "#2dd4bf" },
+  { id: "jharoka", label: "Jharoka", swatch: "#4fc7b7" },
   { id: "indigo", label: "Indigo", swatch: "#8b93ff" },
   { id: "ocean", label: "Ocean", swatch: "#4cb4ff" },
   { id: "meadow", label: "Meadow", swatch: "#a3e635" },

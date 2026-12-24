@@ -4,6 +4,7 @@ import App from "./App";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import "./styles.css";
 import "./shell.css";
+import "./worklist.css";
 import { watchTheme } from "./theme";
 
 watchTheme();

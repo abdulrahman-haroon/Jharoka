@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.12.0
+
+- **A calmer Home:** Home now opens as a worklist: chats that need you, work ready to review, running chats and earlier today. A small strip on each row shows when the agent worked and when it waited for you, and the panel on the right lets you allow, deny, answer, accept or discard. The orbit is still there: use the Worklist / Orbit switch at the top.
+- **Start from Home:** Pick a project and Claude or Copilot, describe the task and press Start. Files you attach go with it.
+- **Sidebar:** Every page and your five most relevant projects are always in view. On narrow windows it folds into the menu (Ctrl+K).
+- **Quieter colours:** A neutral palette in light and dark across the whole app.
+
 ## 0.11.0
 
 - **A new Home:** Your projects sit on rings around the eye, and each chat is a small moon around its project: amber needs you, blue is running, green is finished and waiting for your review, grey is idle. Zoom with the wheel, drag to move, and a quiet-projects list holds the rest. A review panel goes through finished chats one at a time.
