@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.14.0
 
 - **Task setup:** before a new chat, a page can turn a short request into a clear prompt (using Claude, Codex or Copilot), recommend add-on tools with their token cost, check whether the idea already exists, and apply your saved rules and team.
 - **Studio:** set your rules, team and favourite tools once.
@@ -8,6 +8,8 @@
 - **Workflow packs:** quality checks that run after each turn.
 - **Code page:** read the project's files, changes and history.
 - **Workspace:** pinnable page tabs, open and running chats in the project tree, background tasks, and drafts kept per chat.
+- **Tabs:** open tabs wrap onto more rows instead of scrolling out of sight.
+- **Star reminder:** after three days, a one-time bar asks for a GitHub star. Say no thanks and it is gone.
 - **Meters:** green, amber from 50% and red from 80%.
 - **Fixed:** the model menu is no longer cut off in narrow columns, Codex and Copilot rewrites work, and slow history loading at startup is shorter.
 

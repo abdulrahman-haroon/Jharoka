@@ -12,14 +12,15 @@ A local Windows tray app for AI coding agents. See what Claude Code, GitHub Copi
 
 ## Spend less, get better work
 
-| | |
-|---|---|
-| **59% cheaper new chats** | With Lean start on, for tasks that need no add-on tools: median $0.125 to $0.051, every check still passing. |
-| **44% shorter replies** | Save tokens made chats 10% cheaper (median), with the same results. |
-| **One sentence in, a clear task out** | Type "add a signup page". Jharoka writes the full prompt, asks what is missing and picks the tools. |
-| **Your own accounts** | Claude, Codex or Copilot can write the better prompt. No extra subscription, no Jharoka server. |
+| Measured per chat | Cost | Input tokens | Output tokens | Checks passed |
+|---|---|---|---|---|
+| **Lean start** (for tasks that need no add-on tools) | **59% lower** | **50% fewer** | about the same | 9 of 9 |
+| **Save tokens** (on by default) | **10% lower** | **7% fewer** | **14% fewer** | 9 of 9 |
 
-New in the next release. How this was measured, and its limits, is [below](#lower-cost-per-chat).
+- **One sentence in, a clear task out.** Type "add a signup page". Jharoka writes the full prompt, asks what is missing and picks the tools.
+- **Your own accounts.** Claude, Codex or Copilot can write the better prompt. No extra subscription, no Jharoka server.
+
+New in 0.14.0. How this was measured, and its limits, is [below](#lower-cost-per-chat).
 
 ## What it does
 
@@ -35,7 +36,7 @@ New in the next release. How this was measured, and its limits, is [below](#lowe
 
 ## A simple sentence in, a clear task out
 
-Coming in the next release, for chats you start in Jharoka.
+For chats you start in Jharoka.
 
 - **Task setup:** type “I want to revamp the app” and a page opens before anything is sent. It can rewrite your sentence into a clear prompt, explains the technical words it added, and asks what it could not guess. You edit it, send it, or send your own words.
 - **Tools picked for the task:** for a Claude chat it recommends add-on tools for this request, with install counts and their token cost, and you can search the whole catalog. A ticked tool loads for that chat.
@@ -44,7 +45,7 @@ Coming in the next release, for chats you start in Jharoka.
 
 ## Lower cost per chat
 
-Coming in the next release, for chats you start in Jharoka.
+For chats you start in Jharoka.
 
 - **Save tokens** (on by default): the agent searches before it reads, keeps command output short, reuses before it writes and answers briefly after a change. Plans and explanations are not cut short.
 - **Start fresh:** a long chat shows how much is re-read on every message, and can carry a short brief into a new chat, or be compacted.
@@ -61,19 +62,24 @@ Three small coding tasks, each with one follow-up, on a made-up project with Cla
 |---|---|---|---|
 | Estimated cost, median | $0.125 | $0.051 | **59% lower** |
 | Estimated cost, average | $0.132 | $0.057 | **57% lower** |
-| Input tokens, typical | about 246K | about 124K | **50% fewer** |
+| Input tokens, median | 247K | 124K | **50% fewer** |
+| Input tokens, average | 284K | 129K | **54% fewer** |
+| Output tokens, median | 974 | 1,016 | about the same |
 | Runs that passed their checks | 9 of 9 | 9 of 9 | same |
 
 Most of the saving comes from new chats reusing each other's cached start. The first chat of a session was only about 10% cheaper. The test computer had several MCP connectors set up; with none, expect less. A lean chat cannot use MCP tools, skills or add-on tools. Lowering the effort level was also tried and saved nothing.
 
 ### Measured: Save tokens
 
-Three small coding tasks, each with one follow-up, on a made-up project with Claude Sonnet, three runs each with the switch off and on:
+Three small coding tasks, each with one follow-up, on a made-up project with Claude Sonnet, three runs each with the switch off and on. Input tokens include cached ones, which are billed at a much lower price:
 
 | Per chat | Off | On | Change |
 |---|---|---|---|
 | Estimated cost, median | $0.098 | $0.089 | **10% lower** |
 | Estimated cost, average | $0.107 | $0.090 | **16% lower** |
+| Input tokens, median | 192K | 179K | **7% fewer** |
+| Output tokens, median | 1,032 | 888 | **14% fewer** |
+| Output tokens, average | 1,298 | 957 | **26% fewer** |
 | Words in the agent's replies, median | 95 | 53 | **44% fewer** |
 | Runs that passed their checks | 9 of 9 | 9 of 9 | same |
 
