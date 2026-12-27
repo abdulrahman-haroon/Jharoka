@@ -587,11 +587,13 @@ impl LogCache {
         let pending: u64 = work.iter().map(|(f, e)| f.len.saturating_sub(e.offset)).sum();
         // A cold start reads gigabytes; spread the files over the cores. Steady state is a few KB.
         let threads = if pending > PARALLEL_BYTES { std::thread::available_parallelism().map_or(1, |n| n.get()).min(8) } else { 1 };
-        let chunk = work.len().div_ceil(threads).max(1);
+        work.sort_by_key(|(f, e)| std::cmp::Reverse(f.len.saturating_sub(e.offset)));
+        let queue = std::sync::Mutex::new(work.into_iter());
         std::thread::scope(|scope| {
-            for part in work.chunks_mut(chunk) {
-                scope.spawn(move || {
-                    for (f, entry) in part.iter_mut() {
+            for _ in 0..threads {
+                scope.spawn(|| {
+                    loop {
+                        let Some((f, entry)) = queue.lock().ok().and_then(|mut q| q.next()) else { break };
                         ingest_file(f, entry, now);
                     }
                 });
