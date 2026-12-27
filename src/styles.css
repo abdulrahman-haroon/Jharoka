@@ -755,6 +755,7 @@ select.mute { appearance: none; -webkit-appearance: none; width: auto; padding-r
 .field-hint { color: var(--muted); font-size: 12px; }
 .pills { display: flex; flex-wrap: wrap; gap: 8px; }
 .pill { cursor: pointer; }
+.pills .pill { padding: 0; }
 .pill span { display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px; border-radius: 999px; border: 1px solid var(--border-strong); background: var(--card); font-size: 13px; font-weight: 550; color: var(--ink-2); transition: background 0.12s, border-color 0.12s; }
 .pill:hover span { background: var(--card-3); }
 .pill input:checked + span { background: var(--accent-soft); border-color: var(--accent); color: var(--ink); font-weight: 650; }
