@@ -20,6 +20,29 @@ A local Windows tray app for AI coding agents. See what Claude Code, GitHub Copi
 - **Plugins:** see, turn on or off, and add Claude Code plugins.
 - **Extras:** project graph, GitHub pull requests and issues (opt in).
 
+## A simple sentence in, a clear task out
+
+Coming in the next release, for chats you start in Jharoka.
+
+- **Task setup:** type “I want to revamp the app” and a page opens before anything is sent. It can rewrite your sentence into a clear prompt, explains the technical words it added, and asks what it could not guess. You edit it, send it, or send your own words.
+- **Tools picked for the task:** it recommends Claude Code add-on tools for this request, with install counts and their token cost, and you can search the whole catalog. A ticked tool loads for that chat.
+- **Set once:** your rules, your team (plan, build, test, review) and your favourite tools apply without typing them again.
+- **Does it already exist?** A one-click web check before you build something.
+- **Save tokens:** on by default. The agent searches before it reads, keeps command output short, makes the smallest complete change and answers briefly.
+
+### What Save tokens changed in our test
+
+Three small coding tasks, each with one follow-up, on a made-up project with Claude Sonnet, three runs each with the switch off and on:
+
+| Per chat | Off | On | Change |
+|---|---|---|---|
+| Estimated cost, median | $0.098 | $0.090 | 8% lower |
+| Estimated cost, average | $0.107 | $0.091 | 15% lower |
+| Words in the agent's replies, median | 95 | 56 | 41% fewer |
+| Runs that passed their checks | 9 of 9 | 9 of 9 | same |
+
+This is a small test. Identical runs differed by up to 40% in cost, and your projects and models will give other numbers. A rewritten prompt is a different matter: it usually asks for more and so uses more tokens than the short sentence it came from.
+
 ## Get started
 
 1. Download the installer from the [latest release](../../releases/latest) and run it. No administrator access is needed.

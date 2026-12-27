@@ -54,15 +54,21 @@ pub enum Verdict {
     Failed,
 }
 
+const SAVE_TOKENS: &str = "Spend few tokens without doing less than was asked.\nSearch before reading, read only the part you need, and do not read a file again unless it changed.\nKeep command output short: filter or cut long logs, and never print whole files into the chat.\nReuse what the project already has and make the smallest change that fully does the job.\nAnswer in a few short lines: no plan repeated back, no recap of the code you wrote.";
+
 fn core() -> Result<manifest::Pack, String> {
     manifest::parse(include_str!("../../packs/core-workflow.json"))
 }
 
-pub fn preamble(no_comments: bool) -> Result<String, String> {
+pub fn preamble(no_comments: bool, save_tokens: bool) -> Result<String, String> {
     let mut text = core()?.preamble;
     if no_comments {
         text.push('\n');
         text.push_str(&manifest::parse(include_str!("../../packs/quality-gates.json"))?.preamble);
+    }
+    if save_tokens {
+        text.push('\n');
+        text.push_str(SAVE_TOKENS);
     }
     text.push('\n');
     Ok(text)
@@ -111,7 +117,7 @@ pub fn estimated_tokens(text: &str) -> usize {
 impl Run {
     pub fn new(store: &Path, settings: &PackSettings, agent: &str, message: &str, with_skills: bool) -> Result<Run, String> {
         let team = studio::load(store);
-        let mut text = preamble(settings.no_comments)?;
+        let mut text = preamble(settings.no_comments, settings.save_tokens)?;
         text.push_str(&team.lines());
         let small = router::classify(message) == Size::S;
         let (skills_dir, skills) = match store::session(store, agent, message).filter(|_| with_skills && !small) {
@@ -255,10 +261,11 @@ mod tests {
 
     #[test]
     fn the_preamble_is_small_and_the_same_every_time() {
-        let first = preamble(true).unwrap();
-        assert_eq!(first, preamble(true).unwrap());
+        let first = preamble(true, false).unwrap();
+        assert_eq!(first, preamble(true, false).unwrap());
+        assert!(!first.contains(SAVE_TOKENS) && preamble(true, true).unwrap().contains(SAVE_TOKENS));
         assert!(estimated_tokens(&first) < 300);
-        assert!(!preamble(false).unwrap().contains("comments"));
+        assert!(!preamble(false, false).unwrap().contains("comments"));
     }
 
     #[test]

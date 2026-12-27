@@ -60,6 +60,7 @@ export function StudioView() {
       <div className="st-switches">
         <Switch on={packs.auto} onChange={(auto) => change({ auto })}>Use my setup in every new chat</Switch>
         <Switch on={packs.no_comments} disabled={!packs.auto} onChange={(no_comments) => change({ no_comments })}>No new code comments</Switch>
+        <Switch on={packs.save_tokens} disabled={!packs.auto} onChange={(save_tokens) => change({ save_tokens })}>Save tokens: read less, answer short</Switch>
       </div>
 
       <section>

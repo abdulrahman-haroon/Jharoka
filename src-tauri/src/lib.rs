@@ -1463,8 +1463,8 @@ fn packs_store(state: &AppState) -> Result<std::path::PathBuf, String> {
 #[tauri::command]
 async fn packs_view(app: AppHandle, project: String) -> Result<PacksView, String> {
     blocking(app, move |s| {
-        let no_comments = s.settings.lock().map_err(|e| e.to_string())?.packs.no_comments;
-        let preamble_tokens = packs::estimated_tokens(&packs::preamble(no_comments)?);
+        let packs_on = s.settings.lock().map_err(|e| e.to_string())?.packs.clone();
+        let preamble_tokens = packs::estimated_tokens(&packs::preamble(packs_on.no_comments, packs_on.save_tokens)?);
         let store = packs_store(s)?;
         let installed = packs::store::list(&store);
         let Some(folder) = assistant::folder_of(s, &project) else { return Ok(PacksView { preamble_tokens, checks: Vec::new(), installed }) };
@@ -1590,8 +1590,8 @@ async fn studio_suggest(app: AppHandle, prompt: String, loaded: Option<Vec<Strin
                 return Ok(None);
             }
         }
-        let no_comments = s.settings.lock().map_err(|e| e.to_string())?.packs.no_comments;
-        let base_tokens = packs::estimated_tokens(&packs::preamble(no_comments)?) + packs::estimated_tokens(&studio.lines());
+        let packs_on = s.settings.lock().map_err(|e| e.to_string())?.packs.clone();
+        let base_tokens = packs::estimated_tokens(&packs::preamble(packs_on.no_comments, packs_on.save_tokens)?) + packs::estimated_tokens(&studio.lines());
         Ok(Some(StudioPlan { size: packs::size(&prompt), needs, studio, chosen, base_tokens, higgsfield: packs::studio::HIGGSFIELD }))
     })
     .await

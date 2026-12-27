@@ -302,11 +302,12 @@ pub struct Settings {
 pub struct PackSettings {
     pub auto: bool,
     pub no_comments: bool,
+    pub save_tokens: bool,
 }
 
 impl Default for PackSettings {
     fn default() -> Self {
-        PackSettings { auto: true, no_comments: true }
+        PackSettings { auto: true, no_comments: true, save_tokens: true }
     }
 }
 

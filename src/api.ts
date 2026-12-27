@@ -292,7 +292,7 @@ export const ttsStatus = () => invoke<TtsStatus>("tts_status");
 export const ttsInstall = (voice: string) => invoke("tts_install", { voice });
 export const ttsRemove = () => invoke("tts_remove");
 export type Settings = { github: GithubSettings; alerts: AlertSettings; push: PushSettings; approvals: ApprovalSettings; sound: SoundSettings; limits: LimitSettings; history: HistorySettings; voice: VoiceSettings; speak: SpeakSettings; packs: PackSettings };
-export type PackSettings = { auto: boolean; no_comments: boolean };
+export type PackSettings = { auto: boolean; no_comments: boolean; save_tokens: boolean };
 export type PacksView = { preamble_tokens: number; checks: { id: string; command: string; approved: boolean }[]; installed: InstalledPack[] };
 export type InstalledPack = { id: string; name: string; description: string; version: string; enabled: boolean; active: string; previous: string[] };
 export type PackPreview = { id: string; name: string; version: string; publisher: string; description: string; permissions: string[]; findings: { file: string; what: string; serious: boolean }[]; files: string[]; updates: boolean; hash: string };
