@@ -19,11 +19,11 @@ export function useStudioAsk() {
       const plan = { ...found, needs };
       return new Promise<string>((resolve, reject) => setAsking({
         project, text, session, loaded, plan, context: context ?? 0,
-        start: ({ tools, team, stopAsking, plain, text: better }) => {
+        start: ({ tools, team, plain, text: better }) => {
           setAsking(null);
           if (session) needs.forEach((n) => offered.add(`${session}:${n.title}`));
-          const changed = stopAsking || team.join() !== plan.studio.team.join();
-          (changed ? studioSave({ ...plan.studio, team, when: stopAsking ? "never" : plan.studio.when }) : Promise.resolve())
+          const changed = team.join() !== plan.studio.team.join();
+          (changed ? studioSave({ ...plan.studio, team }) : Promise.resolve())
             .then(() => go(plain || (loaded && tools.length === 0) ? null : tools, plain, better))
             .then(resolve, reject);
         },

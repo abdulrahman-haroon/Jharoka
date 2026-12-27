@@ -1617,15 +1617,25 @@ async fn studio_exists(app: AppHandle, prompt: String) -> Result<packs::studio::
 }
 
 #[tauri::command]
-async fn studio_improve(app: AppHandle, project: String, prompt: String) -> Result<packs::studio::Better, String> {
+async fn studio_improve(app: AppHandle, project: String, prompt: String, model: String) -> Result<packs::studio::Better, String> {
     blocking(app, move |s| {
+        if !["haiku", "sonnet", "opus"].contains(&model.as_str()) {
+            return Err("Unknown model.".into());
+        }
+        let studio = packs::studio::load(&packs_store(s)?);
         let catalog = packs::studio::catalog(&s.claude_dir);
         let about = match assistant::folder_of(s, &project) {
             Some(folder) => explore::about(&project, &starter::existing_dir(&folder)?),
             None => "Unknown.".to_string(),
         };
-        let input = format!("Request:\n{}\n\nProject:\n{about}\n\nTools:\n{}", prompt.chars().take(2000).collect::<String>(), packs::studio::listing(&catalog));
-        let (reply, used) = actions::claude_counted("sonnet", packs::studio::IMPROVE_SYSTEM, &input, std::time::Duration::from_secs(120))?;
+        let always = catalog.iter().filter(|t| studio.tools.contains(&t.id)).map(|t| t.name.as_str()).collect::<Vec<_>>().join(", ");
+        let input = format!(
+            "Request:\n{}\n\nProject:\n{about}\n\nThe user's standing rules, sent separately so do not repeat them:\n{}\n\nTools the user always adds, include each in your tools:\n{always}\n\nTools:\n{}",
+            prompt.chars().take(2000).collect::<String>(),
+            studio.rules.chars().take(1000).collect::<String>(),
+            packs::studio::listing(&catalog),
+        );
+        let (reply, used) = actions::claude_counted(&model, packs::studio::IMPROVE_SYSTEM, &input, std::time::Duration::from_secs(120))?;
         packs::studio::better(&catalog, &reply, used)
     })
     .await

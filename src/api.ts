@@ -311,7 +311,7 @@ export type StudioVerdict = { verdict: "exists" | "partly" | "new"; summary: str
 export const studioExists = (prompt: string) => invoke<StudioVerdict>("studio_exists", { prompt });
 export type StudioPick = { name: string; line: string; tool: StudioTool | null; outside: StudioNeed["outside"][number] | null };
 export type StudioBetter = { prompt: string; words: { term: string; meaning: string }[]; questions: string[]; tools: StudioPick[]; used_tokens: number };
-export const studioImprove = (project: string, prompt: string) => invoke<StudioBetter>("studio_improve", { project, prompt });
+export const studioImprove = (project: string, prompt: string, model: string) => invoke<StudioBetter>("studio_improve", { project, prompt, model });
 export const packsChoose = () => invoke<PackPreview | null>("packs_choose");
 export const packsStarter = (id: string) => invoke<PackPreview>("packs_starter", { id });
 export const packsDraft = (description: string) => invoke<PackPreview>("packs_draft", { description });
