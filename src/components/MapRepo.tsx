@@ -1,3 +1,4 @@
+import { AgentIcon } from "./Agents";
 import { useEffect, useState } from "react";
 import { focusSession, mapCancel, mapProject, mapPrompt, mapTarget, type Session, type StartAgent } from "../api";
 import { StatusBadge } from "./StatusBadge";
@@ -142,7 +143,7 @@ export function MapRepo({ project, mapping, onChanged, sessions }: { project: st
             {AGENTS.map(([id, name, maker]) => (
               <label key={id} className={`agent-card ${agent === id ? "agent-card-on" : ""}`}>
                 <input type="radio" name={`map-agent-${project}`} className="sr-only" checked={agent === id} onChange={() => setAgent(id)} />
-                <span className="agent-card-name">{name}</span>
+                <span className="agent-card-name agent-label"><AgentIcon provider={id} />{name}</span>
                 <span className="muted">{maker}</span>
               </label>
             ))}

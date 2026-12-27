@@ -1,8 +1,9 @@
-export type SchemeId = "jharoka" | "indigo" | "ocean" | "meadow" | "ember" | "rose" | "mono";
+export type SchemeId = "carbon" | "teal" | "indigo" | "ocean" | "meadow" | "ember" | "rose" | "mono";
 export type Mode = "system" | "light" | "dark";
 
 export const SCHEMES: { id: SchemeId; label: string; swatch: string }[] = [
-  { id: "jharoka", label: "Jharoka", swatch: "#4fc7b7" },
+  { id: "carbon", label: "Carbon", swatch: "#ededef" },
+  { id: "teal", label: "Teal", swatch: "#4fc7b7" },
   { id: "indigo", label: "Indigo", swatch: "#8b93ff" },
   { id: "ocean", label: "Ocean", swatch: "#4cb4ff" },
   { id: "meadow", label: "Meadow", swatch: "#a3e635" },
@@ -25,7 +26,7 @@ function read(key: string): string | null {
 
 export function getScheme(): SchemeId {
   const v = read(SCHEME_KEY);
-  return SCHEMES.some((s) => s.id === v) ? (v as SchemeId) : "jharoka";
+  return SCHEMES.some((s) => s.id === v) ? (v as SchemeId) : "carbon";
 }
 
 export function getMode(): Mode {

@@ -4,11 +4,11 @@ import { modelName } from "../../features/models";
 import { ModelSelect } from "./ModelSelect";
 import { Diff } from "../Diff";
 import { FilesPanel } from "../FilesPanel";
-import { CheckIcon, CloseIcon } from "../Icons";
+import { CheckIcon, CloseIcon, FolderIcon, GaugeIcon, InfoIcon, ListIcon, MessageIcon, PlugIcon, PrIcon } from "../Icons";
 import { duration, money, tokens } from "../../format";
 import { clock } from "../../features/projects";
 
-type Tab = "changes" | "files" | "session" | "plan" | "plugins" | "cost";
+type Tab = "chats" | "changes" | "files" | "session" | "plan" | "plugins" | "cost";
 type FilePatch = { file: string; add: number; del: number; body: string };
 
 export function splitPatch(patch: string): FilePatch[] {
@@ -130,7 +130,7 @@ function ChangesTab({ data }: { data: ReturnType<typeof useChanges> }) {
   const total = files.reduce((t, f) => ({ add: t.add + f.add, del: t.del + f.del }), { add: 0, del: 0 });
   return (
     <div className="ck-changes">
-      {error && <p className="sh-error" role="alert">{error}</p>}
+      {error.includes("isn't a git repository") ? <p className="ck-insp-empty sh-s sh-t3">Changes are tracked with Git, and this folder isn't a Git repository.</p> : error && <p className="sh-error" role="alert">{error}</p>}
       {!changes && !error && <p className="ck-insp-empty sh-s sh-t3">Reading changes…</p>}
       {changes && files.length === 0 && changes.untracked.length === 0 && <p className="ck-insp-empty sh-s sh-t3">No changes yet.</p>}
       {files.length > 0 && (
@@ -314,18 +314,24 @@ function CostTab({ task, row, live }: { task: AgentTask | null; row: SessionRow 
   );
 }
 
-export function Inspector({ project, task, row, live, wide, picked, canSwitchNow, onPickModel, onWide, onClose }: { project: string; task: AgentTask | null; row: SessionRow | null; live: Session | null; wide: boolean; picked: string; canSwitchNow: boolean; onPickModel: (id: string) => void; onWide: () => void; onClose: () => void }) {
-  const [tab, setTab] = useState<Tab>("changes");
+export function Inspector({ chats, project, task, row, live, wide, picked, canSwitchNow, onPickModel, onWide, onClose }: { chats: React.ReactNode; project: string; task: AgentTask | null; row: SessionRow | null; live: Session | null; wide: boolean; picked: string; canSwitchNow: boolean; onPickModel: (id: string) => void; onWide: () => void; onClose: () => void }) {
+  const [tab, setTab] = useState<Tab>("chats");
   const changes = useChanges(task, row);
   const changed = changes.files.length + (changes.changes?.untracked.length ?? 0);
-  const tabs: { id: Tab; label: string; count?: number }[] = [
-    { id: "changes", label: "Changes", count: changed || undefined },
-    { id: "files", label: "Files" },
-    { id: "session", label: "Session" },
-    { id: "plan", label: "Plan", count: task?.todos.length || undefined },
-    { id: "plugins", label: "Plugins" },
-    { id: "cost", label: "Cost" },
+  const tabs: { id: Tab; label: string; icon: React.ReactNode; count?: number; foot?: boolean }[] = [
+    { id: "chats", label: "Chats", icon: <MessageIcon size={14} /> },
+    { id: "changes", label: "Changes", icon: <PrIcon size={14} />, count: changed || undefined },
+    { id: "files", label: "Files", icon: <FolderIcon size={14} /> },
+    { id: "session", label: "Session", icon: <InfoIcon size={14} />, foot: true },
+    { id: "plan", label: "Plan", icon: <ListIcon size={14} />, count: task?.todos.length || undefined, foot: true },
+    { id: "plugins", label: "Plugins", icon: <PlugIcon size={14} />, foot: true },
+    { id: "cost", label: "Cost", icon: <GaugeIcon size={14} />, foot: true },
   ];
+  const tabButton = (t: (typeof tabs)[number]) => (
+    <button key={t.id} id={`ck-tab-${t.id}`} type="button" role="tab" aria-selected={tab === t.id} aria-controls="ck-tabpanel" tabIndex={tab === t.id ? 0 : -1} className={tab === t.id ? "ck-tab-on" : ""} onClick={() => setTab(t.id)}>
+      {t.icon}{t.label}{t.count ? <small>{t.count}</small> : null}
+    </button>
+  );
   const onTabKey = (e: React.KeyboardEvent) => {
     const i = tabs.findIndex((t) => t.id === tab);
     if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
@@ -338,11 +344,7 @@ export function Inspector({ project, task, row, live, wide, picked, canSwitchNow
   return (
     <aside className="ck-insp" aria-label="Inspector">
       <div className="ck-tabs" role="tablist" aria-label="Inspector" onKeyDown={onTabKey}>
-        {tabs.map((t) => (
-          <button key={t.id} id={`ck-tab-${t.id}`} type="button" role="tab" aria-selected={tab === t.id} aria-controls="ck-tabpanel" tabIndex={tab === t.id ? 0 : -1} className={tab === t.id ? "ck-tab-on" : ""} onClick={() => setTab(t.id)}>
-            {t.label}{t.count ? <small>{t.count}</small> : null}
-          </button>
-        ))}
+        {tabs.filter((t) => !t.foot).map(tabButton)}
         <span className="sh-grow" />
         <button type="button" className="sh-icon-btn" onClick={onWide} aria-pressed={wide} aria-label={wide ? "Make the inspector narrower" : "Make the inspector wider"} title={wide ? "Narrower" : "Wider"}>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path d={wide ? "M10 6l-6 6 6 6M14 6l6 6-6 6" : "M4 6l6 6-6 6M20 6l-6 6 6 6"} /></svg>
@@ -350,12 +352,16 @@ export function Inspector({ project, task, row, live, wide, picked, canSwitchNow
         <button type="button" className="sh-icon-btn ck-insp-close" onClick={onClose} aria-label="Close inspector" title="Close inspector"><CloseIcon size={14} /></button>
       </div>
       <div id="ck-tabpanel" className="ck-tabpanel" role="tabpanel" aria-labelledby={`ck-tab-${tab}`}>
+        {tab === "chats" && chats}
         {tab === "changes" && <ChangesTab data={changes} />}
         {tab === "session" && <SessionTab task={task} row={row} live={live} picked={picked} canSwitchNow={canSwitchNow} onPickModel={onPickModel} />}
         {tab === "files" && (project ? <div className="ck-files-panel"><FilesPanel project={project} focusView /></div> : <p className="ck-insp-empty sh-s sh-t3">Pick a project.</p>)}
         {tab === "plan" && <PlanTab task={task} />}
         {tab === "plugins" && <PluginsTab task={task} row={row} />}
         {tab === "cost" && <CostTab task={task} row={row} live={live} />}
+      </div>
+      <div className="ck-tabs ck-tabs-foot" role="tablist" aria-label="Chat details" onKeyDown={onTabKey}>
+        {tabs.filter((t) => t.foot).map(tabButton)}
       </div>
     </aside>
   );

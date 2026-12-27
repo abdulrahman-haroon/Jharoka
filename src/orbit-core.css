@@ -1,0 +1,58 @@
+.ocore { --core-tone: var(--logo-prompt); position: absolute; display: grid; transform: translate(-50%, -50%); pointer-events: none; }
+.ocore-busy, .ocore-working { --core-tone: var(--sh-work); }
+.ocore-need { --core-tone: var(--sh-need); }
+.ocore-face { position: relative; }
+.ocore-halo, .ocore-layer, .ocore-ripple, .ocore-disc, .ocore-hinge, .ocore-bars { position: absolute; }
+.ocore-layer { inset: 0; width: 100%; height: 100%; overflow: visible; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.ocore-halo { inset: -18%; border-radius: 50%; background: radial-gradient(circle, color-mix(in srgb, var(--core-tone) 24%, transparent) 30%, transparent 68%); opacity: 0.55; animation: ocore-breathe 3.2s ease-in-out infinite; }
+.ocore-track circle { stroke: var(--sh-hair2); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.ocore-spin { animation: ocore-spin 7s linear infinite; }
+.ocore-arc { stroke: var(--core-tone); stroke-width: 1.5; stroke-dasharray: 18 82; vector-effect: non-scaling-stroke; }
+.ocore-moon { fill: var(--core-tone); }
+.ocore-ripple { inset: 16px; border-radius: 50%; border: 1px solid color-mix(in srgb, var(--core-tone) 60%, transparent); opacity: 0; }
+.ocore-disc { inset: 16px; border-radius: 50%; background: var(--sh-pane); border: 1px solid var(--sh-hair2); }
+.ocore-hinge { inset: 0; transition: transform 0.12s ease-out; }
+.ocore-hinge-l { transform: translateX(calc(var(--lvl, 0) * -6%)); }
+.ocore-hinge-r { transform: translateX(calc(var(--lvl, 0) * 6%)); }
+.ocore-brace path { stroke: var(--sh-t1); stroke-width: 6; }
+.ocore-hinge-l .ocore-brace { animation: ocore-open-l 3.2s ease-in-out infinite; }
+.ocore-hinge-r .ocore-brace { animation: ocore-open-r 3.2s ease-in-out infinite; }
+.ocore-prompt path { stroke: var(--core-tone); stroke-width: 7; }
+.ocore-prompt-1 { animation: ocore-nudge 3.2s ease-in-out infinite; }
+.ocore-prompt-2 { opacity: 0; }
+.ocore-bars { inset: 0; display: none; align-items: center; justify-content: center; gap: 6%; }
+.ocore-bars i { width: 6%; height: 30%; border-radius: 99px; background: var(--core-tone); animation: ocore-bar 0.8s ease-in-out infinite; }
+.ocore-bars i:nth-child(1), .ocore-bars i:nth-child(3) { height: 18%; }
+.ocore-bars i:nth-child(2) { animation-delay: 0.2s; }
+.ocore-bars i:nth-child(3) { animation-delay: 0.4s; }
+
+.ocore-busy .ocore-spin { animation-duration: 3s; }
+.ocore-busy .ocore-arc { stroke-dasharray: 26 74; }
+.ocore-busy .ocore-prompt-1 { animation: ocore-flow 1.8s ease-in-out infinite; }
+.ocore-busy .ocore-prompt-2 { animation: ocore-flow 1.8s ease-in-out 0.9s infinite; }
+
+.ocore-need .ocore-halo { opacity: 1; animation-duration: 2.4s; }
+.ocore-need .ocore-track circle { stroke: color-mix(in srgb, var(--sh-need) 40%, transparent); }
+.ocore-need .ocore-prompt-1 { animation: ocore-nudge 2.4s ease-in-out infinite; }
+.ocore-need .ocore-ripple:not(.ocore-ripple-2) { animation: ocore-ripple 2.4s ease-out infinite; }
+
+.ocore-working .ocore-spin { animation-duration: 1.1s; }
+.ocore-working .ocore-arc { stroke-dasharray: 32 68; }
+
+.ocore-listening .ocore-prompt { display: none; }
+.ocore-listening .ocore-bars { display: flex; }
+.ocore-listening .ocore-spin { opacity: 0; }
+.ocore-listening .ocore-hinge .ocore-brace { animation: none; }
+.ocore-listening .ocore-ripple { animation: ocore-ripple 2.4s ease-out infinite; }
+.ocore-listening .ocore-ripple-2 { animation-delay: 1.2s; }
+
+@keyframes ocore-spin { to { transform: rotate(360deg); } }
+@keyframes ocore-breathe { 0%, 100% { transform: scale(0.92); opacity: 0.35; } 50% { transform: scale(1.14); opacity: 1; } }
+@keyframes ocore-open-l { 0%, 100% { transform: translateX(0); } 50% { transform: translateX(-7%); } }
+@keyframes ocore-open-r { 0%, 100% { transform: translateX(0); } 50% { transform: translateX(7%); } }
+@keyframes ocore-flow { 0% { transform: translateX(-9%); opacity: 0; } 35%, 60% { opacity: 1; } 100% { transform: translateX(9%); opacity: 0; } }
+@keyframes ocore-nudge { 0%, 60%, 100% { transform: translateX(0); } 72% { transform: translateX(6%); } 84% { transform: translateX(-1%); } }
+@keyframes ocore-ripple { 0% { transform: scale(1); opacity: 0.8; } 100% { transform: scale(1.55); opacity: 0; } }
+@keyframes ocore-bar { 0%, 100% { transform: scaleY(0.6); } 50% { transform: scaleY(1.2); } }
+
+:root[data-motion="reduced"] .ocore * { animation: none !important; transition: none !important; }

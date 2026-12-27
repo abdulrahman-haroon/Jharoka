@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { getSettings, githubStats, type GithubStats } from "../api";
 import { activityByRepo, filterReposByAccount } from "../githubStats";
 import { PrIcon } from "./Icons";
+import { repoOptions, SearchSelect } from "./SearchSelect";
 
 type State = { kind: "loading" } | { kind: "off" } | { kind: "error"; message: string } | { kind: "ready"; stats: GithubStats; allAccounts: boolean };
 
@@ -46,14 +47,8 @@ export function GithubSnapshot({ days, onOpen }: { days: number; onOpen: () => v
       {state.kind === "ready" && (
         <>
           <div className="gh-snapshot-filters">
-            <label>Read as <select className="select" value={account} onChange={(e) => { setAccount(e.target.value); setRepo(""); }} aria-label="GitHub activity account">
-              <option value="">All available accounts</option>
-              {state.stats.signed_in.map((a) => <option key={a} value={a}>{a}</option>)}
-            </select></label>
-            <label>Repository <select className="select" value={repo} onChange={(e) => setRepo(e.target.value)} aria-label="GitHub activity repository">
-              <option value="">All detected repositories</option>
-              {scope.map((r) => <option key={r.repo} value={r.repo}>{r.repo}</option>)}
-            </select></label>
+            <label>Read as <SearchSelect label="GitHub activity account" value={account} onChange={(a) => { setAccount(a); setRepo(""); }} options={[{ value: "", label: "All available accounts" }, ...state.stats.signed_in.map((a) => ({ value: a, label: a }))]} /></label>
+            <label>Repository <SearchSelect label="GitHub activity repository" value={repo} onChange={setRepo} options={[{ value: "", label: "All detected repositories" }, ...repoOptions(scope.map((r) => r.repo))]} /></label>
           </div>
           {!state.allAccounts && <p className="callout">Only the default GitHub account is enabled. Enable other signed-in accounts on the GitHub page to include them.</p>}
           {failed > 0 && <p className="callout">{failed} {failed === 1 ? "repository couldn't" : "repositories couldn't"} be read. See the GitHub page for details.</p>}

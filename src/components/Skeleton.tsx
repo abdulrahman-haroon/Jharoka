@@ -14,7 +14,7 @@ export function BootScreen() {
     <div className="bootscreen" role="status" aria-live="polite">
       <div className="bootscreen-mark">
         <span className="bootscreen-ring" aria-hidden="true" />
-        <Logo size={72} />
+        <Logo size={72} bare />
       </div>
       <strong className="bootscreen-step">{STEPS[step]}…</strong>
       <span className="bootscreen-hint">The first start reads your whole history, which can take a few seconds. After that it is instant.{elapsed >= 3 ? ` ${elapsed}s` : ""}</span>
@@ -32,7 +32,7 @@ export function PageSkeleton() {
   return (
     <div className="skeleton-page" role="status" aria-live="polite">
       <div className="boot">
-        <span className="boot-logo"><Logo size={44} /></span>
+        <span className="boot-logo"><Logo size={44} bare /></span>
         <div className="boot-text">
           <strong>{STEPS[step]}…</strong>
           <span className="muted">A big history takes a few seconds the first time Jharoka starts; after that it is instant. {elapsed}s</span>

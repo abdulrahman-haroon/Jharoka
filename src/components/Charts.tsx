@@ -3,6 +3,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import type { DayPoint, NameValue, PlanLimit } from "../api";
 import { dayLabel, duration, money, moneyTick, tokens, weekdayLabel } from "../format";
 import { providerName } from "./Agents";
+import { AgentIcon } from "./Agents";
 
 const levelOf = (p: number) => (p >= 90 ? "limit-high" : p >= 70 ? "limit-mid" : "");
 
@@ -20,7 +21,7 @@ export function LimitBars({ limits, now }: { limits: PlanLimit[]; now: number })
           <li key={`${l.provider}-${l.window}`} className={`limit-tile ${levelOf(l.used_percent)}`}>
             <div className="limit-heading">
               <div className="limit-name">
-                <span className={`limit-agent limit-agent-${l.provider}`}>{providerName(l.provider)}</span>
+                <span className={`limit-agent limit-agent-${l.provider}`}><AgentIcon provider={l.provider} size={12} />{providerName(l.provider)}</span>
                 <strong className="limit-window">{l.window}</strong>
               </div>
               {l.estimate && <span className="limit-tag" title="Estimated from this computer's logs, not reported by the agent">Estimate</span>}

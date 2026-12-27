@@ -23,12 +23,11 @@ function Scene({ label, children }: { label: string; children: ReactNode }) {
 const line = { fill: "none", stroke: "var(--sh-accent)", strokeWidth: 2.2, strokeLinecap: "round", strokeLinejoin: "round" } as const;
 const faint = { fill: "none", stroke: "var(--sh-hair2)", strokeWidth: 1.4, strokeLinecap: "round" } as const;
 
-function Eye({ x, y, s = 1 }: { x: number; y: number; s?: number }) {
+function Mark({ x, y, s = 1 }: { x: number; y: number; s?: number }) {
   return (
-    <g transform={`translate(${x} ${y}) scale(${s})`}>
-      <path d="M-34 0 Q0 -30 34 0 Q0 30 -34 0 Z" {...line} strokeWidth={3} />
-      <circle r="12" fill="var(--sh-accent)" />
-      <path d="M-4 -5v10M0 -8v16M4 -5v10" stroke="var(--sh-accent-ink)" strokeWidth="2" strokeLinecap="round" />
+    <g transform={`translate(${x} ${y}) scale(${s * 0.105}) translate(-512 -512)`} fill="none" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M392 252H376A84 84 0 0 0 292 336V432A80 80 0 0 1 212 512A80 80 0 0 1 292 592V688A84 84 0 0 0 376 772H392M632 252H648A84 84 0 0 1 732 336V432A80 80 0 0 0 812 512A80 80 0 0 0 732 592V688A84 84 0 0 1 648 772H632" stroke="var(--sh-t1)" strokeWidth="80" />
+      <path d="M462 390L584 512L462 634" strokeWidth="88" style={{ stroke: "var(--logo-prompt)" }} />
     </g>
   );
 }
@@ -54,7 +53,7 @@ export function WelcomeArt() {
       <circle cx="96" cy="128" r="6" fill="var(--sh-need)" />
       <circle cx="214" cy="170" r="5" fill="var(--sh-done)" />
       <circle cx="122" cy="50" r="4" fill="var(--sh-accent)" />
-      <Eye x={180} y={100} s={1.5} />
+      <Mark x={180} y={100} s={1.5} />
     </Scene>
   );
 }
@@ -67,7 +66,7 @@ export function AgentsArt() {
       <Card x={230} y={34} title="Codex" tone="var(--sh-t2)" />
       <Card x={132} y={140} w={96} title="Copilot" tone="#8b7bff" />
       <circle cx="180" cy="100" r="30" fill="var(--sh-pane)" stroke="var(--sh-accent)" strokeWidth="2" />
-      <Eye x={180} y={100} s={0.62} />
+      <Mark x={180} y={100} s={0.62} />
     </Scene>
   );
 }
@@ -86,7 +85,7 @@ export function ConnectArt() {
       <path d="M168 100 C 196 100, 196 100, 214 100" {...line} />
       <path d="M206 92 L216 100 L206 108" {...line} />
       <circle cx="262" cy="100" r="44" fill="var(--sh-pane)" stroke="var(--sh-accent)" strokeWidth="2" />
-      <Eye x={262} y={100} s={0.9} />
+      <Mark x={262} y={100} s={0.9} />
       <g transform="translate(176 66)">
         <rect width="30" height="16" rx="8" fill="var(--sh-accent)" />
         <text x="15" y="12" fontSize="9" fontWeight="700" fill="var(--sh-accent-ink)" textAnchor="middle">hook</text>

@@ -6,7 +6,12 @@ const svg = (size: number, children: React.ReactNode) => (
   </svg>
 );
 
+export const GlobeIcon = ({ size = 18 }: P) => svg(size, <><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18" /></>);
+export const MonitorIcon = ({ size = 18 }: P) => svg(size, <><rect x="3" y="4" width="18" height="12" rx="2" /><path d="M8 20h8M12 16v4" /></>);
+export const PhoneIcon = ({ size = 18 }: P) => svg(size, <><rect x="7" y="3" width="10" height="18" rx="2.5" /><path d="M11 18h2" /></>);
+export const BoxIcon = ({ size = 18 }: P) => svg(size, <><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" /><path d="M4 7.5l8 4.5 8-4.5M12 12v9" /></>);
 export const HomeIcon = ({ size = 18 }: P) => svg(size, <><path d="M4 11l8-7 8 7" /><path d="M6 10v10h12V10" /><path d="M10 20v-6h4v6" /></>);
+export const SidebarIcon = ({ size = 18 }: P) => svg(size, <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16" /></>);
 export const PulseIcon = ({ size = 18 }: P) => svg(size, <path d="M3 12h4l2.5-6 5 12 2.5-6h4" />);
 export const MessageIcon = ({ size = 18 }: P) => svg(size, <><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z" /><path d="M8.5 11h7" /><path d="M8.5 14.5h4" /></>);
 export const EditIcon = ({ size = 18 }: P) => svg(size, <><path d="M4 20h4L19 9l-4-4L4 16z" /><path d="M13.5 6.5l4 4" /></>);
@@ -46,3 +51,13 @@ export const PlayIcon =({ size = 12 }: P) => svg(size, <path d="M7 5l12 7-12 7z"
 export const RefreshIcon = ({ size = 18 }: P) => svg(size, <><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8" /><path d="M4 4v4h4" /><path d="M4 13a8 8 0 0 0 14.3 4.9L20 16" /><path d="M20 20v-4h-4" /></>);
 export const GaugeIcon = ({ size = 14 }: P) => svg(size, <><path d="M4.5 17a8.5 8.5 0 1 1 15 0" /><path d="M12 13l4-4" /></>);
 export const ClipIcon = ({ size = 16 }: P) => svg(size, <path d="M20 11.5l-8.2 8.2a5 5 0 0 1-7-7L13 4.5a3.3 3.3 0 0 1 4.7 4.7l-8.2 8.2a1.7 1.7 0 0 1-2.4-2.4L14.5 7.6" />);
+export const RemoteIcon = ({ size = 14 }: P) => svg(size, <><rect x="3" y="4" width="13" height="10" rx="2" /><path d="M7 19h4" /><rect x="15" y="10" width="6" height="11" rx="1.5" /></>);
+
+export function EditorIcon({ name, size = 14 }: P & { name: string }) {
+  const n = name.toLowerCase();
+  if (n === "vs code" || n.includes("visual studio code")) return <svg className="edi edi-vscode" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M16.5 2 21 4.2v15.6L16.5 22 8 13.9 4.4 16.8 3 16V8l1.4-.8L8 10.1zM16.5 8l-5 4 5 4z" /></svg>;
+  if (n.includes("visual studio")) return <svg className="edi edi-vs" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M17 2.5 21 4.4v15.2l-4 1.9-7-7-4 3.2-3-1.5V7.8l3-1.5 4 3.2zM6 10v4l2-2zm11-1-4 3 4 3z" /></svg>;
+  if (n.includes("terminal") || n.includes("powershell")) return <TerminalIcon size={size} />;
+  if (n.includes("explorer")) return <FolderIcon size={size} />;
+  return null;
+}

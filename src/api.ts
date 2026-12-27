@@ -6,6 +6,7 @@ export type NameValue = { name: string; cost: number; tokens: number };
 export type DayPoint = { date: string; cost: number; tokens: number; requests: number };
 export type SessionState = "working" | "needs_you" | "done" | "idle";
 export type Provider = "claude" | "codex" | "copilot";
+export type TaskAgent = Provider;
 /** A sub-agent (Claude Code Task/Agent tool, Copilot subagent) working for a session. */
 export type Agent = {
   id: string;
@@ -169,6 +170,8 @@ export type HookStatus = {
   settings_path: string;
   /** Present right after connect/disconnect when settings.json was backed up. */
   backup_path: string | null;
+  heard: boolean;
+  trusted: boolean;
 };
 
 /** Polls the dashboard command; skips a tick if the previous call is still running. */
@@ -221,15 +224,17 @@ export const bakeoffList = () => invoke<Bakeoff[]>("bakeoff_list");
 export const bakeoffOpen = (id: string, agent: StartAgent) => invoke("bakeoff_open", { id, agent });
 export const bakeoffFinish = (id: string, keep: StartAgent | null) => invoke<string>("bakeoff_finish", { id, keep });
 export const focusSession = (id: string) => invoke("focus_session", { id });
+export const showSession = (id: string) => invoke("show_session", { id });
 export type ProjectEditor = { id: string; name: string };
 export const availableProjectEditors = () => invoke<ProjectEditor[]>("available_project_editors");
 export const openProjectEditor = (project: string, editor: string) => invoke<void>("open_project_editor", { project, editor });
 export const sendReply = (id: string, message: string, mode: PermissionMode) => invoke("send_reply", { id, message, mode });
 export const cancelReply = (id: string) => invoke("cancel_reply", { id });
 export const dismissReply = (id: string) => invoke("dismiss_reply", { id });
-export const hookStatus = () => invoke<HookStatus>("hook_status");
-export const connectHooks = () => invoke<HookStatus>("connect_hooks");
-export const disconnectHooks = () => invoke<HookStatus>("disconnect_hooks");
+/** Claude Code's hooks by default; `"codex"` for Codex's. */
+export const hookStatus = (agent?: "codex") => invoke<HookStatus>("hook_status", { agent });
+export const connectHooks = (agent?: "codex") => invoke<HookStatus>("connect_hooks", { agent });
+export const disconnectHooks = (agent?: "codex") => invoke<HookStatus>("disconnect_hooks", { agent });
 export type UpdateInfo = { current: string; available: string | null; notes: string | null };
 export const appVersion = () => invoke<string>("app_version");
 export const checkUpdate = () => invoke<UpdateInfo>("check_update");
@@ -322,8 +327,8 @@ export const projectBlueprint = (project: string) => invoke<ProjectBlueprint>("p
 export type StartAgent = "claude" | "codex" | "copilot";
 export type StartAnswers = { idea: string; platforms: string[]; experience: string; extras: string[]; constraints: string };
 export const startPrompt = (answers: StartAnswers) => invoke<string>("start_prompt", { answers });
-export const startProject = (answers: StartAnswers, folder: string, agent: StartAgent) =>
-  invoke<string>("start_project", { answers, folder, agent });
+export const startProject = (answers: StartAnswers, folder: string, agent: StartAgent, model: string | null, effort: string | null) =>
+  invoke<string>("start_project", { answers, folder, agent, model, effort });
 export const mapTarget = (project: string) => invoke<string>("map_target", { project });
 export const mapCancel = (project: string) => invoke<boolean>("map_cancel", { project });
 export const mapPrompt = () => invoke<string>("map_prompt");
@@ -359,7 +364,7 @@ export type AgentTask = {
   effort: string;
   worktree: TaskWorktree | null;
   lean: boolean;
-  agent: "claude" | "copilot";
+  agent: TaskAgent;
   resumed: string | null;
   queued: { text: string; files: string[] }[];
   compacted: boolean;
@@ -391,9 +396,9 @@ export type TaskDetails = {
   skills: number;
 };
 export type Attachment = { name: string; data: string };
-export const taskStart = (project: string, prompt: string, resume: string | null, images: Attachment[] = [], model: string | null = null, effort: string | null = null, isolate = false, lean = false, agent: "claude" | "copilot" = "claude") => invoke<string>("task_start", { project, prompt, resume, images, model, effort, isolate, lean, agent });
+export const taskStart = (project: string, prompt: string, resume: string | null, images: Attachment[] = [], model: string | null = null, effort: string | null = null, isolate = false, lean = false, agent: TaskAgent = "claude") => invoke<string>("task_start", { project, prompt, resume, images, model, effort, isolate, lean, agent });
 /** A new chat that takes the files waiting on Home and the voice card with it. */
-export const taskStartWithFiles = (project: string, prompt: string, model: string | null, agent: AgentTask["agent"]) => invoke<string>("task_start_with_files", { project, prompt, model, agent });
+export const taskStartWithFiles = (project: string, prompt: string, model: string | null, agent: AgentTask["agent"], effort: string | null) => invoke<string>("task_start_with_files", { project, prompt, model, agent, effort });
 export const taskQueue = (id: string, message: string, images: Attachment[] = []) => invoke<void>("task_queue", { id, message, images });
 export const taskSteer = (id: string, message: string, images: Attachment[] = []) => invoke<void>("task_steer", { id, message, images });
 export const taskInterrupt = (id: string) => invoke<void>("task_interrupt", { id });
@@ -406,7 +411,7 @@ export type ClaudeModelInfo = { id: string; name: string; short: string; hint: s
 export const claudeCatalog = () => invoke<ClaudeModelInfo[]>("claude_catalog");
 export const claudeModels = () => invoke<string[]>("claude_models");
 export const refreshUsage = () => invoke<void>("refresh_usage");
-export const agentSetup = (agent: "copilot") => invoke<void>("agent_setup", { agent });
+export const agentSetup = (agent: "copilot" | "codex") => invoke<void>("agent_setup", { agent });
 export const systemStats = () => invoke<SystemStats | null>("system_stats");
 export const taskWorktreeDiscard = (id: string) => invoke<void>("task_worktree_discard", { id });
 export const taskSetModel = (id: string, model: string) => invoke("task_set_model", { id, model });

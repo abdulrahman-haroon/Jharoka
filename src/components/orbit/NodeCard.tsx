@@ -1,8 +1,8 @@
 import type { CSSProperties } from "react";
-import { providerName } from "../Agents";
 import type { Tone } from "../../features/projects";
 import type { LinkKind } from "../../features/links";
 import type { Lane, Moon } from "../../features/workspace";
+import { AgentName } from "../Agents";
 
 export type Related = { name: string; tone: Tone; sub: string; kind: LinkKind };
 
@@ -35,8 +35,8 @@ export function NodeCard({ name, sub, tone, moons, related, remote, style }: Pro
           <span className={`orbit-card-dot orbit-card-dot-${m.lane}`} aria-hidden="true" />
           <span className="orbit-card-title">{m.title || "Conversation"}</span>
           <span className="sh-s sh-t3 orbit-card-meta">
-            <span className={`ck-ag ck-ag-${m.provider}`}>{providerName(m.provider)}</span> · {LANE[m.lane]}{m.contextPct != null ? ` · ${m.contextPct}%` : ""}
-            {m.session && remote.has(m.session) && <span className="orbit-card-phone"> · Phone ready</span>}
+            <AgentName provider={m.provider} /> · {LANE[m.lane]}{m.contextPct != null ? ` · ${m.contextPct}%` : ""}
+            {m.session && remote.has(m.session) && <span className="orbit-card-phone"> · Remote on</span>}
           </span>
         </div>
       ))}

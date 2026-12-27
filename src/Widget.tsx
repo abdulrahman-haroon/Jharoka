@@ -1,16 +1,24 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
-import { focusSession, lastReply, markAllChecked, openDashboard, setSound, toggleWidget, useDashboard, type Session } from "./api";
-import { creditAmount, credits, creditsHint, creditValue, money, since } from "./format";
-import { BellIcon, BellOffIcon, ChevronIcon, CloseIcon, ExternalIcon, GraphIcon, ListIcon, MessageIcon, SlidersIcon, SpinIcon } from "./components/Icons";
+import { focusSession, showSession, lastReply, markAllChecked, openDashboard, setSound, toggleWidget, useDashboard, type PlanLimit, type Provider, type Session } from "./api";
+import { creditAmount, credits, creditsHint, creditValue, duration, money, since } from "./format";
+import { BellIcon, BellOffIcon, ChevronIcon, CloseIcon, ExternalIcon, GraphIcon, ListIcon, MessageIcon, SlidersIcon, SpinIcon, EditorIcon } from "./components/Icons";
 import { Graph } from "./components/Graph";
 import { AgentList, providerName } from "./components/Agents";
 import { ApprovalCard } from "./components/ApprovalCard";
-import { PlanUsage } from "./components/PlanUsage";
 import { Logo } from "./components/Logo";
 import { gigabytes, useMachine } from "./features/machine";
 import { ClosedChip, MuteControl } from "./components/SessionCard";
 import { LimitNotice } from "./components/LimitNotice";
+import "./carbon-float.css";
+import { AgentIcon } from "./components/Agents";
+
+function shortWindow(window: string) {
+  if (/5.?hour/i.test(window)) return "5h";
+  if (/week/i.test(window)) return "wk";
+  if (/month/i.test(window)) return "mo";
+  return window;
+}
 
 const COMPACT_KEY = "agentpulse.widgetCompact";
 const WIDENED_KEY = "agentpulse.widgetWidened";
@@ -32,6 +40,11 @@ function when(s: Session, now: number) {
 function where(s: Session) {
   if (s.entrypoint === "visual-studio") return "Visual Studio";
   return s.entrypoint.includes("vscode") ? "VS Code" : "terminal";
+}
+
+function opener(s: Session) {
+  if (s.entrypoint === "visual-studio") return "Visual Studio";
+  return s.entrypoint === "cli" && s.provider === "claude" ? "Terminal" : "VS Code";
 }
 
 const CLOCK = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
@@ -82,6 +95,59 @@ function MiniMeter({ label, value }: { label: string; value: number | null }) {
       <span className="w-meter-bar" role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={value ?? undefined}><i style={{ width: `${value ?? 0}%` }} /></span>
       <b>{value == null ? "…" : `${value}%`}</b>
     </span>
+  );
+}
+
+function timeLeft(l: PlanLimit, now: number) {
+  if (shortWindow(l.window) === "mo" || /month/i.test(l.window)) return "this month";
+  const ms = l.resets_at ? Date.parse(l.resets_at) - now : 0;
+  return ms > 0 ? `${duration(ms)} left` : "";
+}
+
+function Usage({ limits, labels, now }: { limits: PlanLimit[]; labels: Partial<Record<Provider, string>>; now: number }) {
+  const [active, setActive] = useState<PlanLimit | null>(null);
+  if (limits.length === 0) return null;
+  const percent = (l: PlanLimit) => `${l.estimate ? "~" : ""}${Math.round(l.used_percent)}%`;
+  const level = (l: PlanLimit) => (l.used_percent >= 90 ? "high" : l.used_percent >= 70 ? "mid" : "ok");
+  const full = (p: Provider) => labels[p] ?? providerName(p);
+  return (
+    <div className="wu" aria-label="Plan usage" onMouseLeave={() => setActive(null)}>
+      {[...limits].sort((a, b) => a.provider.localeCompare(b.provider)).map((l) => {
+        const width = `${Math.max(0, Math.min(100, l.used_percent))}%`;
+        const window = shortWindow(l.window);
+        return (
+          <div key={`${l.provider}${l.window}`} className="wu-line">
+            <button
+              type="button"
+              className={`wu-row wu-${level(l)}`}
+              aria-label={`${full(l.provider)} ${l.window}: ${percent(l)} used${l.estimate ? ", estimate" : ""}`}
+              onMouseEnter={() => setActive(l)}
+              onFocus={() => setActive(l)}
+              onBlur={() => setActive(null)}
+            >
+              <span className="wu-name"><AgentIcon provider={l.provider} size={11} />{providerName(l.provider)}{window === "5h" ? " 5h" : window === "wk" ? " week" : ""}</span>
+              <span className="wu-bar"><i style={{ width }} /></span>
+              <b>{percent(l)}</b>
+              <span className="wu-left">{timeLeft(l, now)}</span>
+            </button>
+            {active === l && (
+              <div className="wu-pop" role="status">
+                <div className="wu-pop-head">
+                  <span className="wu-pop-title">{full(l.provider)} · {l.window}</span>
+                  <b>{percent(l)} used</b>
+                </div>
+                <div className="wu-pop-rows">
+                  {l.resets_at && <span>Resets in {duration(Date.parse(l.resets_at) - now)} · {new Date(l.resets_at).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" })}</span>}
+                  {l.estimate && <span>Estimate: worked out from the logs on this computer, not reported by the provider.</span>}
+                  {l.detail && <span>{l.detail}</span>}
+                  {l.as_of && <span>Updated {since(l.as_of, now)} ago</span>}
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
   );
 }
 
@@ -214,10 +280,9 @@ export default function Widget() {
     setFolded(next);
     store(FOLDED_KEY, next);
   };
-  // A row click goes to where the session lives (its project in VS Code), not to the dashboard.
-  const reveal = (id: string) => {
+  const reveal = (id: string, open = showSession) => {
     setFailed(null);
-    focusSession(id).then(reload).catch((e) => setFailed({ id, error: String(e) }));
+    open(id).then(reload).catch((e) => setFailed({ id, error: String(e) }));
   };
   // "Last output": fetched only when asked for, one row at a time, shown as plain text.
   const [peeked, setPeeked] = useState<{ id: string; text: string | null } | null>(null);
@@ -260,6 +325,8 @@ export default function Widget() {
     (seen.has(key) ? twins : seen).add(key);
   }
 
+  const soon = data?.limits.find((l) => l.resets_at && Date.parse(l.resets_at) > now && shortWindow(l.window) === "5h");
+
   return (
     <div className={`widget ${manual ? "widget-manual" : ""} ${fade && needs === 0 ? "widget-fade" : ""}`} ref={ref}>
       <header className="w-head" data-tauri-drag-region>
@@ -298,7 +365,7 @@ export default function Widget() {
         </button>
       </header>
 
-      {!shrunk && data && showLimits && <PlanUsage limits={data.limits} labels={labels} now={now} />}
+      {!shrunk && data && showLimits && <Usage limits={data.limits} labels={labels} now={now} />}
 
       {/* Approvals are urgent: shown even when collapsed. */}
       {data?.approvals.map((a) => <ApprovalCard key={a.request_id} a={a} compact />)}
@@ -338,7 +405,7 @@ export default function Widget() {
                     <ul className="wv-list">
                       {g.sessions.map((s) => (
                         <li key={s.id} className={`wv-item wv-${s.state} ${unchecked.has(s.id) ? "wv-new" : ""}`}>
-                          <button className="wv-row" onClick={() => reveal(s.id)} title={`${s.title} · open ${s.project || "the project"} in ${s.entrypoint === "visual-studio" ? "Visual Studio" : "VS Code"}`}>
+                          <button className="wv-row" onClick={() => reveal(s.id)} title={`${s.title} · open this chat in Jharoka`}>
                             <span className={`wv-state wv-state-${s.state}`} aria-hidden="true" />
                             <span className="wv-line">
                               {s.state === "needs_you" && <span className="wv-flag wv-flag-needs">{s.limit ? "limit" : "needs you"}</span>}
@@ -354,10 +421,10 @@ export default function Widget() {
                               ) : <span className="wv-cost">{money(s.cost)}</span>}
                             </span>
                             <span className="wv-sub">
-                              <span className="wv-meta wv-project" title={`Agent: ${labels[s.provider] ?? providerName(s.provider)}`} aria-label={`Agent: ${labels[s.provider] ?? providerName(s.provider)}`}><span className={`wv-prov wv-prov-${s.provider}`} aria-hidden="true" /><span>{labels[s.provider] ?? providerName(s.provider)}</span></span>
+                              <span className="wv-meta wv-project" title={`Agent: ${labels[s.provider] ?? providerName(s.provider)}`} aria-label={`Agent: ${labels[s.provider] ?? providerName(s.provider)}`}><AgentIcon provider={s.provider} size={11} /><span>{labels[s.provider] ?? providerName(s.provider)}</span></span>
                               <span className="wv-secondary">
                                 {s.model && <span className="wv-meta" title={`Model: ${s.model}`} aria-label={`Model: ${s.model}`}><span>{s.model.replace(/^claude-/, "")}</span></span>}
-                                <span className="wv-meta" title={`Environment: ${where(s)}`} aria-label={`Environment: ${where(s)}`}><span>{where(s)}</span></span>
+                                <span className="wv-meta" title={`Environment: ${where(s)}`} aria-label={`Environment: ${where(s)}`}><EditorIcon name={where(s)} size={12} /><span>{where(s)}</span></span>
                                 {s.provider === "copilot" && <span className="wv-meta" aria-label={`${s.requests} requests`}><span>{s.requests} req</span></span>}
                                 {s.muted && <span className="wv-meta"><span>muted</span></span>}
                                 {twins.has(`${s.project}
@@ -372,6 +439,9 @@ ${s.title}`) && <span className="wv-meta"><span>started {CLOCK.format(new Date(s
                             {s.state === "needs_you" && s.message && !s.limit && <span className="w-msg">{s.message}</span>}
                           </button>
                           <div className="w-actions">
+                            {s.entrypoint !== "sdk-cli" && (
+                              <button className="w-btn w-open" aria-label={`Open ${s.title} in ${opener(s)}`} title={`Open in ${opener(s)}`} onClick={() => reveal(s.id, focusSession)}><EditorIcon name={opener(s)} size={13} />{opener(s)}</button>
+                            )}
                             <button className="w-btn" aria-label={`Last output of ${s.title}`} aria-expanded={peeked?.id === s.id} title="Show the agent's last output" onClick={() => peekReply(s.id)}>
                               <MessageIcon size={13} />
                             </button>
@@ -415,6 +485,7 @@ ${s.title}`) && <span className="wv-meta"><span>started {CLOCK.format(new Date(s
         <span className="w-muted" data-tauri-drag-region>
           today{data && data.burn_rate_per_hour > 0 ? ` · ${money(data.burn_rate_per_hour)}/h` : ""}
         </span>
+        {soon && <span className="w-reset" data-tauri-drag-region>{providerName(soon.provider)} resets in {duration(Date.parse(soon.resets_at!) - now)}</span>}
         {manual && (
           <button className="w-btn w-fit" title="Fit height to content again" onClick={() => setHeight(null)}>
             Auto height

@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { focusSession, openSession, searchConversations, sessionHistory, setMarks, type Marks, type SessionRow } from "../api";
 import { credits, creditsHint, creditValue, duration, money, tokens } from "../format";
-import { SearchIcon } from "../components/Icons";
+import { SearchIcon, EditorIcon } from "../components/Icons";
 import { ProviderTag, providerName } from "../components/Agents";
 import { EditPanel, FilesPanel, Highlight, HandoffPanel, ReadPanel } from "../components/SessionPanels";
+import { AgentIcon } from "../components/Agents";
+import { SearchSelect } from "../components/SearchSelect";
+import { useProjectOptions } from "../features/projectOptions";
 
 const WHEN = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 
@@ -56,6 +59,7 @@ function Row({ s, words, snippet, onMarks, onOpen }: { s: SessionRow; words: str
               className="ghost"
               onClick={() => (s.provider === "claude" ? openSession(s.id) : focusSession(s.id)).then(() => setError(null)).catch((e) => setError(String(e)))}
             >
+              <EditorIcon name={s.entrypoint === "visual-studio" ? "Visual Studio" : vscode || s.provider !== "claude" ? "VS Code" : "terminal"} />
               {s.entrypoint === "visual-studio" ? "Open in Visual Studio" : vscode || s.provider !== "claude" ? "Open in VS Code" : "Resume in terminal"}
             </button>
           )}
@@ -103,6 +107,7 @@ export function SessionsView({ initialProject = "", initialQuery = "", onOpen }:
     rows?.forEach((r) => count.set(r.project, (count.get(r.project) ?? 0) + 1));
     return [...count.entries()].sort((a, b) => b[1] - a[1]).map(([p]) => p);
   }, [rows]);
+  const projectOptions = useProjectOptions(projects);
   const agents = useMemo(() => [...new Set((rows ?? []).map((r) => r.provider))], [rows]);
   const tags = useMemo(() => [...new Set((rows ?? []).flatMap((r) => r.marks.tags))].sort(), [rows]);
 
@@ -152,21 +157,12 @@ export function SessionsView({ initialProject = "", initialQuery = "", onOpen }:
           />
         </label>
         <button className="ghost" disabled={!words.length || searching} onClick={searchInside}>{searching ? "Searching…" : "Search inside"}</button>
-        <select className="select" value={project} onChange={(e) => setProject(e.target.value)} aria-label="Project">
-          <option value="">All projects</option>
-          {projects.map((p) => <option key={p} value={p}>{p}</option>)}
-        </select>
+        <SearchSelect label="Project" value={project} onChange={setProject} options={[{ value: "", label: "All projects" }, ...projectOptions]} />
         {agents.length > 1 && (
-          <select className="select" value={agent} onChange={(e) => setAgent(e.target.value)} aria-label="Agent">
-            <option value="">All agents</option>
-            {agents.map((a) => <option key={a} value={a}>{providerName(a)}</option>)}
-          </select>
+          <SearchSelect label="Agent" value={agent} onChange={setAgent} options={[{ value: "", label: "All agents" }, ...agents.map((a) => ({ value: a, label: providerName(a), icon: <AgentIcon provider={a} /> }))]} />
         )}
         {tags.length > 0 && (
-          <select className="select" value={tag} onChange={(e) => setTag(e.target.value)} aria-label="Tag">
-            <option value="">All tags</option>
-            {tags.map((t) => <option key={t} value={t}>{t}</option>)}
-          </select>
+          <SearchSelect label="Tag" value={tag} onChange={setTag} options={[{ value: "", label: "All tags" }, ...tags.map((t) => ({ value: t, label: t }))]} />
         )}
         <div className="filters" role="group" aria-label="Sort">
           <button className={`seg ${sort === "recent" ? "seg-on" : ""}`} aria-pressed={sort === "recent"} onClick={() => setSort("recent")}>Recent</button>

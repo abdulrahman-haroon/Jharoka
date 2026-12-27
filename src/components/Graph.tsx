@@ -2,6 +2,7 @@ import { useEffect, useReducer, useRef, useState } from "react";
 import type { Provider, SessionState } from "../api";
 import { providerName } from "./Agents";
 import { step, type Point } from "./graphLayout";
+import { ProviderTag } from "./Agents";
 
 export type GraphSession = {
   id: string;
@@ -233,7 +234,7 @@ export function Graph({ sessions, onSession, onProject }: Props) {
         <button type="button" aria-label="Fit to view" title="Fit to view" onClick={() => setView(null)}>Fit</button>
       </div>
       <div className="graph-legend">
-        {[...new Set(sessions.map((s) => s.provider))].map((p) => <span key={p} className={`ptag ptag-${p}`}>{providerName(p)}</span>)}
+        {[...new Set(sessions.map((s) => s.provider))].map((p) => <ProviderTag key={p} provider={p} />)}
         {sessions.some((s) => s.state === "working") && <span className="g-key g-key-working">working</span>}
         {sessions.some((s) => s.state === "needs_you") && <span className="g-key g-key-needs">needs you</span>}
       </div>

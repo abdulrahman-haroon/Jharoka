@@ -2,10 +2,12 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getSettings, openMicrophoneSettings, voiceFollow, voiceFollowClear, voiceFollowOpen, voiceFollowAllowAll, voiceFollowDecide, type Follow, voiceClear, voiceHold, voiceConfirm, voiceOverlayHeight, voicePick, voiceState, voicePics, voicePause, voiceSubmitText, voiceCompose, voiceSticky, voiceSession, voiceNewSession, voiceKeep, voiceFocusable, voiceChat, voiceChatExtra, workspaceProjects, type Pic, type VoiceSession, type VoiceView } from "./api";
 import { describeIntent, intentQuestion } from "./components/VoiceCard";
-import { AlertIcon, CheckIcon, CloseIcon, MicIcon } from "./components/Icons";
+import { AlertIcon, CheckIcon, CloseIcon, MicIcon, MessageIcon } from "./components/Icons";
 import { VoicePics } from "./components/VoicePics";
 import { useSharedDraft } from "./features/draft";
 import { Level, hotkeyLabel } from "./features/voice";
+import { Logo } from "./components/Logo";
+import "./carbon-float.css";
 
 const THREAD_MAX = 4;
 const FIRST_CHIPS = 7;
@@ -160,14 +162,14 @@ export default function VoiceOverlay() {
     const decide = (allow: boolean) => { setBusy(true); setError(""); voiceFollowDecide(ask.request_id, allow).catch((e) => setError(String(e))).finally(() => setBusy(false)); };
     return (
       <div className="vcard-root" ref={root}>
-        <section className="vcard sh-glass vcard-follow" role="status" aria-live="polite">
+        <section className={`vcard sh-glass vcard-follow vcard-f-${follow.state}`} role="status" aria-live="polite">
           <header className="vcard-head">
-            <span className="vcard-orb" aria-hidden="true" />
+            <span className="vcard-orb" aria-hidden="true"><Logo size={16} /></span>
             <b>Jharoka</b>
             <span>· {follow.project}</span>
             <span className="vcard-grow" />
             <span>{follow.state === "working" ? "Working" : follow.state === "waiting" ? "Needs you" : follow.state === "done" ? "Finished" : "Stopped"}</span>
-            <button type="button" className="vcard-chip" title="Open this chat in Jharoka" onClick={() => voiceFollowOpen().catch((e) => setError(String(e)))}>Open chat</button>
+            <button type="button" className="vcard-chip" title="Open this chat in Jharoka" onClick={() => voiceFollowOpen().catch((e) => setError(String(e)))}><MessageIcon size={13} />Open chat</button>
             <button type="button" className="vcard-x" onClick={stopFollow} aria-label="Hide this card" title="Hide this card. The task keeps running."><CloseIcon size={12} /></button>
           </header>
           <div className="vcard-body">
@@ -209,7 +211,7 @@ export default function VoiceOverlay() {
       <div className="vcard-root" ref={root}>
         <section className="vcard sh-glass vcard-asking" role="status" aria-live="polite">
           <header className="vcard-head">
-            <span className="vcard-orb vcard-orb-live" aria-hidden="true" />
+            <span className="vcard-orb vcard-orb-live" aria-hidden="true"><Logo size={16} /></span>
             <b>Jharoka</b>
             <span>· {view.question ? "asking you" : "listening"}</span>
           </header>
@@ -246,7 +248,7 @@ export default function VoiceOverlay() {
       <div className="vcard-root" ref={root}>
         <section className="vcard sh-glass" role="region" aria-label="Message to Jharoka">
           <header className="vcard-head">
-            <span className="vcard-orb" aria-hidden="true" />
+            <span className="vcard-orb" aria-hidden="true"><Logo size={16} /></span>
             <b>Jharoka</b>
             <span>· {chatProject ? <>chatting with <b className="vcard-sess">{chatProject}</b></> : "voice commands"}</span>
             <span className="vcard-grow" />
@@ -326,7 +328,7 @@ export default function VoiceOverlay() {
     <div className="vcard-root" ref={root}>
       <section className={`vcard sh-glass vcard-${phase}`} role={failed ? "alert" : "status"} aria-live="polite">
         <header className="vcard-head">
-          <span className="vcard-orb" aria-hidden="true" />
+          <span className="vcard-orb" aria-hidden="true"><Logo size={16} /></span>
           <b>Jharoka</b>
           <span>· {failed ? "couldn't do that" : asking ? "asking you" : phase === "done" ? "done" : "heard you"}</span>
           <span className="vcard-grow" />
@@ -368,7 +370,6 @@ export default function VoiceOverlay() {
                   </button>
                 </div>
               )}
-              {confirming && <VoicePics pics={pics} onPics={setPics} onError={setError} />}
               {guessed && confirming && <button type="button" className="vcard-chip vcard-chip-more" onClick={() => setOther(true)}>Another project…</button>}
               {confirming && unknown && !guessed && (
                 <div className="vcard-chips" role="radiogroup" aria-label="Project for this task">
@@ -379,6 +380,7 @@ export default function VoiceOverlay() {
                   {view.choices.length === 0 && <span className="vcard-dim">No projects yet. Add one in Jharoka first.</span>}
                 </div>
               )}
+              {confirming && <VoicePics pics={pics} onPics={setPics} onError={setError} />}
             </>
           )}
           {phase === "done" && <p className="vcard-line">{!asking && <span className="vcard-ok" aria-hidden="true"><CheckIcon size={12} /></span>}{view.outcome}</p>}

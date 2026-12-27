@@ -1,3 +1,4 @@
+import { AgentIcon } from "../components/Agents";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { continueSession, focusSession, forkSession, handoff, openSession, sessionHistory, type Dashboard, type SessionRow, type StartAgent } from "../api";
 import { ProviderTag } from "../components/Agents";
@@ -5,7 +6,7 @@ import { EditPanel, FilesPanel, HistoryPanel } from "../components/SessionPanels
 import { StatusBadge } from "../components/StatusBadge";
 import { InfoTip } from "../components/InfoTip";
 import { LimitNotice } from "../components/LimitNotice";
-import { EditIcon } from "../components/Icons";
+import { EditIcon, EditorIcon } from "../components/Icons";
 import { credits, creditsHint, creditValue, duration, money, tokens } from "../format";
 
 type Tab = "history" | "summary" | "files";
@@ -100,7 +101,7 @@ export function SessionPage({ id, data, onBack }: { id: string; data: Dashboard 
             )}
           </div>
           <div className="sp-actions">
-            <button type="button" className="primary" disabled={busy || row.saved} onClick={() => act(() => (claude ? openSession(id) : focusSession(id)), "Opened.")}>{resumeLabel}</button>
+            <button type="button" className="primary" disabled={busy || row.saved} onClick={() => act(() => (claude ? openSession(id) : focusSession(id)), "Opened.")}><EditorIcon name={resumeLabel.replace(/^(Open|Resume) in /, "")} />{resumeLabel}</button>
             {claude && <button type="button" className="ghost" disabled={busy || row.saved} onClick={() => act(() => forkSession(id), "A terminal opened with a branch of this session.")}>Branch in terminal</button>}
           </div>
         </div>
@@ -154,7 +155,7 @@ export function SessionPage({ id, data, onBack }: { id: string; data: Dashboard 
               {AGENTS.map(([a, name]) => (
                 <label key={a} className={`agent-card ${agent === a ? "agent-card-on" : ""}`}>
                   <input type="radio" name="sp-agent" className="sr-only" checked={agent === a} onChange={() => setAgent(a)} />
-                  <span className="agent-card-name">{name}</span>
+                  <span className="agent-card-name agent-label"><AgentIcon provider={a} />{name}</span>
                 </label>
               ))}
             </div>

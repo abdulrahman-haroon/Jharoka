@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { MessageIcon } from "../Icons";
 import type { AgentTask } from "../../api";
 import { lastReply } from "../../features/workspace";
 import { money, since } from "../../format";
@@ -97,7 +98,7 @@ export function ReviewPanel({ task, index, total, busy, note, onOpen, onAsk, onR
         {copy && !confirming && <button type="button" className="sh-btn sh-pri" disabled={busy} onClick={onAccept}>Accept and merge <kbd>A</kbd></button>}
         {copy && confirming && <button type="button" className="sh-btn orbit-review-danger" disabled={busy} onClick={() => { setConfirming(false); onDiscard(); }}>Delete the copy</button>}
         {copy && confirming && <button type="button" className="sh-btn" onClick={() => setConfirming(false)}>Keep it</button>}
-        {!confirming && <button type="button" className={`sh-btn ${copy ? "" : "sh-pri"}`} onClick={onOpen}>Open chat <kbd>O</kbd></button>}
+        {!confirming && <button type="button" className={`sh-btn ${copy ? "" : "sh-pri"}`} onClick={onOpen}><MessageIcon size={14} />Open chat <kbd>O</kbd></button>}
         {!confirming && <button type="button" className="sh-btn" onClick={onAsk}>Ask for a change <kbd>C</kbd></button>}
         <span className="sh-grow" />
         {copy && !confirming && <button type="button" className="sh-btn" disabled={busy} onClick={() => setConfirming(true)}>Discard <kbd>D</kbd></button>}

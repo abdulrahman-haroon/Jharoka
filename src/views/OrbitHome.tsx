@@ -1,10 +1,10 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { projectLink, projectLinks, decidePermission, taskDecide, taskWorktreeAccept, taskWorktreeDiscard, voiceSubmitText, voiceSurface, type AgentTask, type Approval, type Dashboard, type Session } from "../api";
 import { ApprovalCard } from "../components/ApprovalCard";
 import { GroupTabs } from "../components/GroupTabs";
 import type { GroupInfo } from "../features/groups";
 import { providerName } from "../components/Agents";
-import { PlusIcon } from "../components/Icons";
+import { PlusIcon, MessageIcon } from "../components/Icons";
 import { useSharedDraft } from "../features/draft";
 import { useWaitingFiles } from "../features/useWaitingFiles";
 import { VoicePics } from "../components/VoicePics";
@@ -20,9 +20,10 @@ import { InfoTip } from "../components/InfoTip";
 import { useZoom } from "../components/orbit/useZoom";
 import { NodeCard, type Related } from "../components/orbit/NodeCard";
 import { edgesOf, families, neighbours } from "../features/links";
-import { groupColor } from "../features/groups";
 import { useRemote } from "../features/useRemote";
 import { money, since, staleNote, tokens } from "../format";
+import "../orbit-core.css";
+import { AgentIcon } from "../components/Agents";
 
 type Props = {
   data: Dashboard | null;
@@ -37,8 +38,6 @@ type Props = {
   onChat: (project: string, session: string) => void;
   onAdd: () => void;
   onChange: () => void;
-  shortcuts: { id: string; label: string; subtitle: string; icon: ReactNode }[];
-  onGo: (id: string) => void;
 };
 
 const LABEL_ROOM = 84;
@@ -79,39 +78,26 @@ function Ring({ tone, size }: { tone: Tone; size: number }) {
   );
 }
 
-function Eye({ width, level }: { width: number; level: number }) {
-  const id = useId();
-  const lens = "M4 60 A120 120 0 0 1 196 60 A120 120 0 0 1 4 60 Z";
+function Core({ level }: { level: number }) {
+  const layer = (name: string, d: string) => (
+    <svg className={`ocore-layer ${name}`} viewBox="0 0 100 100"><path d={d} /></svg>
+  );
+  const chevron = "M44 38L56 50L44 62";
   return (
-    <svg className="orbit-eye" width={width} height={width * 0.6} viewBox="0 0 200 120" style={{ transform: level > 0 ? `scale(${1 + Math.min(1, level * 4) * 0.06})` : undefined }} aria-hidden="true">
-      <defs>
-        <linearGradient id={`${id}l`} x1="0" y1="10" x2="0" y2="110" gradientUnits="userSpaceOnUse">
-          <stop offset="0" stopColor="#b4fbef" />
-          <stop offset="0.5" stopColor="#5eead4" />
-          <stop offset="1" stopColor="#22c3ae" />
-        </linearGradient>
-        <radialGradient id={`${id}i`} cx="36%" cy="30%" r="78%">
-          <stop offset="0" stopColor="#d9fff8" />
-          <stop offset="0.4" stopColor="#3fe0cc" />
-          <stop offset="1" stopColor="#0b6f68" />
-        </radialGradient>
-        <clipPath id={`${id}c`}><path d={lens} /></clipPath>
-      </defs>
-      <g className="orbit-eye-lid">
-        <path d={lens} className="orbit-eye-fill" />
-        <g clipPath={`url(#${id}c)`}>
-          <g className="orbit-eye-look">
-            <circle className="orbit-iris" cx="100" cy="60" r="34" fill={`url(#${id}i)`} />
-            <g className="orbit-bars" fill="#06211e" fillOpacity="0.72">
-              <rect x="95.5" y="42" width="9" height="36" rx="4.5" />
-              <rect x="80" y="50" width="9" height="20" rx="4.5" />
-              <rect x="111" y="50" width="9" height="20" rx="4.5" />
-            </g>
-          </g>
-        </g>
-        <path d={lens} fill="none" stroke={`url(#${id}l)`} strokeWidth="6" strokeLinejoin="round" />
-      </g>
-    </svg>
+    <span className="ocore-face" style={{ "--lvl": Math.min(1, level * 4) } as CSSProperties} aria-hidden="true">
+      <span className="ocore-halo" />
+      <svg className="ocore-layer ocore-track" viewBox="0 0 100 100"><circle cx="50" cy="50" r="48" /></svg>
+      <svg className="ocore-layer ocore-spin" viewBox="0 0 100 100"><circle className="ocore-arc" cx="50" cy="50" r="48" pathLength="100" /><circle className="ocore-moon" cx="98" cy="50" r="2" /></svg>
+      <span className="ocore-ripple" />
+      <span className="ocore-ripple ocore-ripple-2" />
+      <span className="ocore-disc">
+        <span className="ocore-hinge ocore-hinge-l">{layer("ocore-brace", "M40 27H38Q31 27 31 34V43Q31 50 24 50Q31 50 31 57V66Q31 73 38 73H40")}</span>
+        <span className="ocore-hinge ocore-hinge-r">{layer("ocore-brace", "M60 27H62Q69 27 69 34V43Q69 50 76 50Q69 50 69 57V66Q69 73 62 73H60")}</span>
+        {layer("ocore-prompt ocore-prompt-1", chevron)}
+        {layer("ocore-prompt ocore-prompt-2", chevron)}
+        <span className="ocore-bars"><i /><i /><i /></span>
+      </span>
+    </span>
   );
 }
 
@@ -126,19 +112,19 @@ function NeedTask({ t, onOpen, onError, onDone }: { t: AgentTask; onOpen: () => 
             <div className="orbit-row-top"><span className="orbit-name">{t.project}</span><span className="sh-s sh-t3">{since(t.started)}</span></div>
             {r.kind === "question" ? (
               <>
-                <div className="sh-s sh-t2">{t.agent === "copilot" ? "Copilot" : "Claude"} has a question</div>
+                <div className="sh-s sh-t2">{providerName(t.agent)} has a question</div>
                 {r.questions[0] && <div className="orbit-quote">{r.questions[0].question}</div>}
                 <div className="orbit-actions"><button type="button" className="sh-btn sh-pri" onClick={onOpen}>Answer</button></div>
               </>
             ) : (
               <>
-                <div className="sh-s sh-t2">{t.agent === "copilot" ? "Copilot" : "Claude"} wants to {lower(r.summary)}{r.destructive && <span className="orbit-danger"> · can delete files</span>}</div>
+                <div className="sh-s sh-t2">{providerName(t.agent)} wants to {lower(r.summary)}{r.destructive && <span className="orbit-danger"> · can delete files</span>}</div>
                 <pre className="orbit-cmd sh-mono">{r.detail.split("\n").slice(0, 4).join("\n")}</pre>
                 <div className="orbit-actions">
                   <button type="button" className="sh-btn sh-pri" disabled={busy} onClick={() => decide(true)}>Allow once</button>
                   <button type="button" className="sh-btn" disabled={busy} onClick={() => decide(false)}>Deny</button>
                   <span className="sh-grow" />
-                  <button type="button" className="sh-btn sh-ghost" onClick={onOpen}>Open</button>
+                  <button type="button" className="sh-btn sh-ghost" onClick={onOpen}><MessageIcon size={14} />Open</button>
                 </div>
               </>
             )}
@@ -223,7 +209,7 @@ function CostBars({ days }: { days: { date: string; cost: number }[] }) {
   );
 }
 
-export function OrbitHome({ data, tasks, projects: everyProject, groups, group, onGroup, voice, onProject, onTask, onChat, onAdd, onChange, shortcuts, onGo }: Props) {
+export function OrbitHome({ data, tasks, projects: everyProject, groups, group, onGroup, voice, onProject, onTask, onChat, onAdd, onChange }: Props) {
   const projects = group ? everyProject.filter((p) => p.group === group) : everyProject;
   const [fieldRef, size] = useSize<HTMLDivElement>();
   const zoom = useZoom(fieldRef, size);
@@ -271,9 +257,13 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
   const needing = projects.some((p) => p.tone === "need") || approvals.length > 0;
 
   const running = [
-    ...tasks.filter((t) => t.status === "working" || t.status === "idle").map((t) => ({ key: t.id, tone: taskTone(t.status), name: t.project, time: since(t.started), sub: `${t.agent === "copilot" ? "Copilot" : "Claude"} · ${taskActivity(t)}`, open: () => onTask(t), working: t.status === "working" })),
+    ...tasks.filter((t) => t.status === "working" || t.status === "idle").map((t) => ({ key: t.id, tone: taskTone(t.status), name: t.project, time: since(t.started), sub: `${providerName(t.agent)} · ${taskActivity(t)}`, open: () => onTask(t), working: t.status === "working" })),
     ...outsideSessions.filter((s) => isBusy(s) || s.state === "done").map((s) => ({ key: s.id, tone: (isBusy(s) ? "work" : "done") as Tone, name: s.project, time: isBusy(s) ? since(s.state_since ?? s.started) : `${since(s.last_active)} ago`, sub: `${providerName(s.provider)} · ${s.state === "working" ? (s.message || s.title || "working") : s.agents_running > 0 ? busyText(s) : s.title ? `done: ${s.title}` : "done"}`, open: () => onChat(s.project, s.id), working: isBusy(s) })),
-  ].sort((a, b) => Number(b.working) - Number(a.working)).slice(0, 6);
+  ];
+  const runList: [string, string, typeof running, string][] = [
+    ["orbit-running", "Running", running.filter((r) => r.working), "No agent is working right now."],
+    ["orbit-recent", "Recently finished", running.filter((r) => !r.working).slice(0, 8), "Nothing finished yet."],
+  ];
 
   const queue = useMemo(() => reviewQueue(tasks, reviewed), [tasks, reviewed]);
   const finished = queue.slice(0, 5);
@@ -316,36 +306,6 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
   const at = new Map(nodes.map((n) => [n.p.name, n]));
   const linked = hot ? neighbours(edges, hot) : [];
   const related = hot && linked.length > 0 ? new Set([hot, ...linked]) : null;
-  const capsules = useMemo(() => {
-    const byKey = new Map<string, typeof nodes>();
-    for (const n of nodes) {
-      const key = family.get(n.p.name);
-      if (key) byKey.set(`${n.ring}|${key}`, [...(byKey.get(`${n.ring}|${key}`) ?? []), n]);
-    }
-    return [...byKey.entries()].flatMap(([k, members]) => {
-      if (members.length < 2) return [];
-      const r = k.startsWith("inner") ? rIn : R;
-      const angle = (n: { x: number; y: number }) => Math.atan2(n.y - cy, n.x - cx);
-      const base = angle(members[0]);
-      const rel = members.map((n) => { let d = angle(n) - base; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return d; });
-      const lo = Math.min(...rel);
-      const hi = Math.max(...rel);
-      const from = base + lo;
-      const to = base + hi;
-      if (hi - lo > Math.PI * 1.2) return [];
-      const ring = k.slice(0, k.indexOf("|"));
-      const between = nodes.some((n) => {
-        if (n.ring !== ring || members.includes(n)) return false;
-        let d = angle(n) - base;
-        while (d > Math.PI) d -= 2 * Math.PI;
-        while (d < -Math.PI) d += 2 * Math.PI;
-        return d > lo && d < hi;
-      });
-      if (between) return [];
-      const p = (a: number) => `${(cx + r * Math.cos(a)).toFixed(1)} ${(cy + r * Math.sin(a)).toFixed(1)}`;
-      return [{ key: k, d: `M ${p(from)} A ${r} ${r} 0 ${to - from > Math.PI ? 1 : 0} 1 ${p(to)}`, color: groupColor(members[0].group), names: members.map((m) => m.p.name) }];
-    });
-  }, [nodes, family, cx, cy, rIn, R]);
   const threads = edges.flatMap((e) => {
     const a = at.get(e.a);
     const b = at.get(e.b);
@@ -407,7 +367,7 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
             <div key={s.id} className="orbit-need">
               <div className="orbit-row-top"><span className="orbit-name">{s.project}</span><span className="sh-s sh-t3">{since(s.state_since ?? s.last_active)}</span></div>
               <div className="sh-s sh-t2">{providerName(s.provider)} · {s.message || "waiting for you"}</div>
-              <div className="orbit-actions"><button type="button" className="sh-btn" onClick={() => onChat(s.project, s.id)}>Open</button></div>
+              <div className="orbit-actions"><button type="button" className="sh-btn" onClick={() => onChat(s.project, s.id)}><MessageIcon size={14} />Open</button></div>
             </div>
           ))}
         </section>
@@ -429,19 +389,21 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
             <p className="sh-s sh-t3 orbit-empty">Pick one to review it here, or open it to carry on in the same chat.</p>
           </section>
         )}
-        <section className="orbit-sec" aria-labelledby="orbit-running">
-          <h2 id="orbit-running" className="sh-cap">Running</h2>
-          {running.length === 0 && <p className="sh-s sh-t3 orbit-empty">No agent is working right now.</p>}
-          {running.map((r) => (
-            <button key={r.key} type="button" className="orbit-run" onClick={r.open}>
-              <span className={`sh-dot sh-${r.tone}`} aria-hidden="true" />
-              <span className="orbit-run-body">
-                <span className="orbit-row-top"><span className="orbit-name">{r.name}</span><span className="sh-s sh-t3">{r.time}</span></span>
-                <span className="sh-s sh-t3 orbit-clip">{r.sub}</span>
-              </span>
-            </button>
-          ))}
-        </section>
+        {runList.map(([id, title, rows, empty]) => (
+          <section key={id} className="orbit-sec" aria-labelledby={id}>
+            <h2 id={id} className="sh-cap">{title}</h2>
+            {rows.length === 0 && <p className="sh-s sh-t3 orbit-empty">{empty}</p>}
+            {rows.map((r) => (
+              <button key={r.key} type="button" className="orbit-run" onClick={r.open}>
+                <span className={`sh-dot sh-${r.tone}`} aria-hidden="true" />
+                <span className="orbit-run-body">
+                  <span className="orbit-row-top"><span className="orbit-name">{r.name}</span><span className="sh-s sh-t3">{r.time}</span></span>
+                  <span className="sh-s sh-t3 orbit-clip">{r.sub}</span>
+                </span>
+              </button>
+            ))}
+          </section>
+        ))}
         {heavy.length > 0 && (
           <section className="orbit-sec" aria-labelledby="orbit-heavy">
             <h2 id="orbit-heavy" className="sh-cap">Getting expensive</h2>
@@ -454,14 +416,6 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
                 </span>
               </button>
             ))}
-          </section>
-        )}
-        {shortcuts.length > 0 && (
-          <section className="orbit-sec" aria-labelledby="orbit-go">
-            <h2 id="orbit-go" className="sh-cap">Shortcuts</h2>
-            <div className="orbit-go">
-              {shortcuts.map((s) => <button key={s.id} type="button" className="orbit-go-btn" title={s.subtitle} onClick={() => onGo(s.id)}>{s.icon}<span>{s.label}</span></button>)}
-            </div>
           </section>
         )}
         <section className="orbit-sec orbit-try" aria-labelledby="orbit-try">
@@ -514,7 +468,6 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
                 <g className="orbit-sweep orbit-sweep-b" style={{ transformOrigin: `${cx}px ${cy}px` }}>
                   <circle cx={cx} cy={cy} r={R} strokeDasharray={`${R * 0.4} ${R * 10}`} />
                 </g>
-                {capsules.map((c) => <path key={c.key} className={`orbit-capsule ${hot && c.names.includes(hot) ? "orbit-capsule-on" : ""}`} d={c.d} style={{ stroke: c.color }} />)}
                 {threads.map((t) => <path key={t.key} className={`orbit-thread orbit-thread-${t.kind} ${t.on ? "orbit-thread-on" : hot ? "orbit-thread-dim" : ""}`} d={t.d} />)}
                 {nodes.filter((n) => n.p.tone === "need").map((n) => {
                   const dx = n.x - cx;
@@ -524,17 +477,13 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
                   return <line key={n.p.name} className="orbit-link" x1={cx + (dx / d) * from} y1={cy + (dy / d) * from} x2={n.x - (dx / d) * 26} y2={n.y - (dy / d) * 26} />;
                 })}
               </svg>
-              <div className={`orbit-core orbit-core-${phase} ${needing ? "orbit-core-need" : working ? "orbit-core-work" : ""}`} style={{ left: cx, top: cy, width: orb + 32, height: orb + 32 }}>
-                <svg className="orbit-core-ring" viewBox="0 0 100 100" aria-hidden="true">
-                  <circle className="orbit-core-track" cx="50" cy="50" r="48" />
-                  <circle className="orbit-core-arc" cx="50" cy="50" r="48" pathLength="100" strokeDasharray="14 86" />
-                </svg>
-                <Eye width={orb} level={phase === "listening" ? view?.level ?? 0 : 0} />
+              <div className={`ocore ocore-${phase} ${needing ? "ocore-need" : working ? "ocore-busy" : ""}`} style={{ left: cx, top: cy, width: orb + 32, height: orb + 32 }}>
+                <Core level={phase === "listening" ? view?.level ?? 0 : 0} />
                 <span className="sr-only" role="status">{phase === "listening" ? "Listening" : phase === "working" ? "Understanding what you said" : needing ? "Something needs you" : working ? "Agents are working" : "All quiet"}</span>
               </div>
               {threads.map((t) => <span key={`s${t.key}`} className={`orbit-spark orbit-spark-${t.kind} ${t.on ? "orbit-spark-on" : hot ? "orbit-spark-dim" : ""}`} style={{ offsetPath: `path("${t.d}")` }} aria-hidden="true" />)}
               {nodes.map(({ p, x, y, moons: own }) => (
-                <button key={p.name} type="button" className={`orbit-node orbit-node-${p.tone} ${related && !related.has(p.name) ? "orbit-node-dim" : ""} ${linking === p.name ? "orbit-node-linking" : ""}`} style={{ left: x, top: y }} onMouseEnter={() => enter(p.name)} onMouseLeave={leave} onFocus={() => enter(p.name)} onBlur={leave} onContextMenu={(e) => { e.preventDefault(); setLinking(p.name); leave(); }} onClick={() => (linking && linking !== p.name ? (toggleLink(linking, p.name), setLinking(null)) : linking ? setLinking(null) : onProject(p.name))} aria-label={linking && linking !== p.name ? `Link ${linking} with ${p.name}` : `${p.name}: ${p.sub}, ${moonSummary(own)}. Open cockpit`}>
+                <button key={p.name} type="button" className={`orbit-node orbit-node-${p.tone} ${related && !related.has(p.name) ? "orbit-node-dim" : ""} ${linking === p.name ? "orbit-node-linking" : ""}`} style={{ left: x, top: y }} onMouseEnter={() => enter(p.name)} onMouseLeave={leave} onFocus={() => enter(p.name)} onBlur={leave} onContextMenu={(e) => { e.preventDefault(); setLinking(p.name); leave(); }} onClick={() => (linking && linking !== p.name ? (toggleLink(linking, p.name), setLinking(null)) : linking ? setLinking(null) : onProject(p.name))} aria-label={linking && linking !== p.name ? `Link ${linking} with ${p.name}` : `${p.name}: ${p.sub}, ${moonSummary(own)}. Open in Workspace`}>
                   <span className="orbit-disc">
                     {initials(p.name)}
                     <Ring tone={p.tone} size={48} />
@@ -614,7 +563,7 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
           {(data?.limits ?? []).length === 0 && <p className="sh-s sh-t3 orbit-empty">No plan usage reported yet.</p>}
           {(data?.limits ?? []).map((l) => (
             <div key={`${l.provider}-${l.window}`} className="orbit-meter" title={l.estimate ? "Estimate from the logs on this PC" : l.detail ?? undefined}>
-              <span>{providerName(l.provider)} · {l.window}</span>
+              <span><AgentIcon provider={l.provider} size={11} />{providerName(l.provider)} · {l.window}</span>
               <span className={`sh-s sh-t2 ${limitLevel(l.used_percent)}`}>{limitLabel(l)}{l.estimate ? " est." : ""}{l.resets_at ? ` · resets ${clock(l.resets_at)}` : ""}{!l.estimate && staleNote(l.as_of, now) ? ` · ${staleNote(l.as_of, now)}` : ""}</span>
               <span className={`orbit-track orbit-track-${l.provider} ${limitLevel(l.used_percent)}`}><i style={{ width: `${Math.max(0, Math.min(100, l.used_percent))}%` }} /></span>
             </div>

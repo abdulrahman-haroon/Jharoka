@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { readAgentThread, readSessionThread, sessionImages, taskAllowAll, taskAnswer, taskDecide, type AgentTask, type Provider, type ThreadMessage, type Question, type TaskItem, type TaskRequest } from "../../api";
-import { providerName } from "../Agents";
+import { AgentIcon, providerName } from "../Agents";
 import { Markdown } from "../../features/Markdown";
 import { imagesFor, splitAttached, withoutPastedPaths } from "../../features/sentImages";
 import { useLightbox } from "../Lightbox";
@@ -27,7 +27,7 @@ export function Prose({ text }: { text: string }) {
 }
 
 function Who({ name, provider }: { name: string; provider: string }) {
-  return <div className="ck-who"><span className={`ck-mark ck-mark-${provider}`} aria-hidden="true" />{name}</div>;
+  return <div className="ck-who"><AgentIcon provider={provider as AgentTask["agent"]} />{name}</div>;
 }
 
 function Steps({ steps }: { steps: string[] }) {
@@ -95,7 +95,7 @@ export function Feed({ children, follow }: { children: ReactNode; follow: unknow
   );
 }
 
-export function Approval({ taskId, agent, r, onDone, onError }: { taskId: string; agent?: string; r: TaskRequest; onDone: () => void; onError: (m: string) => void }) {
+export function Approval({ taskId, agent, r, onDone, onError }: { taskId: string; agent?: Provider; r: TaskRequest; onDone: () => void; onError: (m: string) => void }) {
   const [busy, setBusy] = useState(false);
   const shell = r.tool === "Bash" || r.tool === "PowerShell";
   const decide = (allow: boolean) => {
@@ -103,7 +103,7 @@ export function Approval({ taskId, agent, r, onDone, onError }: { taskId: string
     taskDecide(taskId, r.request_id, allow).then(onDone).catch((e) => { onError(String(e)); setBusy(false); });
   };
   return (
-    <section className="ck-card" aria-label={`${agent === "copilot" ? "Copilot" : "Claude"} asks: ${r.summary}`}>
+    <section className="ck-card" aria-label={`${providerName(agent ?? "claude")} asks: ${r.summary}`}>
       <header className="ck-card-top">
         <span className="sh-dot sh-need" aria-hidden="true" />
         <b>{r.summary}</b>
@@ -230,12 +230,12 @@ export function TaskThread({ t, onChange, onError }: { t: AgentTask; onChange: (
           ? <div key={i} className="ck-note sh-s sh-t3"><span>{b.text}</span></div>
           : (
             <div key={i} className="ck-agent">
-              {(i === 0 || list[i - 1].kind !== "agent") && <Who name={t.agent === "copilot" ? "Copilot" : "Claude"} provider={t.agent === "copilot" ? "copilot" : "claude"} />}
+              {(i === 0 || list[i - 1].kind !== "agent") && <Who name={providerName(t.agent)} provider={t.agent} />}
               {b.text && <Prose text={b.text} />}
               <Steps steps={b.steps} />
             </div>
           )))}
-      {t.status === "working" && t.pending.length === 0 && <div className="ck-typing sh-s sh-t3" role="status"><span className="ck-pulse" aria-hidden="true" />{t.agent === "copilot" ? "Copilot" : "Claude"} is working</div>}
+      {t.status === "working" && t.pending.length === 0 && <div className="ck-typing sh-s sh-t3" role="status"><span className="ck-pulse" aria-hidden="true" />{providerName(t.agent)} is working</div>}
       {t.pending.map((r) => (r.kind === "question"
         ? <QuestionCard key={r.request_id} taskId={t.id} r={r} onDone={onChange} onError={onError} />
         : <Approval key={r.request_id} taskId={t.id} agent={t.agent} r={r} onDone={onChange} onError={onError} />))}

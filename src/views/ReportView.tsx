@@ -3,6 +3,8 @@ import { sessionHistory, type SessionRow } from "../api";
 import { download, reportCsv, type ReportLine } from "../csv";
 import { money, tokens } from "../format";
 import { InfoTip } from "../components/InfoTip";
+import { SearchSelect } from "../components/SearchSelect";
+import { useProjectOptions } from "../features/projectOptions";
 
 const RATE_KEY = "agentpulse.reportRate";
 type Range = "this" | "last" | "30" | "custom";
@@ -35,6 +37,7 @@ export function ReportView() {
   const [a, b] = span(range, from, to);
   const inRange = useMemo(() => (rows ?? []).filter((r) => { const t = new Date(r.last_active); return t >= a && t < b && !r.marks.archived; }), [rows, range, from, to]); // eslint-disable-line react-hooks/exhaustive-deps
   const projects = [...new Set(inRange.map((r) => r.project))].sort();
+  const options = useProjectOptions(projects);
   const shown = inRange.filter((r) => !project || r.project === project).sort((x, y) => y.last_active.localeCompare(x.last_active));
   const lines: ReportLine[] = useMemo(() => {
     const by = new Map<string, ReportLine>();
@@ -66,9 +69,7 @@ export function ReportView() {
         </label>
         {range === "custom" && <><label>From<input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label><label>To<input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label></>}
         <label>Project
-          <select value={project} onChange={(e) => setProject(e.target.value)}>
-            <option value="">All projects</option>{projects.map((p) => <option key={p}>{p}</option>)}
-          </select>
+          <SearchSelect label="Project" value={project} onChange={setProject} options={[{ value: "", label: "All projects" }, ...options]} />
         </label>
         <label>Hourly rate
           <input type="number" min={0} step={1} value={rate || ""} placeholder="Optional" onChange={(e) => setRate(Math.max(0, Number(e.target.value) || 0))} />

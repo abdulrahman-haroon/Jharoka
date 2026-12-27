@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { getSettings, githubAccounts, githubConnect, githubProgress, githubStats, saveSettings, type GithubProgress, type GithubStats } from "../api";
 import { classify, filterReposByAccount, within, type Classified } from "../githubStats";
 import { useSessionRows } from "../useSessionRows";
-import { SearchSelect } from "../components/SearchSelect";
+import { repoOptions, SearchSelect } from "../components/SearchSelect";
 import { AlertIcon, CheckIcon, PrIcon, SpinIcon } from "../components/Icons";
 import { since } from "../format";
 import { Accounts } from "./github/Accounts";
@@ -147,8 +147,8 @@ export function GithubView() {
     <div className="gh">
       <div className="gh-toolbar">
         <div className="projects-bar">
-          <SearchSelect label="Repository" allLabel="All repositories" options={scoped.filter((r) => !r.error).map((r) => r.repo)} value={repo} onChange={setRepo} />
-          {(stats?.signed_in.length ?? 0) > 0 && <SearchSelect label="Account" allLabel="All accounts" options={stats!.signed_in} value={account} onChange={(a) => { setAccount(a); setRepo(null); }} />}
+          <SearchSelect label="Repository" value={repo ?? ""} onChange={(v) => setRepo(v || null)} options={[{ value: "", label: "All repositories" }, ...repoOptions(scoped.filter((r) => !r.error).map((r) => r.repo))]} />
+          {(stats?.signed_in.length ?? 0) > 0 && <SearchSelect label="Account" value={account ?? ""} onChange={(a) => { setAccount(a || null); setRepo(null); }} options={[{ value: "", label: "All accounts" }, ...stats!.signed_in.map((a) => ({ value: a, label: a }))]} />}
           <div className="filters" role="group" aria-label="Time range">
             {RANGES.map((r) => <button key={r} className={`seg ${range === r ? "seg-on" : ""}`} aria-pressed={range === r} onClick={() => setRange(r)}>{r} days</button>)}
           </div>

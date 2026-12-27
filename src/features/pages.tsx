@@ -1,8 +1,11 @@
+import type { ReactNode } from "react";
 import { ChartIcon, CheckIcon, CompareIcon, FolderIcon, GraphIcon, InboxIcon, ListIcon, PlusIcon, PrIcon, PulseIcon, RefreshIcon, ReportIcon, SlidersIcon, SparkIcon, TerminalIcon } from "../components/Icons";
 
+export type NavPage = { id: string; group: string; label: string; icon: ReactNode; subtitle: string };
+
 export const PAGES = [
-  { id: "home", group: "Watch", label: "Home", icon: <PulseIcon size={16} />, subtitle: "Your projects and agents, live" },
-  { id: "cockpit", group: "Watch", label: "Cockpit", icon: <TerminalIcon size={16} />, subtitle: "Give Claude a task and watch it work" },
+  { id: "home", group: "Main", label: "Home", icon: <PulseIcon size={16} />, subtitle: "Your projects and agents, live" },
+  { id: "cockpit", group: "Main", label: "Workspace", icon: <TerminalIcon size={16} />, subtitle: "Give Claude a task and watch it work" },
   { id: "overview", group: "Watch", label: "Overview", icon: <ChartIcon size={16} />, subtitle: "Your agents and activity at a glance" },
   { id: "live", group: "Watch", label: "Live", icon: <PulseIcon size={16} />, subtitle: "Every agent session and sub-agent, right now" },
   { id: "review", group: "Watch", label: "Review", icon: <InboxIcon size={16} />, subtitle: "Look at what finished, one session at a time" },
@@ -19,5 +22,5 @@ export const PAGES = [
   { id: "setup", group: "System", label: "Settings", icon: <SlidersIcon size={16} />, subtitle: "Agents, hooks, alerts and startup" },
   { id: "updates", group: "System", label: "Updates", icon: <RefreshIcon size={16} />, subtitle: "Your version of Jharoka and new releases" },
 ] as const;
-export const GROUPS = ["Watch", "Build", "Analyze", "System"] as const;
+export const GROUPS = ["Main", "Watch", "Build", "Analyze", "System"] as const;
 export type PageId = (typeof PAGES)[number]["id"];

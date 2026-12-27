@@ -1,3 +1,4 @@
+import { AgentIcon } from "./Agents";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { claudePlugins, pluginInstall, pluginSetEnabled, pluginsAvailable, taskList, type AvailablePlugin, type Plugin } from "../api";
 import { CloseIcon, PlugIcon, SearchIcon } from "./Icons";
@@ -56,7 +57,7 @@ export function PluginsModal({ onClose, onSettings }: { onClose: () => void; onS
         <header className="pl-head">
           <span className="pl-icon" aria-hidden="true"><PlugIcon size={18} /></span>
           <div className="pl-titles">
-            <h2>Claude Code plugins</h2>
+            <h2 className="agent-label"><AgentIcon provider="claude" size={18} />Claude Code plugins</h2>
             <p>{plugins ? `${plugins.length} installed · ${on} turned on` : "Reading your plugins…"}</p>
           </div>
           <button type="button" className="vcard-x pl-x" onClick={onClose} aria-label="Close"><CloseIcon size={14} /></button>

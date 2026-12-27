@@ -1,10 +1,10 @@
+import { AgentIcon } from "../components/Agents";
 import { useEffect, useState } from "react";
 import {
-  agentClis, agentSetup, connectHooks, disconnectHooks, getAutostart, getSettings, saveSettings, setAutostart,
+  agentClis, agentSetup, connectHooks, disconnectHooks, getAutostart, getSettings, hookStatus, saveSettings, setAutostart,
   type AgentCli, type HookStatus, type Settings, type Source,
 } from "../api";
 import { AlertIcon, CheckIcon } from "../components/Icons";
-import { HomeShortcutsCard } from "../components/HomeShortcutsCard";
 import { PhoneCard } from "../components/PhoneCard";
 import { ApprovalsSettingsCard } from "../components/ApprovalsSettingsCard";
 import { SoundCard } from "../components/SoundCard";
@@ -19,6 +19,7 @@ import { HistoryCard } from "../components/HistoryCard";
 import { AppearanceCard } from "../components/AppearanceCard";
 import { GroupsCard } from "../components/GroupsCard";
 import { PluginsCard } from "../components/PluginsCard";
+import { CodexHooksCard } from "../components/CodexHooksCard";
 
 const WHAT: Record<string, string> = {
   SessionStart: "a session opens",
@@ -32,9 +33,9 @@ const WHAT: Record<string, string> = {
 
 type Tab = "general" | "voice" | "agents" | "notifications" | "approvals" | "limits" | "privacy" | "groups";
 const TABS: [Tab, string, string][] = [
+  ["agents", "Agents and hooks", "Connect your coding agents"],
   ["general", "General", "Appearance and startup"],
   ["voice", "Voice", "Talk to Jharoka and hear replies"],
-  ["agents", "Agents and hooks", "Connect your coding agents"],
   ["groups", "Projects", "Groups and hidden projects"],
   ["notifications", "Notifications", "Sound, alerts and your phone"],
   ["approvals", "Approvals", "Answer permission prompts here"],
@@ -47,15 +48,17 @@ type Props = { onGuide?: () => void; initialTab?: Tab; status: HookStatus | null
 const AGENTS: { id: "claude" | "copilot" | "codex"; label: string; note: string }[] = [
   { id: "claude", label: "Claude Code", note: "Live states, approvals, cost and plan usage. New chats and continuing old ones." },
   { id: "copilot", label: "GitHub Copilot", note: "Live states, credits and tokens. New chats and continuing Copilot CLI chats (preview)." },
-  { id: "codex", label: "Codex", note: "Live states, cost and plan usage from its logs. Chats from Jharoka aren't supported yet." },
+  { id: "codex", label: "Codex", note: "Live states, cost and plan usage from its logs. New chats and continuing Codex chats." },
 ];
 
-export function SetupView({ onGuide, initialTab = "general", status, setStatus, recheck, sources }: Props) {
+export function SetupView({ onGuide, initialTab = "agents", status, setStatus, recheck, sources }: Props) {
   const [tab, setTab] = useState<Tab>(initialTab);
   const [clis, setClis] = useState<AgentCli[]>([]);
   const [setupError, setSetupError] = useState("");
   const loadClis = () => agentClis().then(setClis).catch(() => setClis([]));
   useEffect(() => { void loadClis(); }, []);
+  const [codex, setCodex] = useState<HookStatus | null>(null);
+  useEffect(() => { hookStatus("codex").then(setCodex).catch(() => {}); }, []);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -88,13 +91,20 @@ export function SetupView({ onGuide, initialTab = "general", status, setStatus, 
     }
   };
 
+  const connections: [string, boolean, string][] = [
+    ["Claude Code", connected, connected ? "connected" : partial ? "partly connected" : "not connected"],
+    ["Codex", !!codex?.heard && codex.missing.length === 0, !codex || codex.installed.length === 0 ? "not connected" : codex.missing.length ? "partly connected" : codex.heard ? "connected" : codex.trusted ? "restart ChatGPT" : "allow in Codex"],
+  ];
+
   return (
     <div className="settings">
       <nav className="settings-tabs" aria-label="Settings sections">
         {TABS.map(([id, label, hint]) => (
-          <button key={id} type="button" className={`settings-tab ${tab === id ? "settings-tab-on" : ""}`} aria-current={tab === id ? "page" : undefined} onClick={() => setTab(id)}>
-            <span className="settings-tab-name">{label}{id === "agents" && !connected && <span className="settings-flag" title="Not fully connected" />}</span>
-            <span className="settings-tab-hint">{hint}</span>
+          <button key={id} type="button" className={`settings-tab ${id === "agents" ? "settings-tab-key" : ""} ${tab === id ? "settings-tab-on" : ""}`} aria-current={tab === id ? "page" : undefined} onClick={() => setTab(id)}>
+            <span className="settings-tab-name">{label}</span>
+            {id === "agents"
+              ? connections.map(([name, ok, state]) => <span key={name} className={`settings-conn ${ok ? "settings-conn-ok" : ""}`}><i aria-hidden="true" /><AgentIcon provider={name === "Codex" ? "codex" : "claude"} size={11} />{name}: {state}</span>)
+              : <span className="settings-tab-hint">{hint}</span>}
           </button>
         ))}
       </nav>
@@ -120,9 +130,7 @@ export function SetupView({ onGuide, initialTab = "general", status, setStatus, 
                   </span>
                   <span className="agent-status">
                     <span className={`pill ${seen ? "pill-ok" : "pill-off"}`}>{seen ? <><CheckIcon /> Sessions seen</> : "No sessions yet"}</span>
-                    {a.id === "codex"
-                      ? <span className="pill pill-off">Chats: not yet</span>
-                      : <span className={`pill ${ready ? "pill-ok" : "pill-warn"}`}>{ready ? <><CheckIcon /> Chats ready</> : "Chats: not set up"}</span>}
+                    <span className={`pill ${ready ? "pill-ok" : "pill-warn"}`}>{ready ? <><CheckIcon /> Chats ready</> : "Chats: not set up"}</span>
                     {a.id === "copilot" && !ready && <button type="button" className="ghost" onClick={() => { setSetupError(""); agentSetup("copilot").catch((e) => setSetupError(String(e))); }}>Set up</button>}
                   </span>
                 </li>
@@ -182,13 +190,13 @@ export function SetupView({ onGuide, initialTab = "general", status, setStatus, 
             <p className="muted">New Claude Code sessions pick it up. Already-open sessions need a restart. You can disconnect at any time.</p>
             <div className="confirm-actions">
               <button className="ghost" onClick={() => setConfirming(false)}>Cancel</button>
-              <button className="primary" disabled={busy} onClick={() => run(connectHooks)}>Connect hooks</button>
+              <button className="primary" disabled={busy} onClick={() => run(() => connectHooks())}>Connect hooks</button>
             </div>
           </div>
         ) : (
           <div className="setup-actions">
             {!connected && <button className="primary" onClick={() => setConfirming(true)}>{partial ? "Repair connection…" : "Connect hooks…"}</button>}
-            {(connected || partial) && <button className="ghost" disabled={busy} onClick={() => run(disconnectHooks)}>Disconnect</button>}
+            {(connected || partial) && <button className="ghost" disabled={busy} onClick={() => run(() => disconnectHooks())}>Disconnect</button>}
             <button className="ghost" onClick={recheck}>Check again</button>
           </div>
         )}
@@ -196,6 +204,7 @@ export function SetupView({ onGuide, initialTab = "general", status, setStatus, 
         {error && <p className="reply-error" role="alert">{error}</p>}
       </section>}
 
+      {tab === "agents" && <CodexHooksCard status={codex} setStatus={setCodex} />}
       {tab === "agents" && <PluginsCard />}
       {tab === "groups" && <GroupsCard />}
 
@@ -209,7 +218,6 @@ export function SetupView({ onGuide, initialTab = "general", status, setStatus, 
         </section>
       )}
       {tab === "general" && <AppearanceCard />}
-      {tab === "general" && <HomeShortcutsCard />}
       {tab === "general" && <ShortcutsCard />}
       {settings && tab === "voice" && <VoiceCard voice={settings.voice} save={(voice) => savePart({ voice })} />}
       {settings && tab === "voice" && <SpeakCard speak={settings.speak} save={(speak) => savePart({ speak })} />}
@@ -255,7 +263,7 @@ export function SetupView({ onGuide, initialTab = "general", status, setStatus, 
         <h2 className="card-title">Privacy</h2>
         <ul className="plain">
           <li>No telemetry or network listeners. Network requests are limited to update checks, opt-in phone notifications, and opt-in GitHub activity using your existing GitHub CLI sign-in. Pull request snippets are fetched only when you request a preview.</li>
-          <li>Agent logs (Claude Code, Codex, Copilot) are only read. The only file Jharoka ever changes outside its own folder is Claude Code's settings.json, when you click Connect or Disconnect.</li>
+          <li>Agent logs (Claude Code, Codex, Copilot) are only read. The only files Jharoka changes outside its own folder are Claude Code's settings.json and Codex's hooks.json, when you click Connect or Disconnect.</li>
           <li>Conversation text is shown only when you read, search or hand off a session. A copy is stored only while Keep history is on, and it leaves this computer only if you turn on "Include how it ended" for phone alerts.</li>
           <li>No network ports are opened; hooks talk to the app through a local file.</li>
         </ul>

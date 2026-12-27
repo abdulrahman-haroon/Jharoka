@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { bakeoffFinish, bakeoffList, bakeoffOpen, bakeoffStart, workspaceProjects, type Bakeoff, type BakeRun, type Nav, type StartAgent } from "../api";
-import { CheckIcon } from "../components/Icons";
+import { CheckIcon, EditorIcon } from "../components/Icons";
 import { InfoTip } from "../components/InfoTip";
 import { creditAmount, duration, money } from "../format";
+import { AgentIcon } from "../components/Agents";
+import { SearchSelect } from "../components/SearchSelect";
+import { useProjectOptions } from "../features/projectOptions";
 
 const AGENTS: [StartAgent, string][] = [["claude", "Claude Code"], ["codex", "Codex"], ["copilot", "Copilot CLI"]];
 const NAME = Object.fromEntries(AGENTS) as Record<StartAgent, string>;
@@ -26,7 +29,7 @@ function RunCard({ b, r, onKeep, busy }: { b: Bakeoff; r: BakeRun; onKeep: () =>
       {!r.exists && <p className="muted">This folder is gone.</p>}
       {error && <p className="reply-error" role="alert">{error}</p>}
       <div className="run-actions">
-        <button type="button" className="ghost" disabled={!r.exists} onClick={() => bakeoffOpen(b.id, r.agent).catch((e) => setError(String(e)))}>Open in VS Code</button>
+        <button type="button" className="ghost" disabled={!r.exists} onClick={() => bakeoffOpen(b.id, r.agent).catch((e) => setError(String(e)))}><EditorIcon name="VS Code" />Open in VS Code</button>
         {!b.kept && <button type="button" className="primary" disabled={busy || !r.exists} onClick={onKeep}>Keep this one</button>}
       </div>
     </li>
@@ -68,6 +71,7 @@ function Card({ b, reload }: { b: Bakeoff; reload: () => void }) {
 export function CompareView({ prefill }: { prefill: Nav | null }) {
   const [projects, setProjects] = useState<string[]>([]);
   const [project, setProject] = useState("");
+  const options = useProjectOptions(projects);
   const [task, setTask] = useState("");
   useEffect(() => { workspaceProjects().then((list) => setProjects(list.map((p) => p.name))).catch(() => {}); }, []);
   useEffect(() => {
@@ -106,10 +110,7 @@ export function CompareView({ prefill }: { prefill: Nav | null }) {
         </header>
         <div className="compare-form">
           <label>Project
-            <select value={project} onChange={(e) => setProject(e.target.value)}>
-              {projects.length === 0 && <option value="">No projects yet</option>}
-              {projects.map((p) => <option key={p}>{p}</option>)}
-            </select>
+            <SearchSelect label="Project" placeholder="No projects yet" value={project} onChange={setProject} options={options} />
           </label>
           <label className="compare-task">The task
             <textarea rows={3} maxLength={2000} value={task} onChange={(e) => setTask(e.target.value)} placeholder="One clear task, for example: Add a dark mode toggle to the settings page and remember the choice." />
@@ -120,7 +121,7 @@ export function CompareView({ prefill }: { prefill: Nav | null }) {
               {AGENTS.map(([id, name]) => (
                 <label key={id} className="pill">
                   <input type="checkbox" className="sr-only" checked={agents.includes(id)} onChange={() => toggle(id)} />
-                  <span>{agents.includes(id) && <CheckIcon size={13} />}{name}</span>
+                  <span>{agents.includes(id) && <CheckIcon size={13} />}<AgentIcon provider={id} />{name}</span>
                 </label>
               ))}
             </div>

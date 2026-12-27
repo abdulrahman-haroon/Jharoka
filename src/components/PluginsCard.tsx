@@ -1,3 +1,4 @@
+import { AgentIcon } from "./Agents";
 import { useEffect, useState } from "react";
 import { claudePlugins, taskList, type Plugin } from "../api";
 import { CheckIcon } from "./Icons";
@@ -28,7 +29,7 @@ export function PluginsCard() {
   return (
     <section className="card">
       <div className="card-head">
-        <h2 className="card-title">Claude Code plugins</h2>
+        <h2 className="card-title agent-label"><AgentIcon provider="claude" size={16} />Claude Code plugins</h2>
         {plugins && <span className="muted">{plugins.length} installed · {on} turned on</span>}
       </div>
       <p className="muted">

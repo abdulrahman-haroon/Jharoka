@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { CopilotPlan, LimitSettings } from "../api";
+import { AgentIcon } from "./Agents";
 
 // Included monthly AI credits per GitHub's individual plans (docs.github.com, checked 2026-11-27).
 const PLANS: { value: CopilotPlan; label: string }[] = [
@@ -33,18 +34,18 @@ export function PlanLimitsCard({ limits: l, save, statusLineReady }: Props) {
       </div>
       <ul className="plain">
         <li>
-          <strong>Claude Code</strong>: your real 5-hour and weekly usage. Every 15 minutes Jharoka runs Claude Code's own <code>/usage</code> command, which answers from your account without spending tokens and without Jharoka ever seeing your login. A terminal session's status line (below) can refresh it sooner. If neither is available, Jharoka shows an <em>estimate</em>: your spend in the current block and week compared with your busiest ones on this computer.{" "}
+          <strong className="agent-label"><AgentIcon provider="claude" />Claude Code</strong>: your real 5-hour and weekly usage. Every 15 minutes Jharoka runs Claude Code's own <code>/usage</code> command, which answers from your account without spending tokens and without Jharoka ever seeing your login. A terminal session's status line (below) can refresh it sooner. If neither is available, Jharoka shows an <em>estimate</em>: your spend in the current block and week compared with your busiest ones on this computer.{" "}
           {statusLineReady ? <span className="muted">Connected.</span> : <span>Needs the <code>StatusLine</code> step: click <strong>Connect hooks…</strong> or <strong>Repair connection…</strong> above.</span>}
         </li>
-        <li><strong>Codex</strong>: your real 5-hour and weekly usage from its own logs. Nothing to set up.</li>
+        <li><strong className="agent-label"><AgentIcon provider="codex" />Codex</strong>: your real 5-hour and weekly usage, from its logs and by asking it. Nothing to set up.</li>
         <li>
-          <strong>Copilot</strong>: an <em>estimate</em> of this month's AI credits, counted from this computer's
+          <strong className="agent-label"><AgentIcon provider="copilot" />Copilot</strong>: an <em>estimate</em> of this month's AI credits, counted from this computer's
           Copilot CLI and Visual Studio logs (other devices aren't included). Resets on the 1st (UTC). Pick your plan:
         </li>
       </ul>
       <label className="check-row">
         <input type="checkbox" checked={!l.claude_probe_off} onChange={(e) => update({ claude_probe_off: !e.target.checked })} />
-        Ask Claude Code for my real usage every 15 minutes (no tokens spent)
+        Ask Claude Code and Codex for my real usage every 15 minutes (no tokens spent)
       </label>
       <label className="check-row wait-row">
         Copilot plan

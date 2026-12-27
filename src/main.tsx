@@ -5,6 +5,7 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import "./styles.css";
 import "./shell.css";
 import "./worklist.css";
+import "./ide.css";
 import { watchTheme } from "./theme";
 
 watchTheme();

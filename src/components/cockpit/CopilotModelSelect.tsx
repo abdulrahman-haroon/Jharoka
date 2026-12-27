@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from "react";
-import { CheckIcon } from "../Icons";
+import { CheckIcon, ChevronIcon, SearchIcon } from "../Icons";
+import { AgentIcon } from "../Agents";
 import { EffortBar } from "./ModelSelect";
 import { effortName } from "../../features/models";
 import { usePopSide } from "../../features/popSide";
@@ -53,28 +54,31 @@ export function CopilotModelSelect({ value, seen, was, up = true, onPick, effort
   };
   const { up: openUp, maxHeight } = usePopSide(open, box, up);
   const now = options.find((o) => o.id === value) ?? options[0];
+  const [query, setQuery] = useState("");
+  const needle = query.trim().toLowerCase();
+  const shown = needle ? options.filter((o) => `${o.label} ${o.vendor ?? ""}`.toLowerCase().includes(needle)) : options;
   return (
     <div className="mp" ref={box}>
-      <button type="button" className="mp-btn" aria-haspopup="dialog" aria-expanded={open} aria-label="Copilot model" onClick={() => setOpen((o) => !o)}>
+      <button type="button" className="mp-btn" aria-haspopup="dialog" aria-expanded={open} aria-label="Copilot model" onClick={() => { setQuery(""); setOpen((o) => !o); }}>
         <span className="mp-name">{now.label}</span>
         {levels.includes(effort) && <span className="mp-eff">{effortName(effort)}</span>}
-        <svg width="10" height="10" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4.5 6 8l4-3.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
+        <ChevronIcon size={11} />
       </button>
       {open && (
         <div className={`mp-pop ${openUp ? "mp-up" : "mp-down"}`} style={{ maxHeight }} role="dialog" aria-label="Copilot model">
-          <div className="mp-scroll">
-          <p className="mp-cap">Model</p>
-          <div role="radiogroup" aria-label="Model">
-            {options.map((o, i) => (
+          <p className="mp-head"><AgentIcon provider="copilot" size={14} />Copilot model</p>
+          <div className="mp-search"><SearchIcon size={13} /><input autoFocus aria-label="Search Copilot models" placeholder="Type to search" value={query} spellCheck={false} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); if (shown[0]) pick(shown[0]); } }} /></div>
+          <div className="mp-scroll" role="radiogroup" aria-label="Model">
+            {shown.length === 0 && <p className="mp-note">No match</p>}
+            {shown.map((o, i) => (
               <Fragment key={o.id || "keep"}>
-              {o.vendor && o.vendor !== options[i - 1]?.vendor && <p className="mp-grp">{o.vendor}</p>}
-              <button type="button" role="radio" aria-checked={now.id === o.id} className={`mp-opt ${now.id === o.id ? "mp-opt-on" : ""}`} onClick={() => pick(o)}>
-                <span className="mp-opt-main"><b>{o.label}</b><span>{o.hint}</span></span>
-                {now.id === o.id && <CheckIcon size={14} />}
-              </button>
+                {o.vendor && o.vendor !== shown[i - 1]?.vendor && <p className="mp-grp">{o.vendor}</p>}
+                <button type="button" role="radio" aria-checked={now.id === o.id} title={o.hint} className={`mp-row ${now.id === o.id ? "mp-row-on" : ""}`} onClick={() => pick(o)}>
+                  <span>{o.label}</span>
+                  {now.id === o.id && <CheckIcon size={13} />}
+                </button>
               </Fragment>
             ))}
-          </div>
           </div>
           {onEffort && (levels.length
             ? <EffortBar shown={levels.includes(effort) ? effort : ""} levels={levels} note={effort ? undefined : "Whatever Copilot picks for this model."} onEffort={onEffort} />

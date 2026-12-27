@@ -3,7 +3,7 @@ import { LimitNotice } from "./LimitNotice";
 import { cancelReply, dismissReply, focusSession, markSessionIdle, openSession, sendReply, setMute, stopSession, type PermissionMode, type Reply, type Session } from "../api";
 import { credits, creditsHint, creditValue, money, since } from "../format";
 import { StatusBadge } from "./StatusBadge";
-import { BellOffIcon, CloseIcon, SpinIcon } from "./Icons";
+import { BellOffIcon, CloseIcon, SpinIcon, EditorIcon, TerminalIcon } from "./Icons";
 import { AgentChip, AgentList, ProviderTag } from "./Agents";
 
 const MODES: { id: PermissionMode; label: string; hint: string }[] = [
@@ -174,8 +174,8 @@ export function SessionCard({ s, reply, now, onOpen }: { s: Session; reply?: Rep
           <span className="muted">{s.requests} {s.requests === 1 ? "request" : "requests"}</span>
         </span>
         <span className="session-actions">
-          {s.has_terminal && <button className="ghost" disabled={busy} onClick={() => run(() => focusSession(s.id))}>Show terminal</button>}
-          {open && <button className="ghost" disabled={busy} onClick={() => run(() => (s.provider === "claude" ? openSession(s.id) : focusSession(s.id)))}>{open}</button>}
+          {s.has_terminal && <button className="ghost" disabled={busy} onClick={() => run(() => focusSession(s.id))}><TerminalIcon />Show terminal</button>}
+          {open && <button className="ghost" disabled={busy} onClick={() => run(() => (s.provider === "claude" ? openSession(s.id) : focusSession(s.id)))}><EditorIcon name={open.replace(/^(Open|Resume) in /, "")} />{open}</button>}
           {!s.can_stop && !s.closed && !idling && s.provider === "claude" && s.entrypoint === "cli" && (s.state === "working" || s.state === "needs_you") && (
             <button className="ghost" disabled={busy} title="Jharoka can't see this session's program, so it can't stop it. Click if you know it is not running." onClick={() => setIdling(true)}>Not running?</button>
           )}

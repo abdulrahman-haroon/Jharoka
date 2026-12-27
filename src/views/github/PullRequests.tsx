@@ -2,6 +2,7 @@ import { useState } from "react";
 import { SearchIcon } from "../../components/Icons";
 import { isAi, type Classified } from "../../githubStats";
 import { PrRow, profileOf, type View } from "./shared";
+import { AgentIcon } from "../../components/Agents";
 
 const WHO = [["all", "All"], ["agents", "With agents"], ["human", "By you"], ["bot", "Bots"]] as const;
 const AGENTS = [["all", "Any agent"], ["claude", "Claude"], ["codex", "Codex"], ["copilot", "Copilot"]] as const;
@@ -31,7 +32,7 @@ export function PullRequests({ v, onOpen }: { v: View; onOpen: (p: Classified) =
           {STATES.map(([id, label]) => <button key={id} type="button" role="radio" aria-checked={state === id} className={`seg ${state === id ? "seg-on" : ""}`} onClick={() => setState(id)}>{label}</button>)}
         </div>
         <div className="filters" role="radiogroup" aria-label="Agent">
-          {AGENTS.map(([id, label]) => <button key={id} type="button" role="radio" aria-checked={agent === id} className={`seg ${agent === id ? "seg-on" : ""}`} onClick={() => setAgent(id)}>{label}</button>)}
+          {AGENTS.map(([id, label]) => <button key={id} type="button" role="radio" aria-checked={agent === id} className={`seg ${agent === id ? "seg-on" : ""}`} onClick={() => setAgent(id)}><span className="agent-label">{id !== "all" && <AgentIcon provider={id} size={12} />}{label}</span></button>)}
         </div>
         <span className="muted">{shown.length} pull request{shown.length === 1 ? "" : "s"}</span>
       </div>

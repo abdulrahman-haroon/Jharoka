@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { gigabytes, useMachine } from "./features/machine";
-import { GROUPS, PAGES, type PageId } from "./features/pages";
-import { useShortcuts } from "./features/useShortcuts";
-import { claudeCatalog, claudeModels, type ClaudeModelInfo, refreshUsage as refreshUsageNow, autoCheckEnabled, backgroundTasks, appVersion, checkUpdate, claudePlugins, getSettings, hookStatus, takeNav, taskList, toggleWidget, useDashboard, voiceContext, workspaceProjects, projectGroups, type Groups, type AgentTask, type BackgroundTask, type HookStatus, type Nav, type PlanLimit, type Project, type UpdateInfo, type VoiceSettings } from "./api";
-import { RefreshIcon, PlugIcon, SpinIcon } from "./components/Icons";
+import { PAGES, type PageId } from "./features/pages";
+import { useStored } from "./features/useStored";
+import { claudeCatalog, claudeModels, type ClaudeModelInfo, refreshUsage as refreshUsageNow, autoCheckEnabled, backgroundTasks, appVersion, checkUpdate, claudePlugins, getSettings, hookStatus, takeNav, taskList, toggleWidget, useDashboard, voiceContext, workspaceProjects, projectGroups, type Groups, type AgentTask, type BackgroundTask, type HookStatus, type Nav, type Project, type UpdateInfo, type VoiceSettings } from "./api";
+import { RefreshIcon, PlugIcon, PlusIcon, SpinIcon } from "./components/Icons";
 import { SessionsView } from "./views/SessionsView";
 import { ProjectsView } from "./views/ProjectsView";
 import { GraphView } from "./views/GraphView";
@@ -29,30 +29,26 @@ import { HomeView } from "./views/HomeView";
 import { OrbitHome } from "./views/OrbitHome";
 import { WorklistHome } from "./views/WorklistHome";
 import { CockpitView, type CockpitTarget } from "./views/CockpitView";
-import { NavDrawer } from "./components/NavDrawer";
-import { Sidebar } from "./components/Sidebar";
+import { Palette } from "./components/Palette";
+import { TitleBar } from "./components/ide/TitleBar";
+import { Sidebar } from "./components/ide/Sidebar";
+import { Tabs, tabKey, type ChatTab } from "./components/ide/Tabs";
+import { Meter, usageTitle } from "./components/ide/Meter";
 import { HomeSwitch, useHomeView } from "./components/HomeSwitch";
 import { AddProjectDialog } from "./components/AddProjectDialog";
 import { buildGroups, useGroupPick } from "./features/groups";
 import { claudeFiveHour, claudeWeek, projectInfos } from "./features/projects";
 import { hotkeyLabel, useVoiceView, type VoiceInfo } from "./features/voice";
 import { money } from "./format";
+import { AgentIcon } from "./components/Agents";
+import { ProjectGroupLabel } from "./features/projectOptions";
 
-function usageTitle(l: PlanLimit) {
-  const resets = l.resets_at ? `, resets ${new Date(l.resets_at).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" })}` : "";
-  return `Claude ${l.window}${l.estimate ? ", estimate" : ""}${resets}`;
-}
+const MAX_TABS = 8;
 
-function Meter({ label, value, estimate, title }: { label: string; value: number | null; estimate?: boolean; title?: string }) {
-  const level = value == null ? "" : value >= 90 ? "sh-meter-high" : value >= 75 ? "sh-meter-warn" : "";
-  return (
-    <span className="sh-meter-row" title={title}>
-      {label}
-      <span className={`sh-meter ${level}`} role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={value ?? undefined}><i style={{ width: `${value ?? 0}%` }} /></span>
-      <b className={level.replace("sh-meter-", "sh-lvl-")}>{value == null ? "…" : `${estimate ? "~" : ""}${value}%`}</b>
-    </span>
-  );
-}
+const NARROW = "(max-width: 900px)";
+const SIDE_MIN = 180;
+const SIDE_MAX = 420;
+const SIDE_HIDE = 140;
 
 export default function Dashboard() {
   const [page, setPage] = useState<PageId>("home");
@@ -60,11 +56,10 @@ export default function Dashboard() {
   const [fast, setFast] = useState(false);
   const [project, setProject] = useState("");
   const [query, setQuery] = useState("");
-  const [setupTab, setSetupTab] = useState<"general" | "voice" | "agents">("general");
+  const [setupTab, setSetupTab] = useState<"general" | "voice" | "agents">("agents");
   const [openSessionId, setOpenSessionId] = useState<string | null>(null);
   const [openProject, setOpenProject] = useState<string | null>(null);
   const [cockpit, setCockpit] = useState<CockpitTarget>({ project: "", task: null, session: null, seq: 0 });
-  const [crumb, setCrumb] = useState("");
   const [menu, setMenu] = useState(false);
   const [adding, setAdding] = useState<"add" | "clone" | "roots" | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
@@ -77,10 +72,10 @@ export default function Dashboard() {
   const [agentTasks, setAgentTasks] = useState<AgentTask[]>([]);
   const [target, setTarget] = useState<Nav | null>(null);
 
-  const openCockpit = useCallback((name: string, target: { task?: string | null; session?: string | null } = {}) => {
+  const openCockpit = useCallback((name: string, target: { task?: string | null; session?: string | null; fresh?: boolean } = {}) => {
     setOpenSessionId(null);
     setMenu(false);
-    setCockpit((c) => ({ project: name, task: target.task ?? null, session: target.session ?? null, seq: c.seq + 1 }));
+    setCockpit((c) => ({ project: name, task: target.task ?? null, session: target.session ?? null, fresh: target.fresh, seq: c.seq + 1 }));
     setPage("cockpit");
   }, []);
 
@@ -126,16 +121,34 @@ export default function Dashboard() {
   useEffect(() => { appVersion().then(setVersion).catch(() => {}); }, []);
   useEffect(() => { if (autoCheckEnabled()) checkUpdate().then(setUpdate).catch(() => {}); }, []);
 
+  const [sideOff, setSideOff] = useState(() => localStorage.getItem("agentpulse.sideOff") === "1");
+  const toggleSide = useCallback(() => setSideOff((off) => { localStorage.setItem("agentpulse.sideOff", off ? "0" : "1"); return !off; }), []);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        setMenu((m) => !m);
-      }
+      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return;
+      const key = e.key.toLowerCase();
+      if (key !== "k" && key !== "b") return;
+      e.preventDefault();
+      if (key === "k") setMenu((m) => !m);
+      else toggleSide();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
+  }, [toggleSide]);
+  const [narrow, setNarrow] = useState(() => matchMedia(NARROW).matches);
+  useEffect(() => {
+    const media = matchMedia(NARROW);
+    const update = () => setNarrow(media.matches);
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
   }, []);
+  const collapsed = sideOff || narrow;
+  const [sideWidth, setSideWidth] = useStored("agentpulse.sideWidth", "240");
+  const resizeSide = useCallback((width: number) => {
+    const hide = width < SIDE_HIDE;
+    setSideOff((off) => { if (off !== hide) localStorage.setItem("agentpulse.sideOff", hide ? "1" : "0"); return hide; });
+    if (!hide) setSideWidth(String(Math.round(Math.min(SIDE_MAX, Math.max(SIDE_MIN, width)))));
+  }, [setSideWidth]);
 
   const setup = useSetup(hooks, data?.sources ?? []);
   const [wizard, setWizard] = useState<number | null>(null);
@@ -160,6 +173,10 @@ export default function Dashboard() {
   const seenModels = useMemo(() => [...liveModels, ...[...sessions].sort((a, b) => b.last_active.localeCompare(a.last_active)).map((s) => s.model).filter(Boolean)], [sessions, liveModels]);
   const infos = useMemo(() => projectInfos(projects, agentTasks, sessions), [projects, agentTasks, sessions]);
   const groups = useMemo(() => buildGroups(infos, groupMap), [infos, groupMap]);
+  const groupLabelOf = useCallback((name: string) => {
+    const key = infos.find((p) => p.name === name)?.group;
+    return groups.find((x) => x.key === key)?.label ?? "";
+  }, [infos, groups]);
   const groupPick = groups.some((x) => x.key === group) ? group : "";
   const voiceProject = (page === "cockpit" ? cockpit.project : "") || [...agentTasks].reverse().find((x) => x.status === "idle")?.project || infos[0]?.name || null;
   const ownsMic = (page === "home" || page === "cockpit") && !openSessionId;
@@ -171,9 +188,9 @@ export default function Dashboard() {
   const working = (data?.working ?? 0) + agentTasks.filter((t) => t.status === "working" && !sessions.some((s) => s.id === t.session_id && s.state === "working")).length;
   const setupNeeded = !!hooks && hooks.missing.length > 0;
   const machine = useMachine();
-  const shortcuts = useShortcuts();
   const five = data ? claudeFiveHour(data.limits) : null;
   const week = data ? claudeWeek(data.limits) : null;
+  const codex = data?.limits.filter((l) => l.provider === "codex") ?? [];
   const copilot = data?.limits.find((l) => l.provider === "copilot");
   const [refreshing, setRefreshing] = useState(false);
   const [refreshError, setRefreshError] = useState("");
@@ -189,18 +206,35 @@ export default function Dashboard() {
     setQuery("");
     setOpenProject(null);
     setOpenSessionId(null);
-    if (id === "setup") setSetupTab("general");
+    if (id === "setup") setSetupTab("agents");
     if (id === "cockpit") { openCockpit(cockpit.project || infos[0]?.name || ""); return; }
     setPage(id as PageId);
   };
 
   const current = PAGES.find((p) => p.id === page)!;
   const cockpitProject = cockpit.project || infos[0]?.name || "";
-  const crumbs: { label: string; onClick?: () => void }[] = [];
-  if (page === "cockpit") {
-    crumbs.push({ label: cockpitProject || "Cockpit", onClick: crumb ? () => openCockpit(cockpitProject) : undefined });
-    if (crumb) crumbs.push({ label: crumb });
-  } else crumbs.push({ label: openSessionId ? "Session" : current.label });
+  const [chats, setChats] = useState<ChatTab[]>([]);
+  const [selected, setSelected] = useState("");
+  const lastSelected = useRef("");
+  const onSelected = useCallback((tab: ChatTab | null) => {
+    const previous = lastSelected.current;
+    lastSelected.current = tab ? tabKey(tab) : "";
+    setSelected(lastSelected.current);
+    if (!tab) return;
+    setChats((all) => {
+      const at = all.findIndex((t) => tabKey(t) === tabKey(tab));
+      const blank = previous === `new:${tab.project}` ? all.findIndex((t) => tabKey(t) === previous) : -1;
+      if (at < 0 && blank >= 0) return all.map((t, i) => (i === blank ? tab : t));
+      if (at < 0) return [...all, tab].slice(-MAX_TABS);
+      if (all[at].title === tab.title) return all;
+      return all.map((t, i) => (i === at ? tab : t));
+    });
+  }, []);
+  const openChat = (tab: ChatTab) => openCockpit(tab.project, { task: tab.task, session: tab.session, fresh: !tab.task && !tab.session });
+  const closeChat = (tab: ChatTab) => {
+    setChats((all) => all.filter((t) => tabKey(t) !== tabKey(tab)));
+    if (page === "cockpit" && selected === tabKey(tab)) navigate("home");
+  };
 
   const phase = voice.view?.phase ?? "idle";
   const micChip = !voiceSettings?.enabled
@@ -213,80 +247,42 @@ export default function Dashboard() {
 
   const fullBleed = !openSessionId && (page === "home" || page === "cockpit");
   const onHome = fullBleed && page === "home";
-  const nav = {
-    pages: PAGES,
-    groups: GROUPS,
-    current: openSessionId ? "" : page,
-    projects: infos,
-    onPage: navigate,
-    onProject: (name: string) => openCockpit(name),
-    onWidget: () => toggleWidget(),
-  };
   const live = data ? Math.max(data.needs_you, data.approvals.length) || undefined : undefined;
   const badges = { live, review: data?.unchecked.length || undefined, cockpit: taskPending || undefined, setup: setupNeeded ? "dot" as const : undefined, updates: update?.available ? "dot" as const : undefined };
   const refreshAll = () => { reload(); loadAgentTasks(); };
 
   return (
-    <ModelCatalog.Provider value={seenModels}><ClaudeCatalog.Provider value={catalog}>
-    <div className="shell">
-      <Sidebar {...nav} badges={badges} version={version} onSearch={() => setMenu(true)} onAdd={() => setAdding("add")} />
-      <header className="sh-bar">
-        <button type="button" className="sh-menu sh-narrow" onClick={() => setMenu(true)} aria-label={`Menu${needs ? `, ${needs} need you` : ""}`} aria-haspopup="dialog" aria-expanded={menu} title="Menu (Ctrl+K)">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10" /></svg>
-          {(needs > 0 || setupNeeded || !!update?.available) && <span className={`sh-menu-badge ${needs > 0 ? "sh-need-bg" : ""}`}>{needs > 0 ? needs : ""}</span>}
-        </button>
-        {onHome ? <HomeSwitch view={homeView} onView={setHomeView} /> : (
-          <nav className="sh-crumbs" aria-label="Breadcrumb">
-            {crumbs.map((c, i) => (
-              <span key={i} className="sh-crumb">
-                {i > 0 && <span className="sh-sep" aria-hidden="true">/</span>}
-                {c.onClick ? <button type="button" onClick={c.onClick}>{c.label}</button> : <span aria-current={i === crumbs.length - 1 ? "page" : undefined} className={i === crumbs.length - 1 ? "sh-crumb-on" : ""}>{c.label}</span>}
-              </span>
-            ))}
-          </nav>
-        )}
-        <div className="sh-grow" />
-        {tasks.length > 0 && (
-          <span className="sh-bg-task sh-s" role="status" title="Jharoka is working in the background">
-            <SpinIcon size={12} />
-            <span>{tasks[0].label}{tasks[0].total > 0 ? ` ${tasks[0].done}/${tasks[0].total}` : "…"}{tasks.length > 1 ? ` +${tasks.length - 1}` : ""}</span>
-          </span>
-        )}
-        <div className="sh-status" role="status" aria-live="polite">
-          {!onHome && (
-            <>
-              {working > 0 && <span className="sh-stat"><span className="sh-dot sh-work" aria-hidden="true" />{working} working</span>}
-              {needs > 0 && <button type="button" className="sh-stat sh-stat-need" onClick={() => navigate("home")}><span className="sh-dot sh-need" aria-hidden="true" />{needs} need{needs === 1 ? "s" : ""} you</button>}
-              {data && working === 0 && needs === 0 && <span className="sh-stat sh-t3">All quiet</span>}
-            </>
-          )}
-          {machine && <span className="sh-stat sh-wide" title={`This computer: ${machine.cpu_percent ?? "measuring"}% of the processor, ${gigabytes(machine.memory_used_mb)} of ${gigabytes(machine.memory_total_mb)} memory`}><span>CPU {machine.cpu_percent ?? "…"}%</span><span>RAM {machine.memory_percent}%</span></span>}
-          {five && (
-            <span className="sh-stat sh-hide-s">
-              <Meter label="Claude 5h" value={Math.round(five.used_percent)} estimate={five.estimate} title={usageTitle(five)} />
-              {week && <Meter label="Week" value={Math.round(week.used_percent)} estimate={week.estimate} title={usageTitle(week)} />}
-              <button type="button" className="sh-refresh" onClick={refreshUsage} disabled={refreshing} aria-label="Refresh Claude usage now" title={refreshError || "Ask Claude Code for the real usage now"}>
-                {refreshing ? <SpinIcon size={13} /> : <RefreshIcon size={13} />}
-              </button>
-            </span>
-          )}
-          {copilot && <span className="sh-stat sh-wide"><Meter label="Copilot" value={Math.round(copilot.used_percent)} estimate={copilot.estimate} title={copilot.detail ?? undefined} /></span>}
-          {data && <span className="sh-stat" title="At API prices"><span><b>{money(data.today_cost)}</b> today</span></span>}
-        </div>
-        <span className="sh-vrule" aria-hidden="true" />
-        {pluginCount !== null && pluginCount > 0 && (
-          <button type="button" className="sh-chip sh-wide" title="The Claude Code plugins that are turned on" onClick={() => setPluginsOpen(true)} aria-label={`${pluginCount} Claude Code plugins`}>
-            <PlugIcon size={13} />
-            <span>{pluginCount} plugin{pluginCount === 1 ? "" : "s"}</span>
-          </button>
-        )}
-        <button type="button" className={`sh-chip ${micChip.cls}`} title={micChip.title} onClick={() => { if (!voiceSettings?.enabled) { setSetupTab("voice"); navigate("setup"); } }} aria-label={`Voice: ${micChip.text}`}>
-          <span className="sh-dot sh-mic-dot" aria-hidden="true" />
-          <span className="sh-wide">{micChip.text}</span>
-        </button>
-      </header>
+    <ProjectGroupLabel.Provider value={groupLabelOf}><ModelCatalog.Provider value={seenModels}><ClaudeCatalog.Provider value={catalog}>
+    <div className={`shell ${collapsed ? "side-off" : ""}`} style={{ "--side": `${Number(sideWidth) || 240}px` } as React.CSSProperties}>
+      <TitleBar sideOff={collapsed} onSide={toggleSide} onSearch={() => setMenu(true)} />
+      <Sidebar
+        collapsed={collapsed}
+        onToggle={toggleSide}
+        width={Number(sideWidth) || 240}
+        onResize={resizeSide}
+        pages={PAGES}
+        current={openSessionId ? "" : page}
+        badges={badges}
+        version={version}
+        onPage={navigate}
+        onWidget={() => toggleWidget()}
+      />
       <div className="sh-slot"><SetupBar setup={setup} onOpen={setWizard} /></div>
 
+      <div className="ide-main">
+        <Tabs
+          chats={chats}
+          active={openSessionId ? "" : page === "home" ? "home" : page === "cockpit" ? selected : ""}
+          page={openSessionId ? { label: "Session", icon: null } : page === "home" || page === "cockpit" ? null : current}
+          onHome={() => navigate("home")}
+          onChat={openChat}
+          onClose={closeChat}
+          onPageClose={() => navigate("home")}
+        >
+          {onHome && <HomeSwitch view={homeView} onView={setHomeView} />}
+          <button type="button" className="ide-new" title="Start a new task" onClick={() => openCockpit(voiceProject ?? cockpitProject, { fresh: true })}><PlusIcon size={13} />New task</button>
+        </Tabs>
+        <div className="ide-body">
       {fullBleed && !data && !error && <BootScreen />}
       {onHome && (!!data || !!error) && homeView === "worklist" && (
         <WorklistHome
@@ -316,8 +312,6 @@ export default function Dashboard() {
           onChat={(project, session) => openCockpit(project, { session })}
           onAdd={() => setAdding("add")}
           onChange={loadAgentTasks}
-          shortcuts={shortcuts.list.flatMap((id) => PAGES.filter((p) => p.id === id))}
-          onGo={(id) => navigate(id as PageId)}
         />
       )}
       {fullBleed && (!!data || !!error) && page === "cockpit" && (
@@ -328,15 +322,14 @@ export default function Dashboard() {
           projects={infos}
           rawProjects={projects}
           groups={groups}
-          group={groupPick}
-          onGroup={setGroup}
+          onChat={openCockpit}
           voice={voice}
           onProject={(name) => openCockpit(name)}
           onAdd={(mode) => setAdding(mode)}
           onChange={loadAgentTasks}
           onRefresh={() => { reload(); loadAgentTasks(); loadProjects(); }}
           onProjectsChange={loadProjects}
-          onTitle={setCrumb}
+          onSelected={onSelected}
         />
       )}
       {!fullBleed && (
@@ -386,7 +379,57 @@ export default function Dashboard() {
         </main>
       )}
 
-      <NavDrawer {...nav} open={menu} onClose={() => setMenu(false)} badges={{ ...badges, home: needs || undefined }} />
+        </div>
+      </div>
+
+      <footer className="ide-status">
+        {needs > 0 && <button type="button" className="sh-stat sh-stat-need" onClick={() => navigate("home")}>{needs} need{needs === 1 ? "s" : ""} you</button>}
+        <span className="sh-stat" role="status" aria-live="polite">{working > 0 ? <><span className="sh-dot sh-work" aria-hidden="true" />{working} working</> : needs === 0 && data ? "All quiet" : ""}</span>
+        {machine && <span className="sh-stat sh-wide"><Meter label="CPU" value={machine.cpu_percent} title={`Processor: ${machine.cpu_percent ?? "measuring"}%`} /><Meter label="RAM" value={machine.memory_percent} title={`Memory: ${gigabytes(machine.memory_used_mb)} of ${gigabytes(machine.memory_total_mb)}`} /></span>}
+        {tasks.length > 0 && (
+          <span className="sh-bg-task sh-stat" role="status" title="Jharoka is working in the background">
+            <SpinIcon size={12} />
+            <span>{tasks[0].label}{tasks[0].total > 0 ? ` ${tasks[0].done}/${tasks[0].total}` : "…"}{tasks.length > 1 ? ` +${tasks.length - 1}` : ""}</span>
+          </span>
+        )}
+        <span className="sh-grow" />
+        {five && (
+          <span className="sh-stat sh-hide-s">
+            <Meter icon={<AgentIcon provider="claude" size={12} />} label="Claude 5h" value={Math.round(five.used_percent)} estimate={five.estimate} title={usageTitle(five)} resetsAt={five.resets_at} />
+            {week && <Meter label="Week" value={Math.round(week.used_percent)} estimate={week.estimate} title={usageTitle(week)} resetsAt={week.resets_at} />}
+            <button type="button" className="sh-refresh" onClick={refreshUsage} disabled={refreshing} aria-label="Refresh Claude usage now" title={refreshError || "Ask Claude Code for the real usage now"}>
+              {refreshing ? <SpinIcon size={12} /> : <RefreshIcon size={12} />}
+            </button>
+          </span>
+        )}
+        {codex.map((l, i) => (
+          <span key={l.window} className="sh-stat sh-wide"><Meter icon={i === 0 ? <AgentIcon provider="codex" size={12} /> : undefined} label={i === 0 ? `Codex ${l.window.replace("-hour", "h")}` : l.window.replace("Weekly", "Week")} value={Math.round(l.used_percent)} title={usageTitle(l)} resetsAt={l.resets_at} /></span>
+        ))}
+        {copilot && <span className="sh-stat sh-wide"><Meter icon={<AgentIcon provider="copilot" size={12} />} label="Copilot" value={Math.round(copilot.used_percent)} estimate={copilot.estimate} title={copilot.detail ?? undefined} /></span>}
+        {data && <span className="sh-stat" title="At API prices"><span><b>{money(data.today_cost)}</b> today</span></span>}
+        {pluginCount !== null && pluginCount > 0 && (
+          <button type="button" className="sh-chip sh-wide" title="The Claude Code plugins that are turned on" onClick={() => setPluginsOpen(true)} aria-label={`${pluginCount} Claude Code plugins`}>
+            <PlugIcon size={13} />
+            <span>{pluginCount} Claude plugin{pluginCount === 1 ? "" : "s"}</span>
+          </button>
+        )}
+        <button type="button" className={`sh-chip ${micChip.cls}`} title={micChip.title} onClick={() => { if (!voiceSettings?.enabled) { setSetupTab("voice"); navigate("setup"); } }} aria-label={`Voice: ${micChip.text}`}>
+          <span className="sh-dot sh-mic-dot" aria-hidden="true" />
+          <span className="sh-wide">{micChip.text}</span>
+        </button>
+      </footer>
+
+      {menu && <Palette
+        onClose={() => setMenu(false)}
+        pages={PAGES}
+        projects={infos}
+        onPage={navigate}
+        onProject={openCockpit}
+        onChat={(row) => (row.saved ? (setMenu(false), setOpenSessionId(row.id)) : openCockpit(row.project, { session: row.id }))}
+        onAdd={() => setAdding("add")}
+        onWidget={toggleWidget}
+        onSidebar={toggleSide}
+      />}
       {adding && (
         <AddProjectDialog
           focus={adding}
@@ -399,6 +442,6 @@ export default function Dashboard() {
         <Wizard setup={setup} hooks={hooks} setHooks={setHooks} start={wizard} onClose={() => { setup.finish(); setWizard(null); setup.refresh(); }} onSettings={(tab) => { navigate("setup"); setSetupTab(tab === "notifications" ? "general" : tab); }} />
       )}
     </div>
-    </ClaudeCatalog.Provider></ModelCatalog.Provider>
+    </ClaudeCatalog.Provider></ModelCatalog.Provider></ProjectGroupLabel.Provider>
   );
 }

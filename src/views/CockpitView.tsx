@@ -1,9 +1,11 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { GroupPicker } from "../components/GroupTabs";
-import { sessionToPhone, agentClis, taskInterrupt, taskQueue, taskSteer, taskUnqueue, availableProjectEditors, getSettings, openProjectEditor, projectBranch, saveSettings, sessionHistory, taskDismiss, taskReadAloud, taskSend, taskSetModel, taskStart, taskStop, workspaceForgetFolder, type Agent, type AgentCli, type AgentTask, type Dashboard, type Project, type ProjectEditor, type SessionRow } from "../api";
-import { groupColor, type GroupInfo } from "../features/groups";
-import { AgentName, providerName } from "../components/Agents";
-import { PlusIcon, RefreshIcon, SearchIcon } from "../components/Icons";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { sessionToPhone, agentClis, taskInterrupt, taskQueue, taskSteer, taskUnqueue, availableProjectEditors, getSettings, openProjectEditor, projectBranch, saveSettings, sessionHistory, taskDismiss, taskReadAloud, taskSend, taskSetModel, taskStart, type TaskAgent, taskStop, workspaceForgetFolder, type Agent, type AgentCli, type AgentTask, type Dashboard, type Project, type ProjectEditor, type SessionRow } from "../api";
+import { AgentIcon, AgentName, providerName } from "../components/Agents";
+import { ChevronIcon, FolderIcon, PlusIcon, RefreshIcon, SearchIcon, EditorIcon } from "../components/Icons";
+import { ProjectTree } from "../components/ide/ProjectTree";
+import type { ChatTab } from "../components/ide/Tabs";
+import type { GroupInfo } from "../features/groups";
+import { Logo } from "../components/Logo";
 import { modelName } from "../features/models";
 import { CopilotModelSelect } from "../components/cockpit/CopilotModelSelect";
 import { ModelSelect } from "../components/cockpit/ModelSelect";
@@ -16,12 +18,15 @@ import { InfoTip } from "../components/InfoTip";
 import { ContextBadge } from "../components/cockpit/ContextBadge";
 import { PhoneChip } from "../components/cockpit/PhoneChip";
 import { useRemote } from "../features/useRemote";
+import { useResize } from "../features/useResize";
 import { SessionThread, TaskThread } from "../components/cockpit/Thread";
-import { busyText, claudeFiveHour, clock, isBusy, initials, limitLabel, sameProject, taskActivity, taskTitle, taskTone, type ProjectInfo, type Tone } from "../features/projects";
+import { busyText, isBusy, sameProject, taskActivity, taskTitle, taskTone, type ProjectInfo } from "../features/projects";
 import type { VoiceInfo } from "../features/voice";
 import { duration, since } from "../format";
+import { SearchSelect } from "../components/SearchSelect";
+import { useProjectOptions } from "../features/projectOptions";
 
-export type CockpitTarget = { project: string; task: string | null; session: string | null; seq: number };
+export type CockpitTarget = { project: string; task: string | null; session: string | null; fresh?: boolean; seq: number };
 type Selection = { kind: "task"; id: string } | { kind: "session"; id: string } | { kind: "new" };
 
 type Props = {
@@ -31,27 +36,22 @@ type Props = {
   projects: ProjectInfo[];
   rawProjects: Project[];
   groups: GroupInfo[];
-  group: string;
-  onGroup: (key: string) => void;
+  onChat: (project: string, target: { task?: string; session?: string; fresh?: boolean }) => void;
   voice: VoiceInfo;
   onProject: (name: string) => void;
   onAdd: (mode: "add" | "clone" | "roots") => void;
   onChange: () => void;
   onRefresh: () => void;
   onProjectsChange: () => void;
-  onTitle: (title: string) => void;
+  onSelected: (tab: ChatTab | null) => void;
 };
 
 const INSPECTOR_KEY = "agentpulse.cockpitInspector";
 const WIDTH_KEY = "agentpulse.cockpitInspectorWidth";
-const RAIL_KEY = "agentpulse.cockpitRail";
 /** Keep in step with the cockpit breakpoint in shell.css. */
 const INSPECTOR_COVERS_BELOW = 1220;
-const MIN_INSPECTOR = 320;
-const DEFAULT_INSPECTOR = 392;
-const RAIL_OPEN = 240;
-const RAIL_CLOSED = 56;
-const LIST_WIDTH = 264;
+const MIN_INSPECTOR = 360;
+const DEFAULT_INSPECTOR = 420;
 const MIN_THREAD = 420;
 const where = (entrypoint: string) => (entrypoint.includes("vscode") ? "VS Code" : entrypoint === "visual-studio" ? "Visual Studio" : entrypoint === "copilot-cli" ? "another app" : "a terminal");
 const STATUS_TEXT: Record<AgentTask["status"], string> = { working: "Working", waiting: "Waiting for you", idle: "Ready", error: "Failed", stopped: "Stopped" };
@@ -82,10 +82,36 @@ function writeStored(key: string, value: string) {
   }
 }
 
+const EDITOR_MARKS = [
+  ["visual studio", "VS", "#7b52c9"],
+  ["vs code", "<>", "#1f7fd0"],
+  ["intellij", "IJ", "#d63a6f"],
+  ["rider", "RD", "#c1447e"],
+  ["cursor", "Cu", "#4b4f56"],
+  ["windsurf", "WS", "#12877a"],
+] as const;
+
+function EditorMark({ name }: { name: string }) {
+  if (/visual studio|vs code|terminal|powershell|explorer/i.test(name)) return <span className="ck-editor-own"><EditorIcon name={name} size={18} /></span>;
+  const [, text, color] = EDITOR_MARKS.find(([key]) => name.toLowerCase().includes(key)) ?? ["", name.slice(0, 2), "#4b4f56"];
+  return <span className="ck-editor-mark" style={{ background: color }} aria-hidden="true">{text}</span>;
+}
+
 function RunningAgents({ agents, onOpen }: { agents: Agent[]; onOpen: (a: Agent) => void }) {
+  const [open, setOpen] = useState(false);
+  const running = agents.filter((a) => a.running);
+  const summary = [running.length ? `${running.length} running` : "", agents.length > running.length ? `${agents.length - running.length} done` : ""].filter(Boolean).join(" · ");
   return (
-    <ul className="ck-agents" aria-label="Agents working in the background">
-      {agents.map((a) => (
+    <section className="ck-agents" aria-label="Sub-agents">
+      <button type="button" className="ck-agents-head" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {running.length ? <span className="ck-agents-spin" aria-hidden="true" /> : <span className="sh-dot sh-done" aria-hidden="true" />}
+        <span className="ck-agents-kind">{agents.length} sub-agent{agents.length === 1 ? "" : "s"}</span>
+        <span className="sh-t3">{summary}</span>
+        <span className="ck-agents-what">{open ? "" : running.map((a) => a.description || a.kind).join(", ")}</span>
+        <ChevronIcon size={13} up={open} />
+      </button>
+      {open && <ul>
+      {[...running, ...agents.filter((a) => !a.running)].map((a) => (
         <li key={a.id}>
           <button type="button" className="ck-agents-row" onClick={() => onOpen(a)} title="See what this agent is doing">
             {a.running ? <span className="ck-agents-spin" aria-hidden="true" /> : <span className="sh-dot sh-done" aria-hidden="true" />}
@@ -97,20 +123,13 @@ function RunningAgents({ agents, onOpen }: { agents: Agent[]; onOpen: (a: Agent)
           </button>
         </li>
       ))}
-    </ul>
+      </ul>}
+    </section>
   );
 }
 
-function RailRing({ tone }: { tone: Tone }) {
-  return (
-    <svg className={`ck-ring orbit-ring-${tone}`} width={42} height={42} aria-hidden="true">
-      <circle className="orbit-ring-track" cx={21} cy={21} r={19.5} />
-      <circle className="orbit-ring-arc" cx={21} cy={21} r={19.5} strokeDasharray={tone === "work" ? "76 47" : undefined} />
-    </svg>
-  );
-}
 
-export function CockpitView({ target, data, tasks, projects, rawProjects, groups, group, onGroup, voice, onProject, onAdd, onChange, onRefresh, onProjectsChange, onTitle }: Props) {
+export function CockpitView({ target, data, tasks, projects, rawProjects, groups, onChat, voice, onProject, onAdd, onChange, onRefresh, onProjectsChange, onSelected }: Props) {
   const [sync, setSync] = useState(0);
   const remote = useRemote();
   const [phoneBusy, setPhoneBusy] = useState(false);
@@ -118,6 +137,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
   const project = target.project || projects[0]?.name || "";
   const raw = rawProjects.find((p) => sameProject(p.name, project));
   const [sel, setSel] = useState<Selection>({ kind: "new" });
+  const [applied, setApplied] = useState(-1);
   const [history, setHistory] = useState<SessionRow[]>([]);
   const [inspector, setInspector] = useState(readInspector);
   const [error, setError] = useState("");
@@ -128,19 +148,19 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
   const [newEffort, setNewEffort] = useState("");
   const [newIsolate, setNewIsolate] = useState(false);
   const [newLean, setNewLean] = useState(false);
-  const [newAgent, setNewAgent] = useState<"claude" | "copilot">("claude");
+  const [newAgent, setNewAgent] = useState<TaskAgent>("claude");
   // The Copilot model you picked last time is used again; Copilot Fusion until you choose otherwise.
   const [copilotModel, setCopilotModel] = useState(() => localStorage.getItem("agentpulse.copilotModel") || "fusion");
   const [clis, setClis] = useState<AgentCli[]>([]);
   useEffect(() => { agentClis().then(setClis).catch(() => {}); }, []);
   const copilotReady = clis.some((c) => c.id === "copilot" && c.installed);
+  const codexReady = clis.some((c) => c.id === "codex" && c.installed);
   const [effortPick, setEffortPick] = useState("");
   const [pluginsOpen, setPluginsOpen] = useState(false);
   const [editorMenu, setEditorMenu] = useState(false);
   const [editorBusy, setEditorBusy] = useState(false);
   const [editors, setEditors] = useState<ProjectEditor[]>([]);
-  const [railOpen, setRailOpen] = useState(() => readStored(RAIL_KEY, "closed") === "open");
-  const [railFilter, setRailFilter] = useState("");
+  const [projWidth, projHandle] = useResize("agentpulse.projectsWidth", 220, 180, 420, "left");
   const [inspWidth, setInspWidth] = useState(() => Number(readStored(WIDTH_KEY, String(DEFAULT_INSPECTOR))) || DEFAULT_INSPECTOR);
   const [wide, setWide] = useState(false);
   const [boxWidth, setBoxWidth] = useState(0);
@@ -160,17 +180,24 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
     projectBranch(project).then(setBranch).catch(() => {});
   }, [project]);
 
+  const projectOptions = useProjectOptions(projects.map((p) => p.name));
+  const [find, setFind] = useState("");
+  useEffect(() => setFind(""), [project]);
+  const needle = find.trim().toLowerCase();
+  const matches = (...words: (string | undefined | null)[]) => !needle || words.join(" ").toLowerCase().includes(needle);
   const own = useMemo(() => tasks.filter((t) => sameProject(t.project, project)).slice().reverse(), [tasks, project]);
   const taskSessions = new Set(own.flatMap((t) => [t.session_id, t.resumed]).filter(Boolean));
   const liveElsewhere = (data?.sessions ?? []).filter((s) => sameProject(s.project, project) && isBusy(s) && !taskSessions.has(s.id));
   const liveIds = new Set(liveElsewhere.map((s) => s.id));
-  const earlier = history.filter((s) => sameProject(s.project, project) && !taskSessions.has(s.id) && !liveIds.has(s.id)).slice(0, 40);
+  const earlier = history.filter((s) => sameProject(s.project, project) && !taskSessions.has(s.id) && !liveIds.has(s.id) && matches(s.marks.name, s.title, s.last_prompt, s.provider, s.marks.tags.join(" "))).slice(0, 40);
 
   useEffect(() => {
     setError("");
     setNewProject(project);
+    setApplied(target.seq);
     if (target.task) setSel({ kind: "task", id: target.task });
     else if (target.session) setSel({ kind: "session", id: target.session });
+    else if (target.fresh) setSel({ kind: "new" });
     else {
       const mine = tasks.filter((t) => sameProject(t.project, project)).reverse();
       const busyTask = mine.find((t) => t.status === "waiting") ?? mine.find((t) => t.status === "working");
@@ -205,12 +232,16 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
   const sessionTitle = row ? row.marks.name || row.title || row.last_prompt || "Conversation" : liveSession?.title || "Conversation";
   const titleOf = (t: AgentTask) => (t.resumed ? history.find((r) => r.id === t.resumed) : undefined)?.marks.name || (t.resumed ? history.find((r) => r.id === t.resumed)?.title : "") || taskTitle(t);
   const title = task ? titleOf(task) : sel.kind === "session" ? sessionTitle : sel.kind === "new" ? "New task" : "";
-  useEffect(() => { onTitle(title); }, [title, onTitle]);
-  useEffect(() => () => onTitle(""), [onTitle]);
+  const openTask = sel.kind === "task" ? sel.id : null;
+  const openSession = sel.kind === "session" ? sel.id : null;
+  useEffect(() => {
+    if (applied !== target.seq) return;
+    onSelected(project ? { project, task: openTask, session: openSession, title: openTask || openSession ? title : `New task · ${project}` } : null);
+  }, [applied, target.seq, project, openTask, openSession, title, onSelected]);
+  useEffect(() => () => onSelected(null), [onSelected]);
 
-  const rail = railOpen ? RAIL_OPEN : RAIL_CLOSED;
-  const maxInspector = Math.max(MIN_INSPECTOR, boxWidth - rail - LIST_WIDTH - MIN_THREAD);
-  const insp = wide ? Math.max(MIN_INSPECTOR, Math.min(maxInspector, Math.round(boxWidth * 0.6))) : Math.max(MIN_INSPECTOR, Math.min(maxInspector, inspWidth));
+  const maxInspector = Math.max(MIN_INSPECTOR, boxWidth - projWidth - MIN_THREAD);
+  const insp = wide ? Math.max(MIN_INSPECTOR, Math.min(maxInspector, Math.round((boxWidth - projWidth) * 0.6))) : Math.max(MIN_INSPECTOR, Math.min(maxInspector, inspWidth));
   const resizeInspector = (width: number) => {
     const next = Math.max(MIN_INSPECTOR, Math.min(maxInspector, Math.round(width)));
     setWide(false);
@@ -232,27 +263,24 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
     if (e.key === "ArrowLeft") { e.preventDefault(); resizeInspector(insp + 32); }
     if (e.key === "ArrowRight") { e.preventDefault(); resizeInspector(insp - 32); }
   };
-  const toggleRail = () => {
-    const next = !railOpen;
-    setRailOpen(next);
-    writeStored(RAIL_KEY, next ? "open" : "closed");
-  };
-  const byGroup = (list: ProjectInfo[]) => groups.length < 2 ? list : groups.flatMap((g) => list.filter((p) => p.group === g.key));
-  const inGroup = group ? projects.filter((p) => p.group === group || sameProject(p.name, project)) : projects;
-  const shownProjects = byGroup(railFilter.trim() ? inGroup.filter((p) => p.name.toLowerCase().includes(railFilter.trim().toLowerCase())) : inGroup);
   const toggleInspector = () => {
     const next = !inspector;
     setInspector(next);
     try { localStorage.setItem(INSPECTOR_KEY, next ? "open" : "closed"); } catch { return; }
   };
   const commands = task?.commands.length ? task.commands : own.find((t) => t.commands.length)?.commands ?? tasks.find((t) => t.commands.length)?.commands ?? [];
-  const startTask = (name: string, text: string, resume: string | null, images: Parameters<typeof taskStart>[3]) =>
-    taskStart(name, text, resume, images, (sel.kind === "new" && newAgent === "copilot" ? copilotModel.trim() : sel.kind === "new" ? newModel : modelPick) || null, (sel.kind === "new" ? newEffort : effortPick) || null, sel.kind === "new" && newIsolate && !resume, sel.kind === "new" && newLean && !resume && newAgent === "claude", (resume ? row?.provider === "copilot" || task?.agent === "copilot" : sel.kind === "new" && newAgent === "copilot") ? "copilot" : "claude").then((id) => {
+  const startTask = (name: string, text: string, resume: string | null, images: Parameters<typeof taskStart>[3]) => {
+    const fresh = sel.kind === "new";
+    const agent: TaskAgent = resume ? row?.provider ?? task?.agent ?? "claude" : fresh ? newAgent : "claude";
+    const chosen = agent === "codex" ? "" : fresh ? (agent === "copilot" ? copilotModel.trim() : newModel) : modelPick;
+    const effort = agent === "codex" ? "" : fresh ? newEffort : effortPick;
+    return taskStart(name, text, resume, images, chosen || null, effort || null, fresh && newIsolate && !resume, fresh && newLean && !resume && agent === "claude", agent).then((id) => {
       onChange();
       if (!sameProject(name, project)) onProject(name);
       setSel({ kind: "task", id });
       return id;
     });
+  };
   const liveTask = !!task && (task.status === "working" || task.status === "waiting" || task.status === "idle");
   const pickModel = (id: string) => {
     if (!id) return;
@@ -274,58 +302,11 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
     setError("");
     openProjectEditor(project, id).then(() => setEditorMenu(false)).catch((e) => setError(String(e))).finally(() => setEditorBusy(false));
   };
-  const five = data ? claudeFiveHour(data.limits) : null;
-  const week = data?.limits.find((l) => l.provider === "claude" && /week/i.test(l.window));
   const live = task && (task.status === "working" || task.status === "waiting");
-  const resumable = row && !row.saved && (row.provider === "claude" || (row.provider === "copilot" && copilotReady && row.entrypoint !== "visual-studio"));
+  const resumable = row && !row.saved && (row.provider === "claude" || (row.provider === "codex" && codexReady) || (row.provider === "copilot" && copilotReady && row.entrypoint !== "visual-studio"));
 
-  return (
-    <div ref={box} className={`cockpit ${inspector ? "" : "cockpit-no-insp"} ${railOpen ? "cockpit-rail-open" : ""}`} style={{ "--ck-rail": `${rail}px`, "--ck-insp": `${insp}px` } as React.CSSProperties}>
-      <nav className={`ck-rail ${railOpen ? "ck-rail-open" : ""}`} aria-label="Projects">
-        <div className="ck-rail-top">
-        <div className="ck-rail-head">
-        <button type="button" className="sh-icon-btn ck-rail-toggle" onClick={toggleRail} aria-expanded={railOpen} aria-label={railOpen ? "Collapse the project list" : "Show project names"} title={railOpen ? "Collapse" : "Show project names"}>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path d={railOpen ? "M15 6l-6 6 6 6" : "M9 6l6 6-6 6"} /></svg>
-        </button>
-        {railOpen && <button type="button" className="sh-btn ck-rail-add" onClick={() => onAdd("add")} title="Add a folder or clone a repository"><PlusIcon size={14} />Add or clone</button>}
-        </div>
-        {!railOpen && (
-          <button type="button" className="ck-pj ck-pj-add" onClick={() => onAdd("add")} aria-label="Add or clone a project" title="Add or clone a project">
-            <span className="ck-pj-disc"><PlusIcon size={14} /></span>
-          </button>
-        )}
-        {railOpen && (
-          <div className="ck-rail-find">
-            <label className="ck-rail-filter">
-              <SearchIcon size={13} />
-              <input value={railFilter} onChange={(e) => setRailFilter(e.target.value)} placeholder="Find a project" aria-label="Find a project" />
-            </label>
-            <GroupPicker groups={groups} value={group} total={projects.length} onChange={onGroup} />
-          </div>
-        )}
-        </div>
-        {shownProjects.map((p, i) => (
-          <Fragment key={p.name}>
-          {groups.length > 1 && (i === 0 || shownProjects[i - 1].group !== p.group) && (railOpen ? <p className="ck-grp"><i className="gt-dot" style={{ background: groupColor(p.group) }} aria-hidden="true" />{groups.find((g) => g.key === p.group)?.label}</p> : <hr className="ck-grp-line" />)}
-          <button type="button" className={`ck-pj ${sameProject(p.name, project) ? "ck-pj-on" : ""}`} onClick={() => onProject(p.name)} aria-label={`${p.name}: ${p.sub}`} aria-current={sameProject(p.name, project) ? "true" : undefined} title={`${p.name} · ${p.sub}`}>
-            <span className="ck-pj-disc">
-              {initials(p.name)}
-              {p.tone !== "idle" && <RailRing tone={p.tone} />}
-              {p.pending > 0 && <span className="orbit-badge">{p.pending}</span>}
-            </span>
-            {railOpen && (
-              <span className="ck-pj-text">
-                <span className="ck-pj-name">{p.name}</span>
-                <span className={`ck-pj-sub ${p.tone === "need" ? "orbit-sub-need" : ""}`}>{p.sub}</span>
-              </span>
-            )}
-          </button>
-          </Fragment>
-        ))}
-        {railOpen && shownProjects.length === 0 && <p className="sh-s sh-t3 ck-rail-none">No project matches.</p>}
-      </nav>
-
-      <aside className="ck-list" aria-label="Conversations">
+  const chats = (
+    <div className="ck-list" aria-label="Conversations">
         <div className="ck-list-head">
           <div className="ck-title-row">
             <h1 className="ck-project" title={project}>{project || "No project"}</h1>
@@ -333,40 +314,44 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
           </div>
           {raw && <div className="ck-path sh-mono" title={raw.path}>{raw.path}{branch ? ` · ${branch}` : ""}</div>}
           <div className="ck-list-btns">
-            <button type="button" className="sh-btn sh-pri" disabled={!project} onClick={() => setSel({ kind: "new" })}>New task</button>
+            <button type="button" className="sh-btn sh-pri" disabled={!project} onClick={() => setSel({ kind: "new" })}><PlusIcon size={14} />New task</button>
           </div>
           <div className="ck-editor" onKeyDown={(e) => { if (e.key === "Escape") setEditorMenu(false); }}>
-            <button type="button" className="sh-btn ck-editor-toggle" disabled={!raw} aria-expanded={editorMenu} aria-controls="ck-editors" title="Open the project in an installed editor; the selected conversation may not open automatically" onClick={showEditors}>Open in…</button>
+            <button type="button" className="sh-btn ck-editor-toggle" disabled={!raw} aria-expanded={editorMenu} aria-controls="ck-editors" title="Open the project in an installed editor; the selected conversation may not open automatically" onClick={showEditors}><FolderIcon size={14} />Open in…</button>
             {editorMenu && <div id="ck-editors" className="ck-editor-menu sh-glass" role="group" aria-label="Installed editors">
               {editorBusy ? <span className="sh-s sh-t3">Please wait…</span> : editors.length === 0 ? <span className="sh-s sh-t3">No supported editors found. Check your PATH or Start Menu shortcuts.</span> : editors.map((editor) => (
-                <button key={editor.id} type="button" className="sh-btn" onClick={() => openEditor(editor.id)}>{editor.name}</button>
+                <button key={editor.id} type="button" className="sh-btn" onClick={() => openEditor(editor.id)}><EditorMark name={editor.name} />{editor.name}</button>
               ))}
               {!editorBusy && editors.length > 0 && <span className="sh-s sh-t3">Some installations may not appear.</span>}
             </div>}
           </div>
           {raw?.source === "added" && <button type="button" className="sh-link ck-forget" title="The folder stays on your computer" onClick={() => { workspaceForgetFolder(raw.name).then(onProjectsChange).catch((e) => setError(String(e))); }}>Remove from list</button>}
         </div>
+        <div className="ck-find">
+          <SearchIcon size={13} />
+          <input type="search" aria-label="Search chats" placeholder="Search chats in this project" value={find} spellCheck={false} onChange={(e) => setFind(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") setFind(""); }} />
+        </div>
         <div className="ck-list-scroll">
           <h2 className="sh-cap ck-grp">Active</h2>
-          {own.length === 0 && liveElsewhere.length === 0 && <p className="ck-none sh-s sh-t3">Nothing is running in this project.</p>}
-          {liveElsewhere.map((s) => (
+          {!needle && own.length === 0 && liveElsewhere.length === 0 && <p className="ck-none sh-s sh-t3">Nothing is running in this project.</p>}
+          {liveElsewhere.filter((s) => matches(s.title, s.provider)).map((s) => (
             <button key={s.id} type="button" className={`ck-conv ${sel.kind === "session" && sel.id === s.id ? "ck-conv-on" : ""}`} aria-current={sel.kind === "session" && sel.id === s.id ? "true" : undefined} onClick={() => setSel({ kind: "session", id: s.id })}>
               <span className={`sh-dot sh-${s.state === "needs_you" ? "need" : "work"}`} aria-hidden="true" />
               <span className="ck-conv-title">{s.title || "Conversation"}</span>
               <span className="ck-conv-time">{since(s.state_since ?? s.last_active)}</span>
-              <span className="ck-conv-meta"><AgentName provider={s.provider} /> · {busyText(s)} in {where(s.entrypoint)}</span>
+              <span className="ck-conv-meta"><AgentName provider={s.provider} /> · {busyText(s)} in <EditorIcon name={where(s.entrypoint)} size={12} /> {where(s.entrypoint)}</span>
             </button>
           ))}
-          {own.map((t) => (
+          {own.filter((t) => matches(titleOf(t), t.agent)).map((t) => (
             <button key={t.id} type="button" className={`ck-conv ${sel.kind === "task" && sel.id === t.id ? "ck-conv-on" : ""}`} aria-current={sel.kind === "task" && sel.id === t.id ? "true" : undefined} onClick={() => setSel({ kind: "task", id: t.id })}>
               <span className={`sh-dot sh-${taskTone(t.status)}`} aria-hidden="true" />
               <span className="ck-conv-title">{titleOf(t)}</span>
               <span className="ck-conv-time">{since(t.started)}</span>
-              <span className="ck-conv-meta"><AgentName provider={t.agent === "copilot" ? "copilot" : "claude"} /> · {taskActivity(t)}</span>
+              <span className="ck-conv-meta"><AgentName provider={t.agent} /> · {taskActivity(t)}</span>
             </button>
           ))}
           <h2 className="sh-cap ck-grp">Earlier</h2>
-          {earlier.length === 0 && <p className="ck-none sh-s sh-t3">No earlier conversations.</p>}
+          {earlier.length === 0 && <p className="ck-none sh-s sh-t3">{needle ? "No earlier chat matches. Sessions can search inside chats." : "No earlier conversations."}</p>}
           {earlier.map((s) => (
             <button key={s.id} type="button" className={`ck-conv ${sel.kind === "session" && sel.id === s.id ? "ck-conv-on" : ""}`} aria-current={sel.kind === "session" && sel.id === s.id ? "true" : undefined} onClick={() => setSel({ kind: "session", id: s.id })}>
               <span className="sh-dot sh-idle" aria-hidden="true" />
@@ -376,33 +361,43 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
             </button>
           ))}
         </div>
+    </div>
+  );
+
+  return (
+    <div ref={box} className={`cockpit ${inspector ? "" : "cockpit-no-insp"}`} style={{ "--ck-insp": `${insp}px`, "--ck-proj": `${projWidth}px` } as React.CSSProperties}>
+      <div className="ck-resizer ck-resizer-proj" aria-label="Resize the project list" style={{ left: projWidth - 3 }} {...projHandle} />
+      <div className="ck-projects">
+        <ProjectTree
+          projects={projects}
+          groups={groups}
+          tasks={tasks}
+          sessions={data?.sessions ?? []}
+          active={{ project, task: openTask, session: openSession }}
+          onProject={(name) => onChat(name, { fresh: true })}
+          onChat={onChat}
+          onAdd={() => onAdd("add")}
+          onRefresh={refresh}
+        />
         <div className="ck-list-foot">
-          {five && (
-            <div className="ck-usage">
-              <div className="ck-usage-row sh-s"><span className="sh-t2">Claude · {five.window}</span><span className="sh-t3">{limitLabel(five)}</span></div>
-              <span className="orbit-track"><i style={{ width: `${Math.max(0, Math.min(100, five.used_percent))}%` }} /></span>
-              <div className="sh-s sh-t3">{five.resets_at ? `Resets ${clock(five.resets_at)}` : five.estimate ? "Estimate" : ""}{week ? ` · week ${limitLabel(week)}` : ""}</div>
-            </div>
-          )}
           <button type="button" className="sh-link" onClick={() => onAdd("roots")}>Where Jharoka looks for projects</button>
         </div>
-      </aside>
-
+      </div>
       <main className="ck-thread" aria-label={title || "Conversation"}>
         <header className="ck-head">
           <h2 className="ck-title" title={title}>{title}</h2>
           {task && <span className={`ck-state ck-state-${taskTone(task.status)} sh-s`}><span className={`sh-dot sh-${taskTone(task.status)}`} aria-hidden="true" />{STATUS_TEXT[task.status]}</span>}
-          {sel.kind === "session" && runningElsewhere && liveSession && <span className="ck-state ck-state-work sh-s"><span className="sh-dot sh-work" aria-hidden="true" />{liveSession.state === "needs_you" ? "Waiting for you" : liveSession.state === "working" ? "Working" : "Agents working"} in {where(liveSession.entrypoint)} · live view</span>}
+          {sel.kind === "session" && runningElsewhere && liveSession && <span className="ck-state ck-state-live ck-state-work sh-s"><span className="sh-dot sh-work" aria-hidden="true" />{liveSession.state === "needs_you" ? "Waiting for you" : liveSession.state === "working" ? "Working" : "Agents working"} in <EditorIcon name={where(liveSession.entrypoint)} size={12} />{where(liveSession.entrypoint)} · live view</span>}
           {row && !runningElsewhere && <span className="ck-state sh-s sh-t3">Read only{resumable ? " · reply to continue it" : ""}</span>}
           <span className="sh-grow" />
-          {sel.kind === "task" && task && task.agent !== "copilot" && (
+          {sel.kind === "task" && task && task.agent === "claude" && (
             <PhoneChip remote={!!task.session_id && remote.has(task.session_id)} inApp canMove={task.status === "idle" && !!task.session_id} busy={phoneBusy} onMove={() => { setPhoneBusy(true); setError(""); taskDismiss(task.id).then(() => sessionToPhone(task.session_id as string)).then(() => setSel({ kind: "new" })).then(onChange).catch((e) => setError(String(e))).finally(() => setPhoneBusy(false)); }} />
           )}
           {sel.kind === "session" && row && row.provider === "claude" && (
             <PhoneChip remote={remote.has(row.id)} inApp={false} canMove={!runningElsewhere && !row.saved && row.entrypoint !== "visual-studio"} busy={phoneBusy} onMove={() => { setPhoneBusy(true); setError(""); sessionToPhone(row.id).catch((e) => setError(String(e))).finally(() => setPhoneBusy(false)); }} />
           )}
-          {task && <span className="sh-s ck-meta ck-meta-bright">{task.agent === "copilot" ? `Copilot · ${copilotRowModel ?? "model shown after the first reply"}` : modelName(task.model)}{task.context_pct != null && <ContextBadge pct={task.context_pct} />}{task.compacted && task.context_pct == null && <span className="sh-t2">Compacted · size shows after your next message</span>}{(task.status === "working" || task.status === "waiting") && <span>{duration(Date.now() - Date.parse(task.started))}</span>}</span>}
-          {sel.kind === "session" && sessionProvider && <span className="sh-s sh-t3 ck-meta">{providerName(sessionProvider)}{(row?.model ?? liveSession?.model) ? ` · ${modelName(row?.model ?? liveSession?.model ?? "")}` : ""}</span>}
+          {task && <span className="sh-s ck-meta ck-meta-bright">{task.agent === "copilot" ? `Copilot · ${copilotRowModel ?? "model shown after the first reply"}` : task.agent === "codex" ? `Codex · ${task.model || "model shown after the first reply"}` : modelName(task.model)}{task.context_pct != null && <ContextBadge pct={task.context_pct} />}{task.compacted && task.context_pct == null && <span className="sh-t2">Compacted · size shows after your next message</span>}{(task.status === "working" || task.status === "waiting") && <span>{duration(Date.now() - Date.parse(task.started))}</span>}</span>}
+          {sel.kind === "session" && sessionProvider && <span className="sh-s sh-t3 ck-meta"><AgentIcon provider={sessionProvider} size={12} /> {providerName(sessionProvider)}{(row?.model ?? liveSession?.model) ? ` · ${modelName(row?.model ?? liveSession?.model ?? "")}` : ""}</span>}
           {sel.kind === "session" && sessionProvider && liveSession?.context_pct != null && <span className="sh-s ck-meta ck-meta-bright"><ContextBadge pct={liveSession.context_pct} /></span>}
           {task && !live && <button type="button" className="sh-btn sh-ghost" title="Closes this live chat window. The conversation is kept: find it under Earlier and continue it any time." onClick={() => run(taskDismiss(task.id).then(() => setSel({ kind: "new" })))}>Close chat</button>}
           <button type="button" className={`sh-icon-btn ck-insp-toggle ${inspector ? "ck-insp-toggle-on" : ""}`} onClick={toggleInspector} aria-pressed={inspector} aria-label={inspector ? "Hide inspector" : "Show inspector"} title={inspector ? "Hide inspector" : "Show inspector"}>
@@ -413,34 +408,28 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
         {sel.kind === "new" && (
           <div className="ck-feed ck-new">
             <div className="ck-new-inner">
-              <div className="ck-new-orb" aria-hidden="true" />
-              <h2 className="ck-new-title">What should Claude do?</h2>
-              <p className="sh-t2">Claude works in the project's own folder. Edits inside it happen on their own; commands and anything outside wait for your OK here.</p>
+              <div className="ck-new-mark" aria-hidden="true"><Logo size={56} bare /></div>
+              <h2 className="ck-new-title"><AgentIcon provider={newAgent} size={17} /> What should {providerName(newAgent)} do?</h2>
+              <p className="sh-t2">{newAgent === "codex" ? "Codex works in the project's own folder, read-only. It asks here before it writes, uses the network or runs anything that needs more." : `${providerName(newAgent)} works in the project's own folder. Edits inside it happen on their own; commands and anything outside wait for your OK here.`}</p>
               <div className="ck-new-row">
                 <label className="ck-new-field">
                   <span className="sh-cap">Project</span>
-                  <select className="sh-input" value={newProject} onChange={(e) => setNewProject(e.target.value)}>
-                    {projects.length === 0 && <option value="">No projects yet</option>}
-                    {projects.map((p) => <option key={p.name} value={p.name}>{p.name}</option>)}
-                  </select>
+                  <SearchSelect className="sh-input" label="Project" value={newProject} onChange={setNewProject} options={projectOptions} />
                 </label>
-                {copilotReady && (
+                {(copilotReady || codexReady) && (
                   <label className="ck-new-field">
                     <span className="sh-cap">Agent</span>
-                    <select className="sh-input" value={newAgent} onChange={(e) => { setNewAgent(e.target.value === "copilot" ? "copilot" : "claude"); setNewEffort(""); }}>
-                      <option value="claude">Claude Code</option>
-                      <option value="copilot">GitHub Copilot (preview)</option>
-                    </select>
+                    <SearchSelect className="sh-input" label="Agent" value={newAgent} onChange={(v) => { setNewAgent(v as TaskAgent); setNewEffort(""); }} options={[{ value: "claude", label: "Claude Code", icon: <AgentIcon provider="claude" /> }, ...(codexReady ? [{ value: "codex", label: "Codex (preview)", icon: <AgentIcon provider="codex" /> }] : []), ...(copilotReady ? [{ value: "copilot", label: "GitHub Copilot (preview)", icon: <AgentIcon provider="copilot" /> }] : [])]} />
                   </label>
                 )}
-                {newAgent === "copilot" && <label className="ck-new-field">
+                {newAgent === "copilot" && <div className="ck-new-field">
                   <span className="sh-cap">Copilot model</span>
                   <CopilotModelSelect value={copilotModel} seen={copilotSeen} effort={newEffort} onEffort={setNewEffort} onPick={(m) => { setCopilotModel(m); localStorage.setItem("agentpulse.copilotModel", m); }} />
-                </label>}
-                {newAgent === "claude" && <label className="ck-new-field">
+                </div>}
+                {newAgent === "claude" && <div className="ck-new-field">
                   <span className="sh-cap">Model and effort</span>
                   <ModelSelect model="" picked={newModel} allowDefault effort={newEffort} pickedEffort={newEffort} onPick={setNewModel} onEffort={setNewEffort} />
-                </label>}
+                </div>}
                 <div className="ck-new-field ck-new-check">
                   <label>
                     <input type="checkbox" checked={newIsolate} onChange={(e) => setNewIsolate(e.target.checked)} />
@@ -454,7 +443,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
                   <div className="ck-new-field ck-new-check">
                     <label>
                       <input type="checkbox" checked={newLean} onChange={(e) => setNewLean(e.target.checked)} />
-                      <span>Lean start (fewer tokens, no MCP tools or skills)</span>
+                      <span>Lean start (no MCP tools or skills)</span>
                     </label>
                     <InfoTip label="About the lean start">
                       Starts the chat without MCP tools (such as Canva or Adobe), skills and slash commands. The chat then begins with about half as much text to read (in one test 41K tokens down to 20K), and that is read again on every message, so each message costs less. Leave it off when you need those tools.
@@ -466,7 +455,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
           </div>
         )}
         {task && <TaskThread t={task} onChange={onChange} onError={setError} />}
-        {sel.kind === "session" && liveSession && liveSession.agents.length > 0 && !openAgent && (runningElsewhere || liveSession.agents.some((a) => a.running)) && <RunningAgents agents={liveSession.agents.slice(0, 6)} onOpen={setOpenAgent} />}
+        {sel.kind === "session" && liveSession && liveSession.agents.length > 0 && !openAgent && (runningElsewhere || liveSession.agents.some((a) => a.running)) && <RunningAgents agents={liveSession.agents} onOpen={setOpenAgent} />}
         {sel.kind === "session" && openAgent && (
           <div className="ck-agent-bar">
             <button type="button" className="sh-btn sh-ghost" onClick={() => setOpenAgent(null)}>← Back to the conversation</button>
@@ -484,7 +473,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
 
         <div className="ck-compose-wrap">
           {sel.kind === "new" && (
-            <Composer key={`new-${project}`} imageKey={`new:${project}`} label="The task" placeholder={newProject ? `Ask Claude in ${newProject} to …` : "Add a project first"} canSend={!!newProject} working={false} commands={commands} voice={voice} sendLabel="Start" autoFocus onError={setError}
+            <Composer key={`new-${project}`} imageKey={`new:${project}`} label="The task" placeholder={newProject ? `Ask ${providerName(newAgent)} in ${newProject} to …` : "Add a project first"} canSend={!!newProject} working={false} commands={commands} voice={voice} sendLabel="Start" autoFocus onError={setError}
               onSend={(text, images) => startTask(newProject, text, null, images)} />
           )}
           {task && <ContextWarning used={task.context_tokens} busy={!(task.status === "idle" || ((task.status === "error" || task.status === "stopped") && !!task.session_id))} hint={live ? "Available when Claude has finished" : undefined} onCompact={() => (task.status === "idle" ? run(taskSend(task.id, "/compact", []).then(onChange)) : run(startTask(task.project, "/compact", task.session_id, [])))} />}
@@ -495,13 +484,13 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
           {row && resumable && row.provider === "claude" && !runningElsewhere && <SessionStrip model={row.model} picked={modelPick} context={liveSession?.context_pct ?? null} contextTokens={null} mode="default" applies="next" pickedEffort={effortPick} onPick={pickModel} onEffort={setEffortPick} onPlugins={() => setPluginsOpen(true)} />}
           {task && (
             <Composer key={task.id} imageKey={task.id} label="Your next message" voice={voice} commands={commands} onError={setError}
-              placeholder={task.status === "idle" ? "Reply, or give the next step" : task.status === "waiting" ? `${task.agent === "copilot" ? "Copilot" : "Claude"} is waiting for your answer above` : live ? `${task.agent === "copilot" ? "Copilot" : "Claude"} is working. Enter steers it now, Ctrl+Enter queues the message for later.` : task.session_id ? "Continue this conversation" : "This task can't be continued"}
+              placeholder={task.status === "idle" ? "Reply, or give the next step" : task.status === "waiting" ? `${providerName(task.agent)} is waiting for your answer above` : live ? `${providerName(task.agent)} is working. ${task.agent === "claude" ? "Enter steers it now, Ctrl+Enter queues the message for later." : "Ctrl+Enter queues a message for later."}` : task.session_id ? "Continue this conversation" : "This task can't be continued"}
               canSend={task.status === "idle" || ((task.status === "error" || task.status === "stopped") && !!task.session_id)}
               working={!!live}
               queued={task.queued}
               onQueue={(text, images) => taskQueue(task.id, text, images).then(onChange)}
               onSteer={task.status === "working" && task.agent === "claude" ? (text, images) => taskSteer(task.id, text, images).then(onChange) : undefined}
-              onInterrupt={live && task.agent === "claude" ? () => run(taskInterrupt(task.id)) : undefined}
+              onInterrupt={live && task.agent !== "copilot" ? () => run(taskInterrupt(task.id)) : undefined}
               onUnqueue={(i) => run(taskUnqueue(task.id, i))}
               onStop={() => run(taskStop(task.id))}
               onReadAloud={task.items.some((i) => i.kind === "agent") ? () => run(taskReadAloud(task.id)) : undefined}
@@ -524,7 +513,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
           {sel.kind === "session" && runningElsewhere && liveSession?.state === "needs_you" && sessionProvider !== "claude" && <p className="ck-readonly sh-s sh-t3">{providerName(sessionProvider ?? liveSession.provider)} is waiting for your answer in its original app.</p>}
           {sel.kind === "session" && runningElsewhere && liveSession && <p className="ck-readonly sh-s sh-t3">This conversation is running in {where(liveSession.entrypoint)} right now, so Jharoka shows it live and can't send to it. {sessionProvider === "claude" ? "You can continue it here once it finishes." : "Use its original app to reply; the editor buttons open the project, not necessarily this chat."}</p>}
           {row && !runningElsewhere && (resumable
-            ? <Composer key={row.id} imageKey={`row:${row.id}`} label="Continue this conversation" placeholder={`Continue this conversation with ${row.provider === "copilot" ? "Copilot" : "Claude"}`} canSend working={false} commands={commands} voice={voice} sendLabel="Continue" onError={setError}
+            ? <Composer key={row.id} imageKey={`row:${row.id}`} label="Continue this conversation" placeholder={`Continue this conversation with ${providerName(row.provider)}`} canSend working={false} commands={commands} voice={voice} sendLabel="Continue" onError={setError}
                 onSend={(text, images) => startTask(project, text, row.id, images)} />
             : <p className="ck-readonly sh-s sh-t3">{row.saved ? "Only a saved copy of this conversation is left, so it can't be continued." : `${providerName(row.provider)} conversations are read-only here. Use the original app to reply; the editor buttons open the project, not necessarily this chat.`}</p>)}
         </div>
@@ -533,7 +522,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
       {inspector && (
         <>
           <div className="ck-resizer" role="separator" aria-orientation="vertical" aria-label="Resize the inspector" aria-valuenow={insp} aria-valuemin={MIN_INSPECTOR} aria-valuemax={maxInspector} tabIndex={0} onPointerDown={dragInspector} onKeyDown={nudgeInspector} onDoubleClick={() => setWide((w) => !w)} style={{ right: insp - 3 }} />
-          <Inspector project={project} task={task} row={row} live={liveSession} wide={wide} picked={liveTask ? "" : modelPick} canSwitchNow={liveTask} onPickModel={pickModel} onWide={() => setWide((w) => !w)} onClose={toggleInspector} />
+          <Inspector chats={chats} project={project} task={task} row={row} live={liveSession} wide={wide} picked={liveTask ? "" : modelPick} canSwitchNow={liveTask} onPickModel={pickModel} onWide={() => setWide((w) => !w)} onClose={toggleInspector} />
         </>
       )}
       {pluginsOpen && <PluginsModal onClose={() => setPluginsOpen(false)} />}

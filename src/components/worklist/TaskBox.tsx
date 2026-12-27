@@ -1,25 +1,20 @@
-import { useEffect, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent, type KeyboardEvent } from "react";
 import { agentClis, taskStartWithFiles, type AgentTask } from "../../api";
 import { useSharedDraft } from "../../features/draft";
 import type { ProjectInfo } from "../../features/projects";
 import { useStored } from "../../features/useStored";
 import { useWaitingFiles } from "../../features/useWaitingFiles";
 import { MicButton, type VoiceInfo } from "../../features/voice";
-import { ChevronIcon, ClipIcon, PlusIcon } from "../Icons";
+import { ClipIcon, PlusIcon } from "../Icons";
+import { SearchSelect } from "../SearchSelect";
+import { AgentModel } from "../AgentModel";
+import { useProjectOptions } from "../../features/projectOptions";
 import { VoicePics } from "../VoicePics";
 import { VoiceStatus } from "../VoiceStatus";
+import { AgentIcon, providerName } from "../Agents";
 
 type Agent = AgentTask["agent"];
 type Props = { projects: ProjectInfo[]; voice: VoiceInfo; onStarted: (taskId: string) => void; onAdd: () => void };
-
-function Select({ label, value, onChange, children }: { label: string; value: string; onChange: (value: string) => void; children: ReactNode }) {
-  return (
-    <span className="wl-select">
-      <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}>{children}</select>
-      <ChevronIcon size={12} />
-    </span>
-  );
-}
 
 export function TaskBox({ projects, voice, onStarted, onAdd }: Props) {
   const [text, setText] = useSharedDraft();
@@ -29,10 +24,14 @@ export function TaskBox({ projects, voice, onStarted, onAdd }: Props) {
   const [filesOpen, setFilesOpen] = useState(false);
   const [project, setProject] = useStored("agentpulse.homeProject", "");
   const [agent, setAgent] = useState<Agent>("claude");
-  const [hasCopilot, setHasCopilot] = useState(false);
+  const [others, setOthers] = useState<Agent[]>([]);
+  const [claudeModel, setClaudeModel] = useState("");
+  const [copilotModel, setCopilotModel] = useStored("agentpulse.copilotModel", "fusion");
+  const [effort, setEffort] = useState("");
   const known = projects.some((p) => p.name === project);
+  const options = useProjectOptions(projects.map((p) => p.name));
 
-  useEffect(() => { agentClis().then((all) => setHasCopilot(all.some((c) => c.id === "copilot" && c.installed))).catch(() => {}); }, []);
+  useEffect(() => { agentClis().then((all) => setOthers(all.filter((c) => c.installed && c.id !== "claude").map((c) => c.id))).catch(() => {}); }, []);
   // Settles on one project: following the latest activity would swap the target while you type.
   useEffect(() => {
     if (known || projects.length === 0) return;
@@ -44,8 +43,8 @@ export function TaskBox({ projects, voice, onStarted, onAdd }: Props) {
     if (!ready) return;
     setBusy(true);
     setError("");
-    const model = agent === "copilot" ? localStorage.getItem("agentpulse.copilotModel") || "fusion" : null;
-    taskStartWithFiles(project, text.trim(), model, agent)
+    const model = agent === "copilot" ? copilotModel : agent === "claude" ? claudeModel || null : null;
+    taskStartWithFiles(project, text.trim(), model, agent, agent === "codex" ? null : effort || null)
       .then((id) => { setText(""); setPics([]); setFilesOpen(false); onStarted(id); })
       .catch((e) => setError(String(e)))
       .finally(() => setBusy(false));
@@ -63,14 +62,10 @@ export function TaskBox({ projects, voice, onStarted, onAdd }: Props) {
         {projects.length === 0 ? (
           <button type="button" className="sh-btn" onClick={onAdd}><PlusIcon size={13} />Add a project</button>
         ) : (
-          <Select label="Project" value={known ? project : ""} onChange={setProject}>
-            {[...projects].sort((a, b) => a.name.localeCompare(b.name)).map((p) => <option key={p.name}>{p.name}</option>)}
-          </Select>
+          <SearchSelect className="wl-select" label="Project" value={known ? project : ""} onChange={setProject} options={options} />
         )}
-        <Select label="Agent" value={agent} onChange={(v) => setAgent(v as Agent)}>
-          <option value="claude">Claude</option>
-          {hasCopilot && <option value="copilot">Copilot</option>}
-        </Select>
+        <SearchSelect className="wl-select" label="Agent" value={agent} onChange={(v) => { setAgent(v as Agent); setEffort(""); }} options={(["claude", ...others] as Agent[]).map((id) => ({ value: id, label: providerName(id), icon: <AgentIcon provider={id} /> }))} />
+        <AgentModel agent={agent} claude={claudeModel} onClaude={setClaudeModel} copilot={copilotModel} onCopilot={setCopilotModel} effort={effort} onEffort={setEffort} />
         <span className="sh-grow" />
         <button type="button" className="sh-icon-btn wl-attach" aria-label="Attach files" title="Attach files" aria-expanded={filesOpen || pics.length > 0} onClick={() => setFilesOpen((open) => !open)}><ClipIcon size={16} /></button>
         <MicButton voice={voice} onError={setError} size={16} />

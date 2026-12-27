@@ -7,13 +7,19 @@ import type { Item, Section } from "../../features/worklist";
 import { money } from "../../format";
 import { providerName } from "../Agents";
 import { useChanges } from "../cockpit/Inspector";
-import { answerOf, noPick, Prose, QuestionBody } from "../cockpit/Thread";
+import { answerOf, noPick, Prose, QuestionBody, SessionThread } from "../cockpit/Thread";
 import { Diff } from "../Diff";
-import { AlertIcon } from "../Icons";
+import { AlertIcon, ChevronIcon, MessageIcon, ExternalIcon } from "../Icons";
+import { AgentIcon } from "../Agents";
 
 type Props = {
   item: Item;
   section: Section;
+  position: string;
+  onPrev?: () => void;
+  wide: boolean;
+  onWide: () => void;
+  onNext?: () => void;
   onChat: (item: Item) => void;
   onReviewed: (key: string) => void;
   onChange: () => void;
@@ -148,7 +154,7 @@ function Steps({ task }: { task: AgentTask }) {
   );
 }
 
-export function DecisionPanel({ item, section, onChat, onReviewed, onChange }: Props) {
+export function DecisionPanel({ item, section, position, onPrev, onNext, wide, onWide, onChat, onReviewed, onChange }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const said = useSaid(item);
@@ -157,6 +163,7 @@ export function DecisionPanel({ item, section, onChat, onReviewed, onChange }: P
   const ask = askOf(source);
   const task = source.kind === "task" ? source.task : null;
   const reviewing = section === "review";
+  const thread = !task && !reviewing && !ask ? item.session : null;
 
   const run: Run = (work) => {
     setBusy(true);
@@ -164,7 +171,7 @@ export function DecisionPanel({ item, section, onChat, onReviewed, onChange }: P
     work.then(onChange).catch((e) => setError(String(e))).finally(() => setBusy(false));
   };
   const chatButton = (primary: boolean) => (
-    <button type="button" className={`sh-btn ${primary ? "sh-pri" : ""}`} onClick={() => onChat(item)}>Open chat</button>
+    <button type="button" className={`sh-btn ${primary ? "sh-pri" : ""}`} onClick={() => onChat(item)}><MessageIcon size={14} />Open chat</button>
   );
   const steps = task && <Steps task={task} />;
   const markReviewed = () => {
@@ -174,18 +181,28 @@ export function DecisionPanel({ item, section, onChat, onReviewed, onChange }: P
 
   return (
     <aside className="wl-panel" aria-label={`Selected: ${item.title}`}>
+      <div className="wl-panel-bar">
+        <b>{section === "need" ? "Request" : section === "review" ? "Review" : "Chat"}</b>
+        <span>{position}</span>
+        <button type="button" className="ide-tool wl-prev" aria-label="Previous item" title="Previous item" disabled={!onPrev} onClick={onPrev}><ChevronIcon size={13} /></button>
+        <button type="button" className="ide-tool wl-next" aria-label="Next item" title="Next item" disabled={!onNext} onClick={onNext}><ChevronIcon size={13} /></button>
+        <button type="button" className="ide-tool" aria-pressed={wide} aria-label={wide ? "Make this panel narrower" : "Expand this panel"} title={wide ? "Narrower" : "Expand"} onClick={onWide}>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d={wide ? "M10 4v6H4M14 20v-6h6M10 10L4 4M14 14l6 6" : "M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"} /></svg>
+        </button>
+      </div>
       <header className="wl-panel-head">
         <h2>{item.title}</h2>
-        <p>{item.project}, {agent}{item.cost !== null && `, ${money(item.cost)} so far`}</p>
+        <p>{item.project}, <AgentIcon provider={item.provider} size={12} /> {agent}{item.cost !== null && `, ${money(item.cost)} so far`}</p>
       </header>
       <div className="wl-panel-body">
         {source.kind === "session" && source.session.message && <p className="wl-wait">{source.session.message}</p>}
         {task?.error && <p className="sh-error">{task.error}</p>}
-        {said && <div className="wl-said"><Prose text={said} /></div>}
+        {!thread && said && <div className="wl-said"><Prose text={said} /></div>}
         {reviewing && <ChangedFiles item={item} />}
         {!reviewing && !ask && steps}
         {item.big && <p className="wl-dim">This chat is nearly full, so every turn costs more. A new chat costs less.</p>}
       </div>
+      {thread && <div className="wl-thread"><SessionThread key={thread} id={thread} provider={item.provider} running={section !== "earlier"} /></div>}
       {error && <p className="sh-error wl-panel-error" role="alert">{error}</p>}
       {ask ? (
         <AskView key={ask.id} ask={ask} agent={agent} busy={busy} run={run} openChat={chatButton(false)}>{steps}</AskView>
@@ -198,7 +215,7 @@ export function DecisionPanel({ item, section, onChat, onReviewed, onChange }: P
         </Foot>
       ) : section === "need" && source.kind === "session" ? (
         <Foot note={`This chat runs outside Jharoka, so ${agent} takes the answer in its own window.`}>
-          <button type="button" className="sh-btn sh-pri" disabled={busy} onClick={() => run(focusSession(source.session.id))}>Go to its window</button>
+          <button type="button" className="sh-btn sh-pri" disabled={busy} onClick={() => run(focusSession(source.session.id))}><ExternalIcon />Go to its window</button>
           {chatButton(false)}
         </Foot>
       ) : (
