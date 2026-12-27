@@ -1256,13 +1256,21 @@ pub fn plugin_cli(action: &str, id: &str) -> Result<String, String> {
 }
 
 pub fn claude_oneshot(model: &str, system: &str, input: &str, timeout: std::time::Duration) -> Result<String, String> {
+    claude_ask(model, system, input, "", timeout)
+}
+
+pub fn claude_research(system: &str, input: &str) -> Result<String, String> {
+    claude_ask("sonnet", system, input, "WebSearch", std::time::Duration::from_secs(180))
+}
+
+fn claude_ask(model: &str, system: &str, input: &str, tools: &str, timeout: std::time::Duration) -> Result<String, String> {
     let mut cmd = command(&claude_exe()?);
     cmd.args([
         "-p",
         "--model",
         model,
         "--tools",
-        "",
+        tools,
         "--no-session-persistence",
         "--output-format",
         "json",
@@ -1276,6 +1284,9 @@ pub fn claude_oneshot(model: &str, system: &str, input: &str, timeout: std::time
         system,
     ])
     .current_dir(std::env::temp_dir());
+    if !tools.is_empty() {
+        cmd.args(["--allowedTools", tools]);
+    }
     let output = exec_with_input(cmd, input, timeout).map(|f| f.stdout).map_err(|e| if e.contains("in time") { "Claude didn't answer in time.".to_string() } else { format!("Couldn't start Claude Code: {e}") })?;
     let value: serde_json::Value = serde_json::from_str(&output).map_err(|_| "Claude's answer couldn't be read.".to_string())?;
     if value["is_error"] == true {
@@ -1670,7 +1681,7 @@ pub fn task_args(resume: Option<(&str, bool)>, model: Option<&str>, effort: Opti
 }
 
 /// `extra` are more project folders the same chat may read and change (each edit there still asks).
-pub fn spawn_claude_task(dir: &Path, resume: Option<(&str, bool)>, model: Option<&str>, effort: Option<&str>, lean: bool, extra: &[PathBuf], preamble: Option<&Path>, plugin: Option<&Path>) -> Result<Child, String> {
+pub fn spawn_claude_task(dir: &Path, resume: Option<(&str, bool)>, model: Option<&str>, effort: Option<&str>, lean: bool, extra: &[PathBuf], preamble: Option<&Path>, plugins: &[PathBuf]) -> Result<Child, String> {
     if !dir.is_dir() {
         return Err("This project's folder no longer exists.".into());
     }
@@ -1680,7 +1691,7 @@ pub fn spawn_claude_task(dir: &Path, resume: Option<(&str, bool)>, model: Option
     if let Some(file) = preamble {
         cmd.arg("--append-system-prompt-file").arg(file);
     }
-    if let Some(dir) = plugin {
+    for dir in plugins {
         cmd.arg("--plugin-dir").arg(dir);
     }
     cmd.env("JHAROKA_TASK", "1");

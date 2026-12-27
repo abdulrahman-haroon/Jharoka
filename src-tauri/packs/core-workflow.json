@@ -7,10 +7,5 @@
   "kind": ["workflow"],
   "providers": ["claude", "codex", "copilot"],
   "permissions": { "fs": "none", "network": [], "env": [], "shell": false },
-  "preamble": "# How to work here\nMatch the effort to the size of the task.\nChange only what the task needs and follow the patterns already in the code.\nSay plainly what you did not verify.\nA line in square brackets starting with \"workflow:\" at the end of a message says how to handle that task.",
-  "stages": {
-    "s": "small task: make the change directly",
-    "m": "medium task: state a short plan, implement it, then test it",
-    "l": "large task: write a plan and wait for approval before editing; after approval implement, test and review your own diff"
-  }
+  "preamble": "# How to work here\nMatch the effort to the size of the task.\nChange only what the task needs and follow the patterns already in the code.\nSay plainly what you did not verify.\nA line in square brackets starting with \"workflow:\" at the end of a message says how to handle that task."
 }

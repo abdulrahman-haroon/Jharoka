@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { sessionToPhone, agentClis, taskInterrupt, taskQueue, taskSteer, taskUnqueue, getSettings, projectBranch, saveSettings, sessionHistory, taskDismiss, taskReadAloud, taskSend, taskSetModel, taskStart, type TaskAgent, taskStop, workspaceForgetFolder, type Agent, type AgentCli, type AgentTask, type Dashboard, type Project, type Session, type SessionRow } from "../api";
+import { sessionToPhone, agentClis, taskInterrupt, taskQueue, taskSteer, taskUnqueue, getSettings, projectBranch, saveSettings, sessionHistory, taskDismiss, taskReadAloud, taskSend, taskSetModel, taskStart, type TaskAgent, taskStop, workspaceForgetFolder, type Agent, type AgentCli, type AgentTask, type Dashboard, type Project, type Session, type SessionRow  } from "../api";
 import { AgentIcon, AgentName, providerName } from "../components/Agents";
 import { ChevronIcon, RefreshIcon, SearchIcon, EditorIcon } from "../components/Icons";
 import { ProjectTree } from "../components/ide/ProjectTree";
@@ -11,6 +11,7 @@ import { CopilotModelSelect } from "../components/cockpit/CopilotModelSelect";
 import { ModelSelect } from "../components/cockpit/ModelSelect";
 import { PluginsModal } from "../components/PluginsModal";
 import { Composer } from "../components/cockpit/Composer";
+import { useStudioAsk } from "../components/studio/useStudioAsk";
 import { Inspector } from "../components/cockpit/Inspector";
 import { ContextWarning, CONTEXT_WINDOW_TOKENS } from "../components/cockpit/ContextWarning";
 import { SessionStrip } from "../components/cockpit/SessionStrip";
@@ -272,18 +273,21 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
     try { localStorage.setItem(INSPECTOR_KEY, next ? "open" : "closed"); } catch { return; }
   };
   const commands = task?.commands.length ? task.commands : own.find((t) => t.commands.length)?.commands ?? tasks.find((t) => t.commands.length)?.commands ?? [];
-  const startTask = (name: string, text: string, resume: string | null, images: Parameters<typeof taskStart>[3]) => {
+  const studio = useStudioAsk();
+  const startTask = (name: string, text: string, resume: string | null, images: Parameters<typeof taskStart>[3], tools: string[] | null = null) => {
     const fresh = sel.kind === "new";
     const agent: TaskAgent = resume ? row?.provider ?? task?.agent ?? "claude" : fresh ? newAgent : "claude";
     const chosen = fresh ? (agent === "copilot" ? copilotModel.trim() : agent === "codex" ? codexModel : newModel) : modelPick;
     const effort = fresh ? newEffort : effortPick;
-    return taskStart(name, text, resume, images, chosen || null, effort || null, fresh && newIsolate && !resume, fresh && newLean && !resume && agent === "claude", agent).then((id) => {
+    return taskStart(name, text, resume, images, chosen || null, effort || null, fresh && newIsolate && !resume, fresh && newLean && !resume && agent === "claude", agent, tools).then((id) => {
       onChange();
       if (!sameProject(name, project)) onChat(name, { task: id });
       else setSel({ kind: "task", id });
       return id;
     });
   };
+  const startNew = (text: string, images: Parameters<typeof taskStart>[3]) =>
+    newAgent !== "claude" || newLean ? startTask(newProject, text, null, images) : studio.ask(text, (tools) => startTask(newProject, text, null, images, tools));
   const liveTask = !!task && (task.status === "working" || task.status === "waiting" || task.status === "idle");
   const pickModel = (id: string) => {
     if (!id) return;
@@ -459,9 +463,10 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
         {error && <p className="sh-error ck-err" role="alert">{error}<button type="button" className="sh-link" onClick={() => setError("")}>Dismiss</button></p>}
 
         <div className="ck-compose-wrap">
+          {sel.kind === "new" && studio.card}
           {sel.kind === "new" && (
             <Composer key={`new-${project}`} imageKey={`new:${project}`} label="The task" placeholder={newProject ? `Ask ${providerName(newAgent)} in ${newProject} to …` : "Add a project first"} canSend={!!newProject} working={false} commands={commands} voice={voice} sendLabel="Start" autoFocus onError={setError}
-              onSend={(text, images) => startTask(newProject, text, null, images)} />
+              onSend={startNew} />
           )}
           {task && <ContextWarning used={task.context_tokens} pct={task.context_pct} busy={!(task.status === "idle" || ((task.status === "error" || task.status === "stopped") && !!task.session_id))} hint={live ? "Available when Claude has finished" : undefined} onCompact={() => (task.status === "idle" ? run(taskSend(task.id, "/compact", []).then(onChange)) : run(startTask(task.project, "/compact", task.session_id, [])))} />}
           {row && resumable && row.provider === "claude" && !runningElsewhere && liveSession?.context_pct != null && <ContextWarning used={Math.round((liveSession.context_pct / 100) * CONTEXT_WINDOW_TOKENS)} busy={false} onCompact={() => run(startTask(project, "/compact", row.id, []))} />}

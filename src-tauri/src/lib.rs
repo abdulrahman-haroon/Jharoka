@@ -1420,16 +1420,19 @@ pub(crate) fn open_answer(app: &AppHandle, needs_speech: bool) {
 /// Starts a Claude Code task in a project's folder. The UI sends the project name and the task;
 /// the folder comes from our log index, never from the UI.
 #[tauri::command]
-async fn task_start(app: AppHandle, project: String, prompt: String, resume: Option<String>, model: Option<String>, effort: Option<String>, images: Vec<images::Attachment>, isolate: Option<bool>, lean: Option<bool>, agent: Option<String>) -> Result<String, String> {
+async fn task_start(app: AppHandle, project: String, prompt: String, resume: Option<String>, model: Option<String>, effort: Option<String>, images: Vec<images::Attachment>, isolate: Option<bool>, lean: Option<bool>, agent: Option<String>, tools: Option<Vec<String>>) -> Result<String, String> {
     let handle = app.clone();
     blocking(app, move |s| {
         let (model, effort) = (model.as_deref().filter(|m| !m.is_empty()), effort.as_deref().filter(|e| !e.is_empty()));
         let (pictures, files) = images::prepare(images)?;
         let prompt = format!("{prompt}{files}");
-        let options = assistant::NewChat { isolate: isolate == Some(true), lean: lean == Some(true), agent: assistant::Agent::named(agent.as_deref()) };
+        let options = assistant::NewChat { isolate: isolate == Some(true), lean: lean == Some(true), agent: assistant::Agent::named(agent.as_deref()), tools };
+        if let Some(tools) = &options.tools {
+            packs::studio::check(tools)?;
+        }
         let other = options.agent != assistant::Agent::Claude;
-        if options.isolate || options.lean || other {
-            if resume.is_some() && (options.isolate || options.lean || !other) {
+        if options.isolate || options.lean || options.tools.is_some() || other {
+            if resume.is_some() && (options.isolate || options.lean || options.tools.is_some() || !other) {
                 return Err("An isolated copy or a lean start only works for a new chat.".into());
             }
             return assistant::start_new_task(&handle, s, &project, &prompt, resume.as_deref(), model, effort, options, &pictures);
@@ -1531,12 +1534,77 @@ async fn packs_checks(app: AppHandle, project: String, ids: Vec<String>) -> Resu
     .await
 }
 
+#[derive(serde::Serialize)]
+struct StudioView {
+    studio: packs::studio::Studio,
+    tools: Vec<packs::studio::Tool>,
+}
+
+#[derive(serde::Serialize)]
+struct StudioPlan {
+    size: &'static str,
+    studio: packs::studio::Studio,
+    needs: Vec<packs::studio::Need>,
+    chosen: Vec<packs::studio::Tool>,
+}
+
+#[tauri::command]
+async fn studio_view(app: AppHandle) -> Result<StudioView, String> {
+    blocking(app, |s| Ok(StudioView { studio: packs::studio::load(&packs_store(s)?), tools: packs::studio::catalog(&s.claude_dir) })).await
+}
+
+#[tauri::command]
+async fn studio_save(app: AppHandle, studio: packs::studio::Studio) -> Result<packs::studio::Studio, String> {
+    blocking(app, move |s| packs::studio::save(&packs_store(s)?, studio)).await
+}
+
+#[tauri::command]
+async fn studio_get(app: AppHandle, id: String) -> Result<(), String> {
+    blocking(app, move |s| {
+        if !plugins::available(&s.claude_dir).iter().any(|p| p.id == id && !p.installed) {
+            return Err("That tool is already on this computer, or isn't in your catalog.".into());
+        }
+        actions::plugin_cli("install", &id)?;
+        actions::plugin_cli("disable", &id).map(|_| ())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn studio_suggest(app: AppHandle, prompt: String) -> Result<Option<StudioPlan>, String> {
+    blocking(app, move |s| {
+        let on = s.settings.lock().map_err(|e| e.to_string())?.packs.auto;
+        let studio = packs::studio::load(&packs_store(s)?);
+        if !on || !studio.ask || packs::size(&prompt) == "small" || prompt.starts_with('/') {
+            return Ok(None);
+        }
+        let catalog = packs::studio::catalog(&s.claude_dir);
+        let chosen = studio.tools.iter().filter_map(|id| catalog.iter().find(|t| t.id == *id)).cloned().collect();
+        Ok(Some(StudioPlan { size: packs::size(&prompt), needs: packs::studio::suggest(&catalog, &prompt), studio, chosen }))
+    })
+    .await
+}
+
+#[tauri::command]
+async fn studio_research(app: AppHandle, prompt: String) -> Result<Vec<packs::studio::Idea>, String> {
+    blocking(app, move |s| {
+        let catalog = packs::studio::catalog(&s.claude_dir);
+        let names = catalog.iter().map(|t| t.name.as_str()).collect::<Vec<_>>().join(", ");
+        let input = format!("Task:\n{}\n\nCatalog names:\n{names}", prompt.chars().take(2000).collect::<String>());
+        packs::studio::ideas(&catalog, &actions::claude_research(packs::studio::RESEARCH_SYSTEM, &input)?)
+    })
+    .await
+}
+
 /// Starts a new chat with the files waiting on Home and the voice card.
 #[tauri::command]
-async fn task_start_with_files(app: AppHandle, project: String, prompt: String, model: Option<String>, agent: Option<String>, effort: Option<String>) -> Result<String, String> {
+async fn task_start_with_files(app: AppHandle, project: String, prompt: String, model: Option<String>, agent: Option<String>, effort: Option<String>, tools: Option<Vec<String>>) -> Result<String, String> {
     let handle = app.clone();
     blocking(app, move |s| {
-        let options = assistant::NewChat { isolate: false, lean: false, agent: assistant::Agent::named(agent.as_deref()) };
+        let options = assistant::NewChat { isolate: false, lean: false, agent: assistant::Agent::named(agent.as_deref()), tools };
+        if let Some(tools) = &options.tools {
+            packs::studio::check(tools)?;
+        }
         let model = model.as_deref().filter(|m| !m.is_empty());
         let effort = effort.as_deref().filter(|e| !e.is_empty());
         assistant::with_waiting_files(s, &prompt, |prompt, images| assistant::start_new_task(&handle, s, &project, prompt, None, model, effort, options, images))
@@ -2031,16 +2099,22 @@ fn shorten(cwd: &str, path: String) -> String {
 
 /// The playbook plus the user's answers as one prompt, for "Copy prompt".
 #[tauri::command]
-fn start_prompt(answers: starter::Answers) -> Result<String, String> {
-    Ok(starter::brief(&starter::clean(&answers)?))
+fn start_prompt(app: AppHandle, answers: starter::Answers) -> Result<String, String> {
+    Ok(with_rules(&app, starter::brief(&starter::clean(&answers)?)))
+}
+
+fn with_rules(app: &AppHandle, brief: String) -> String {
+    let state = app.state::<AppState>();
+    let lines = packs_store(&state).map(|store| packs::studio::load(&store).lines()).unwrap_or_default();
+    if lines.is_empty() { brief } else { format!("{brief}\n\n{lines}") }
 }
 
 /// Creates a new or empty folder, writes the brief into it and starts the chosen agent there.
 /// The agent gets only a fixed one-line instruction; every user-written word stays in the file.
 #[tauri::command]
-fn start_project(answers: starter::Answers, folder: String, agent: actions::StartAgent, model: Option<String>, effort: Option<String>) -> Result<String, String> {
+fn start_project(app: AppHandle, answers: starter::Answers, folder: String, agent: actions::StartAgent, model: Option<String>, effort: Option<String>) -> Result<String, String> {
     let options = actions::launch_options(agent, model.as_deref(), effort.as_deref())?;
-    let brief = starter::brief(&starter::clean(&answers)?);
+    let brief = with_rules(&app, starter::brief(&starter::clean(&answers)?));
     let dir = starter::project_dir(&folder)?;
     let exe = actions::agent_available(agent)?;
     let created = starter::prepare(&dir, &brief)?;
@@ -3048,6 +3122,11 @@ pub fn run() {
             dismiss_reply,
             task_start,
             task_start_with_files,
+            studio_view,
+            studio_save,
+            studio_get,
+            studio_suggest,
+            studio_research,
             packs_view,
             packs_checks,
             packs_choose,

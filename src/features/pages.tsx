@@ -7,6 +7,7 @@ export const PAGES = [
   { id: "home", group: "Main", label: "Home", icon: <PulseIcon size={16} />, subtitle: "Your projects and agents, live" },
   { id: "cockpit", group: "Main", label: "Workspace", icon: <TerminalIcon size={16} />, subtitle: "Give Claude a task and watch it work" },
   { id: "code", group: "Main", label: "Code", icon: <CodeIcon size={16} />, subtitle: "Read your projects' files, changes and history" },
+  { id: "studio", group: "Main", label: "Studio", icon: <SparkIcon size={16} />, subtitle: "Set it up once; every new chat uses it" },
   { id: "overview", group: "Watch", label: "Overview", icon: <ChartIcon size={16} />, subtitle: "Your agents and activity at a glance" },
   { id: "live", group: "Watch", label: "Live", icon: <PulseIcon size={16} />, subtitle: "Every agent session and sub-agent, right now" },
   { id: "review", group: "Watch", label: "Review", icon: <InboxIcon size={16} />, subtitle: "Look at what finished, one session at a time" },

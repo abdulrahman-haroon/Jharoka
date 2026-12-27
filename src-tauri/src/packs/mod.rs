@@ -5,6 +5,7 @@ mod manifest;
 mod router;
 mod scan;
 pub mod store;
+pub mod studio;
 pub mod usage;
 
 use crate::actions;
@@ -26,17 +27,19 @@ pub struct View {
     pub results: Vec<String>,
     pub failed: bool,
     pub skills: Vec<String>,
+    pub tools: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
 pub struct Run {
     pub preamble_file: PathBuf,
     pub preamble: String,
-    pub skills_dir: Option<PathBuf>,
+    pub plugins: Vec<PathBuf>,
+    pub tools: Vec<String>,
     pub view: View,
     inline: bool,
     store: PathBuf,
-    preset: String,
+    team: studio::Studio,
     no_comments: bool,
     sent: Option<Size>,
     tree: Option<String>,
@@ -65,21 +68,61 @@ pub fn preamble(no_comments: bool) -> Result<String, String> {
     Ok(text)
 }
 
+fn stage(size: Size, team: &studio::Studio) -> String {
+    let mut steps = Vec::new();
+    match size {
+        Size::S => steps.push("make the change directly"),
+        Size::M => {
+            if team.has("planner") {
+                steps.push("state a short plan");
+            }
+            steps.push("implement it");
+            if team.has("tester") {
+                steps.push("then test it");
+            }
+        }
+        Size::L => {
+            if team.has("planner") {
+                steps.push("write a plan and wait for approval before editing");
+            }
+            if team.has("architect") {
+                steps.push("write a short design of how the pieces fit");
+            }
+            steps.push("implement it");
+            if team.has("tester") {
+                steps.push("test it");
+            }
+            if team.has("reviewer") {
+                steps.push("review your own diff");
+            }
+        }
+    }
+    format!("{} task: {}", size.label(), steps.join(", "))
+}
+
+pub fn size(message: &str) -> &'static str {
+    router::classify(message).label()
+}
+
 pub fn estimated_tokens(text: &str) -> usize {
     text.len().div_ceil(4)
 }
 
 impl Run {
     pub fn new(store: &Path, settings: &PackSettings, agent: &str, message: &str, with_skills: bool) -> Result<Run, String> {
+        let team = studio::load(store);
         let mut text = preamble(settings.no_comments)?;
-        let small = router::classify(message, &settings.preset) == Size::S;
+        text.push_str(&team.lines());
+        let small = router::classify(message) == Size::S;
         let (skills_dir, skills) = match store::session(store, agent, message).filter(|_| with_skills && !small) {
             Some((dir, skills)) => (Some(dir), skills),
             None => (None, Vec::new()),
         };
         std::fs::create_dir_all(store).map_err(|e| e.to_string())?;
-        let preamble_file = store.join(if settings.no_comments { "preamble-strict.md" } else { "preamble.md" });
-        crate::library::write_atomic(&preamble_file, &text)?;
+        let preamble_file = store.join(format!("preamble-{}.md", store::digest(&text)));
+        if !preamble_file.is_file() {
+            crate::library::write_atomic(&preamble_file, &text)?;
+        }
         let skills_dir = match skills_dir {
             Some(dir) if agent == "codex" => {
                 for skill in &skills {
@@ -92,17 +135,28 @@ impl Run {
         };
         Ok(Run {
             preamble_file,
-            skills_dir,
+            plugins: skills_dir.into_iter().collect(),
+            tools: Vec::new(),
             inline: agent == "copilot",
-            view: View { size: Size::M.label(), tokens: estimated_tokens(&text), results: Vec::new(), failed: false, skills: skills.into_iter().map(|s| s.name).collect() },
+            view: View { size: Size::M.label(), tokens: estimated_tokens(&text), results: Vec::new(), failed: false, skills: skills.into_iter().map(|s| s.name).collect(), tools: Vec::new() },
             preamble: text,
             store: store.to_path_buf(),
-            preset: settings.preset.clone(),
+            team,
             no_comments: settings.no_comments,
             sent: None,
             tree: None,
             retries: 0,
         })
+    }
+
+    pub fn add_tools(&mut self, ids: Vec<String>, catalog: &[studio::Tool]) {
+        self.plugins.extend(studio::folders(catalog, &ids));
+        self.view.tools = ids.iter().filter_map(|id| catalog.iter().find(|t| t.id == *id && (t.ready || t.always))).map(|t| t.name.clone()).collect();
+        self.tools = ids;
+    }
+
+    pub fn remember(&self, session: &str) {
+        studio::remember(&self.store, session, &self.tools);
     }
 
     pub fn open(&self) -> bool {
@@ -119,7 +173,7 @@ impl Run {
             self.view.results.clear();
             self.view.failed = false;
         }
-        let size = router::classify(text, &self.preset);
+        let size = router::classify(text);
         self.view.size = size.label();
         if self.sent == Some(size) {
             return text.to_string();
@@ -127,13 +181,7 @@ impl Run {
         let first = self.sent.is_none();
         self.sent = Some(size);
         let text = if self.inline && first { format!("{}\n{text}", self.preamble) } else { text.to_string() };
-        let Some(stages) = core().ok().and_then(|p| p.stages) else { return text.to_string() };
-        let stage = match size {
-            Size::S => stages.s,
-            Size::M => stages.m,
-            Size::L => stages.l,
-        };
-        format!("{text}\n\n[workflow: {stage}]")
+        format!("{text}\n\n[workflow: {}]", stage(size, &self.team))
     }
 
     fn findings(&self, dir: &Path, before: &str, after: &str, notes: &mut Vec<String>) -> Result<Vec<String>, String> {
@@ -174,7 +222,7 @@ impl Run {
         if problems.is_empty() {
             self.tree = None;
             self.view.results = notes;
-            let review = (self.sent == Some(Size::L)).then(|| actions::git_in(&dir.to_string_lossy(), &["diff", "--no-color", "--no-ext-diff", &before, &after]).ok()).flatten();
+            let review = (self.sent == Some(Size::L) || self.sent == Some(Size::M) && self.team.has("reviewer")).then(|| actions::git_in(&dir.to_string_lossy(), &["diff", "--no-color", "--no-ext-diff", &before, &after]).ok()).flatten();
             return Verdict::Passed(review.map(|d| d.chars().take(REVIEW_CHARS).collect()));
         }
         problems.truncate(MAX_LISTED);
@@ -193,8 +241,8 @@ impl Run {
 mod tests {
     use super::*;
 
-    fn settings(preset: &str) -> PackSettings {
-        PackSettings { preset: preset.into(), ..Default::default() }
+    fn settings() -> PackSettings {
+        PackSettings::default()
     }
 
     fn repo(name: &str) -> PathBuf {
@@ -214,21 +262,33 @@ mod tests {
     }
 
     #[test]
+    fn the_team_and_rules_shape_the_chat() {
+        let root = repo("team");
+        let store = root.join("store");
+        studio::save(&store, studio::Studio { rules: "Always research first.".into(), team: vec!["architect".into(), "reviewer".into()], ..Default::default() }).unwrap();
+        let mut run = Run::new(&store, &settings(), "claude", "x", true).unwrap();
+        assert!(run.preamble.contains("Always research first."));
+        let sent = run.message(&root.join("work"), "Migrate it");
+        assert!(sent.contains("write a short design") && sent.contains("review your own diff") && !sent.contains("approval"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn codex_gets_the_skill_text_because_its_sandbox_cannot_read_the_file() {
         let root = repo("inline");
         let store = root.join("store");
         let from = draft::write(&root.join("drafts"), r#"{"id":"notes","name":"Notes","description":"d","keywords":["release"],"skill":"Write one line."}"#, "You").unwrap();
         let seen = store::inspect(&store, &from).unwrap();
         store::install(&store, &from, &seen.hash).unwrap();
-        let run = Run::new(&store, &settings("balanced"), "codex", "Prepare the release with a full changelog and update the docs", true).unwrap();
-        assert!(run.preamble.contains("Write one line.") && run.skills_dir.is_none());
+        let run = Run::new(&store, &settings(), "codex", "Prepare the release with a full changelog and update the docs", true).unwrap();
+        assert!(run.preamble.contains("Write one line.") && run.plugins.is_empty());
         assert!(!std::fs::read_to_string(&run.preamble_file).unwrap().contains("Write one line."));
     }
 
     #[test]
     fn the_stage_line_is_added_only_when_the_size_changes() {
         let root = repo("stage");
-        let mut run = Run::new(&root.join("store"), &settings("balanced"), "claude", "x", true).unwrap();
+        let mut run = Run::new(&root.join("store"), &settings(), "claude", "x", true).unwrap();
         let dir = root.join("work");
         assert!(run.message(&dir, "Fix the typo").contains("[workflow: small"));
         assert_eq!(run.message(&dir, "Fix the other typo"), "Fix the other typo");
@@ -241,7 +301,7 @@ mod tests {
     fn an_added_comment_is_sent_back_twice_then_reported_and_a_fix_passes() {
         let root = repo("gate");
         let dir = root.join("work");
-        let mut run = Run::new(&root.join("store"), &settings("balanced"), "claude", "x", true).unwrap();
+        let mut run = Run::new(&root.join("store"), &settings(), "claude", "x", true).unwrap();
         run.message(&dir, "Add a file");
         assert_eq!(run.after_turn(&dir), Verdict::Unchanged);
         run.message(&dir, "Add a file");

@@ -1,3 +1,6 @@
+import { StudioView } from "./views/StudioView";
+import { STUDIO_EVENT } from "./features/studio";
+import "./studio.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { gigabytes, useMachine } from "./features/machine";
 import { PAGES, type PageId } from "./features/pages";
@@ -108,6 +111,11 @@ export default function Dashboard() {
     const show = () => { setOpenSessionId(null); setMenu(false); setPage("code"); };
     window.addEventListener(CODE_EVENT, show);
     return () => window.removeEventListener(CODE_EVENT, show);
+  }, []);
+  useEffect(() => {
+    const show = () => { setOpenSessionId(null); setPage("studio"); };
+    window.addEventListener(STUDIO_EVENT, show);
+    return () => window.removeEventListener(STUDIO_EVENT, show);
   }, []);
 
   const [openPages, setOpenPages] = useStored("agentpulse.pageTabs", "");
@@ -466,6 +474,8 @@ export default function Dashboard() {
             <GraphView data={data} onProject={(name) => { setOpenProject(name); setPage("projects"); }} onSession={setOpenSessionId} />
           ) : page === "start" ? (
             <StartView />
+          ) : page === "studio" ? (
+            <StudioView />
           ) : page === "github" ? (
             <GithubView />
           ) : page === "compare" ? (

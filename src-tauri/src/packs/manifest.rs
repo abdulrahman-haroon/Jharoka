@@ -1,13 +1,5 @@
 use serde::Deserialize;
 
-#[derive(Deserialize, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub struct Stages {
-    pub s: String,
-    pub m: String,
-    pub l: String,
-}
-
 #[derive(Deserialize, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct Triggers {
@@ -37,7 +29,6 @@ pub struct Pack {
     pub permissions: Permissions,
     #[serde(default)]
     pub preamble: String,
-    pub stages: Option<Stages>,
     #[serde(default)]
     pub skills: Vec<String>,
     pub triggers: Option<Triggers>,

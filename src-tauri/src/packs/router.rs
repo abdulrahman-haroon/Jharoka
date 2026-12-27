@@ -20,18 +20,13 @@ const SMALL_VERBS: [&str; 9] = ["fix", "rename", "change", "update", "bump", "re
 const SMALL_CHARS: usize = 160;
 const LARGE_CHARS: usize = 1200;
 
-pub fn classify(text: &str, preset: &str) -> Size {
+pub fn classify(text: &str) -> Size {
     let text = text.trim().to_lowercase();
     if ["just do it", "skip planning", "skip the plan"].iter().any(|p| text.contains(p)) {
         return Size::S;
     }
     if text.contains("full workflow") {
         return Size::L;
-    }
-    match preset {
-        "quick" => return Size::S,
-        "rigorous" => return Size::L,
-        _ => {}
     }
     let mut words = text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty());
     if text.chars().count() > LARGE_CHARS || words.clone().any(|w| LARGE_WORDS.contains(&w)) {
@@ -48,17 +43,15 @@ mod tests {
     #[test]
     fn sizes_follow_the_words_and_overrides_win() {
         let cases = [
-            ("Fix the typo in the header", "balanced", Size::S),
-            ("Add a filter to the list and save it between visits", "balanced", Size::M),
-            ("The list is slow sometimes", "balanced", Size::M),
-            ("Migrate the settings to the new format", "balanced", Size::L),
-            ("Rename this, full workflow", "quick", Size::L),
-            ("Redesign the page, just do it", "rigorous", Size::S),
-            ("Migrate everything", "quick", Size::S),
-            ("Fix it", "rigorous", Size::L),
+            ("Fix the typo in the header", Size::S),
+            ("Add a filter to the list and save it between visits", Size::M),
+            ("The list is slow sometimes", Size::M),
+            ("Migrate the settings to the new format", Size::L),
+            ("Rename this, full workflow", Size::L),
+            ("Redesign the page, just do it", Size::S),
         ];
-        for (text, preset, size) in cases {
-            assert_eq!(classify(text, preset), size, "{text}");
+        for (text, size) in cases {
+            assert_eq!(classify(text), size, "{text}");
         }
     }
 }

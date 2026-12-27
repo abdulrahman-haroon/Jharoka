@@ -326,7 +326,7 @@ export function Inspector({ chats, project, task, row, live, wide, picked, canSw
     { id: "plan", label: "Plan", icon: <ListIcon size={14} />, count: task?.todos.length || undefined, foot: true },
     { id: "plugins", label: "Plugins", icon: <PlugIcon size={14} />, foot: true },
     { id: "cost", label: "Cost", icon: <GaugeIcon size={14} />, foot: true },
-    { id: "workflow", label: "Workflow", icon: <CheckIcon size={14} />, foot: true },
+    { id: "workflow", label: "Studio", icon: <CheckIcon size={14} />, foot: true },
   ];
   const tabButton = (t: (typeof tabs)[number]) => (
     <button key={t.id} id={`ck-tab-${t.id}`} type="button" role="tab" aria-selected={tab === t.id} aria-controls="ck-tabpanel" tabIndex={tab === t.id ? 0 : -1} className={tab === t.id ? "ck-tab-on" : ""} onClick={() => setTab(t.id)}>

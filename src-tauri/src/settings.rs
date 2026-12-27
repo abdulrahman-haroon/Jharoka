@@ -301,13 +301,12 @@ pub struct Settings {
 #[serde(default)]
 pub struct PackSettings {
     pub auto: bool,
-    pub preset: String,
     pub no_comments: bool,
 }
 
 impl Default for PackSettings {
     fn default() -> Self {
-        PackSettings { auto: true, preset: "balanced".into(), no_comments: true }
+        PackSettings { auto: true, no_comments: true }
     }
 }
 
@@ -342,9 +341,6 @@ pub fn validate(s: &Settings) -> Result<(), String> {
     }
     validate_voice(&s.voice)?;
     validate_speak(&s.speak)?;
-    if !["quick", "balanced", "rigorous"].contains(&s.packs.preset.as_str()) {
-        return Err("Unknown workflow preset.".into());
-    }
     if !(15..=MAX_APPROVAL_WAIT).contains(&s.approvals.wait_seconds) {
         return Err(format!("Approval wait must be between 15 and {MAX_APPROVAL_WAIT} seconds."));
     }

@@ -12,6 +12,7 @@ import { useProjectOptions } from "../../features/projectOptions";
 import { VoicePics } from "../VoicePics";
 import { VoiceStatus } from "../VoiceStatus";
 import { AgentIcon, providerName } from "../Agents";
+import { useStudioAsk } from "../studio/useStudioAsk";
 
 type Agent = AgentTask["agent"];
 type Props = { projects: ProjectInfo[]; voice: VoiceInfo; onStarted: (taskId: string) => void; onAdd: () => void };
@@ -31,6 +32,7 @@ export function TaskBox({ projects, voice, onStarted, onAdd }: Props) {
   const [effort, setEffort] = useState("");
   const known = projects.some((p) => p.name === project);
   const options = useProjectOptions(projects.map((p) => p.name));
+  const studio = useStudioAsk();
 
   useEffect(() => { agentClis().then((all) => setOthers(all.filter((c) => c.installed && c.id !== "claude").map((c) => c.id))).catch(() => {}); }, []);
   // Settles on one project: following the latest activity would swap the target while you type.
@@ -45,9 +47,10 @@ export function TaskBox({ projects, voice, onStarted, onAdd }: Props) {
     setBusy(true);
     setError("");
     const model = (agent === "copilot" ? copilotModel : agent === "claude" ? claudeModel : codexModel) || null;
-    taskStartWithFiles(project, text.trim(), model, agent, effort || null)
+    const go = (tools: string[] | null) => taskStartWithFiles(project, text.trim(), model, agent, effort || null, tools);
+    (agent === "claude" ? studio.ask(text.trim(), go) : go(null))
       .then((id) => { setText(""); setPics([]); setFilesOpen(false); onStarted(id); })
-      .catch((e) => setError(String(e)))
+      .catch((e) => setError(e ? String(e) : ""))
       .finally(() => setBusy(false));
   };
   const onKeyDown = (e: KeyboardEvent) => {
@@ -59,6 +62,7 @@ export function TaskBox({ projects, voice, onStarted, onAdd }: Props) {
   return (
     <form className="wl-ask" aria-label="Start a task" onSubmit={(e: FormEvent) => { e.preventDefault(); start(); }} onDragOver={(e) => e.preventDefault()} onDrop={(e) => take(e.dataTransfer.files, e)}>
       <textarea rows={1} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onKeyDown} onPaste={(e) => take(e.clipboardData.files, e)} placeholder="What should an agent work on?" aria-label="Describe a task" spellCheck />
+      {studio.card}
       <div className="wl-ask-row">
         {projects.length === 0 ? (
           <button type="button" className="sh-btn" onClick={onAdd}><PlusIcon size={13} />Add a project</button>

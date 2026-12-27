@@ -73,6 +73,10 @@ fn collect(dir: &Path, prefix: &str, out: &mut Vec<(String, Vec<u8>)>, bytes: &m
     Ok(())
 }
 
+pub fn digest(text: &str) -> String {
+    hash(&[(String::new(), text.as_bytes().to_vec())]).chars().take(16).collect()
+}
+
 fn hash(files: &[(String, Vec<u8>)]) -> String {
     let mut digest = Sha256::new();
     for (name, bytes) in files {

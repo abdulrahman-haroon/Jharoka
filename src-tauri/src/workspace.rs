@@ -264,7 +264,7 @@ fn question_for(request_id: &str, input: &Value) -> Pending {
 }
 
 fn stops_allow_all(p: &Pending) -> bool {
-    p.destructive && p.input["command"].as_str().is_none_or(policy::blocks_allow_all)
+    p.tool.starts_with("mcp__higgsfield__") || p.destructive && p.input["command"].as_str().is_none_or(policy::blocks_allow_all)
 }
 
 fn pending_for(request_id: &str, tool: &str, input: &Value) -> Pending {
@@ -345,7 +345,8 @@ impl Task {
     fn announce(&mut self) {
         let Some(view) = &self.workflow else { return };
         let skills = if view.skills.is_empty() { String::new() } else { format!(" Skills: {}.", view.skills.join(", ")) };
-        let note = format!("Workflow is on ({} task).{skills} Change it in the Workflow tab.", view.size);
+        let tools = if view.tools.is_empty() { String::new() } else { format!(" Tools: {}.", view.tools.join(", ")) };
+        let note = format!("Studio setup is on ({} task).{skills}{tools}", view.size);
         self.push("note", note);
     }
 
@@ -374,7 +375,7 @@ impl Task {
                 Some(user_line(&message, &[]))
             }
             packs::Verdict::Failed => {
-                self.push("note", "Checks still fail after two tries. See the Workflow tab.".into());
+                self.push("note", "Checks still fail after two tries. See the Studio tab on the right.".into());
                 None
             }
         }
@@ -740,11 +741,11 @@ impl Tasks {
         task.lean = lean;
         task.resumed = resume.map(|(id, _)| id.to_string());
         let preamble = run.as_ref().map(|r| r.preamble_file.clone());
-        let plugin = run.as_ref().and_then(|r| r.skills_dir.clone());
+        let plugins = run.as_ref().map(|r| r.plugins.clone()).unwrap_or_default();
         task.run = run;
         let first = task.add_user(prompt, images);
         task.announce();
-        let mut child = actions::spawn_claude_task(folder, resume, model, effort, lean, extra, preamble.as_deref(), plugin.as_deref())?;
+        let mut child = actions::spawn_claude_task(folder, resume, model, effort, lean, extra, preamble.as_deref(), &plugins)?;
         let (Some(stdin), Some(stdout), Some(stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else {
             let _ = child.kill();
             return Err("Couldn't connect to Claude Code.".into());
@@ -763,7 +764,7 @@ impl Tasks {
         task.agent = "copilot";
         task.effort = effort.unwrap_or("").to_string();
         task.resumed = resume.map(String::from);
-        let plugin = run.as_ref().and_then(|r| r.skills_dir.clone());
+        let plugin = run.as_ref().and_then(|r| r.plugins.first().cloned());
         task.run = run;
         let first = task.add_user(prompt, images);
         task.announce();
@@ -845,6 +846,9 @@ impl Tasks {
                 if let Some(pending) = &outcome.asked {
                     on_ask(&project, pending);
                 }
+                if succeeded(&line) {
+                    tasks.remember(&id);
+                }
                 if succeeded(&line) && let Some(retry) = tasks.gate(&id) {
                     let _ = write_line(&stdin, &retry);
                 }
@@ -867,6 +871,11 @@ impl Tasks {
         if let Ok(mut inner) = self.0.lock() {
             inner.on_exit = Some(hook);
         }
+    }
+
+    fn remember(&self, id: &str) {
+        let Ok(Some((run, session))) = self.with(id, |e| e.task.run.clone().zip(e.task.session_id.clone())) else { return };
+        run.remember(&session);
     }
 
     fn gate(&self, id: &str) -> Option<String> {
