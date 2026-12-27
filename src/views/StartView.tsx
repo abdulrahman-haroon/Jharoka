@@ -176,7 +176,7 @@ export function StartView() {
           <div className="start-model">
             <span className="field-label">Model and effort</span>
             {agent === "codex" ? <span className="field-hint">Codex uses the model and reasoning level set in its own settings.</span>
-              : <AgentModel agent={agent} claude={claudeModel} onClaude={setClaudeModel} copilot={copilotModel} onCopilot={setCopilotModel} effort={effort} onEffort={setEffort} up />}
+              : <AgentModel agent={agent} claude={claudeModel} onClaude={setClaudeModel} copilot={copilotModel} onCopilot={setCopilotModel} codex="" onCodex={() => {}} effort={effort} onEffort={setEffort} up />}
           </div>
         </section>
 

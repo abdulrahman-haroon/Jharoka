@@ -1,0 +1,11 @@
+{
+  "id": "quality-gates",
+  "name": "Quality Gates",
+  "version": "1.0.0",
+  "publisher": "Jharoka",
+  "description_plain": "Checks the changes for code comments, secrets and failing tests.",
+  "kind": ["quality"],
+  "providers": ["claude", "codex", "copilot"],
+  "permissions": { "fs": "read", "network": [], "env": [], "shell": true },
+  "preamble": "Do not add code comments."
+}

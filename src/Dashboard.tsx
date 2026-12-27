@@ -437,7 +437,6 @@ export default function Dashboard() {
           groups={groups}
           onChat={openCockpit}
           voice={voice}
-          onProject={(name) => openCockpit(name)}
           onAdd={(mode) => setAdding(mode)}
           onChange={loadAgentTasks}
           onRefresh={() => { reload(); loadAgentTasks(); loadProjects(); }}

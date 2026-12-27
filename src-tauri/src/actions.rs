@@ -133,13 +133,16 @@ pub fn open_copilot_setup() -> Result<(), String> {
     spawn_in_console(&exe, &[], &home)
 }
 
-pub fn spawn_copilot_acp(dir: &Path, model: Option<&str>, effort: Option<&str>) -> Result<Child, String> {
+pub fn spawn_copilot_acp(dir: &Path, model: Option<&str>, effort: Option<&str>, plugin: Option<&Path>) -> Result<Child, String> {
     if !dir.is_dir() {
         return Err("This project's folder no longer exists.".into());
     }
     let exe = agent_exe("copilot").ok_or("The GitHub Copilot command-line tool isn't installed.")?;
     let mut cmd = command(&exe);
     cmd.args(["--acp", "--stdio"]);
+    if let Some(plugin) = plugin {
+        cmd.arg("--plugin-dir").arg(plugin);
+    }
     if let Some(m) = model.filter(|m| valid_copilot_model(m)) {
         cmd.args(["--model", m]);
     }
@@ -151,6 +154,35 @@ pub fn spawn_copilot_acp(dir: &Path, model: Option<&str>, effort: Option<&str>) 
     }
     cmd.env("JHAROKA_TASK", "1").current_dir(dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     flags(&mut cmd, CREATE_NO_WINDOW).spawn().map_err(|e| format!("Couldn't start Copilot: {e}"))
+}
+
+pub fn codex_model_list(timeout: std::time::Duration) -> Option<serde_json::Value> {
+    use std::io::BufRead;
+    let mut child = spawn_codex_server(&std::env::temp_dir()).ok()?;
+    let (mut stdin, stdout) = (child.stdin.take()?, child.stdout.take()?);
+    let (send, found) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let hello = serde_json::json!({ "id": 0, "method": "initialize", "params": { "clientInfo": { "name": "jharoka", "title": "Jharoka", "version": env!("CARGO_PKG_VERSION") } } });
+        if writeln!(stdin, "{hello}").is_err() {
+            return;
+        }
+        for line in std::io::BufReader::new(stdout).lines().map_while(Result::ok) {
+            let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
+            if v["id"] == 0 {
+                let asked = writeln!(stdin, "{}", serde_json::json!({ "method": "initialized" })).and_then(|_| writeln!(stdin, "{}", serde_json::json!({ "id": 1, "method": "model/list", "params": {} })));
+                if asked.is_err() {
+                    return;
+                }
+            } else if v["id"] == 1 {
+                let _ = send.send(v["result"].clone());
+                return;
+            }
+        }
+    });
+    let result = found.recv_timeout(timeout).ok();
+    let _ = kill_tree(child.id());
+    let _ = child.wait();
+    result
 }
 
 pub fn spawn_codex_server(dir: &Path) -> Result<Child, String> {
@@ -1110,6 +1142,7 @@ fn exec_with_input(mut cmd: Command, input: &str, timeout: std::time::Duration) 
             break status;
         }
         if std::time::Instant::now() > deadline {
+            let _ = kill_tree(child.id());
             let _ = child.kill();
             let _ = child.wait();
             return Err("The program didn't finish in time.".into());
@@ -1369,6 +1402,67 @@ pub fn git_in(dir: &str, args: &[&str]) -> Result<String, String> {
     if ok { Ok(out) } else { Err(err.lines().next().unwrap_or("git failed").chars().take(300).collect()) }
 }
 
+pub fn git_with_index(dir: &str, index: &Path, args: &[&str]) -> Result<String, String> {
+    let git = find_on_path(if cfg!(windows) { &["git.exe"] } else { &["git"] }).ok_or("Git isn't installed.")?;
+    let mut cmd = command(&git);
+    cmd.args(["-C", dir, "-c", "core.fsmonitor=false", "-c", "core.safecrlf=false"]).args(args).env("GIT_INDEX_FILE", index);
+    let done = exec_with_input(cmd, "", std::time::Duration::from_secs(60))?;
+    if done.ok { Ok(done.stdout) } else { Err(done.stderr.lines().next().unwrap_or("git failed").chars().take(300).collect()) }
+}
+
+const CHECK_TAIL: usize = 8 * 1024;
+
+fn keep_tail(mut source: impl Read + Send + 'static, into: Arc<Mutex<Vec<u8>>>) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        let mut chunk = [0u8; 4096];
+        while let Ok(n @ 1..) = source.read(&mut chunk) {
+            if let Ok(mut all) = into.lock() {
+                all.extend_from_slice(&chunk[..n]);
+                let over = all.len().saturating_sub(CHECK_TAIL);
+                all.drain(..over);
+            }
+        }
+    })
+}
+
+pub fn run_check(program: &str, args: &[&str], dir: &Path, timeout: std::time::Duration) -> Result<(bool, String), String> {
+    let names: &[&str] = match (program, cfg!(windows)) {
+        ("npm", true) => &["npm.cmd"],
+        ("npm", false) => &["npm"],
+        ("cargo", true) => &["cargo.exe"],
+        ("cargo", false) => &["cargo"],
+        ("dotnet", true) => &["dotnet.exe"],
+        ("dotnet", false) => &["dotnet"],
+        ("python", true) => &["python.exe"],
+        ("python", false) => &["python3"],
+        _ => return Err("That isn't a known check.".into()),
+    };
+    let exe = find_on_path(names).ok_or_else(|| format!("{program} isn't installed."))?;
+    let mut cmd = command(&exe);
+    cmd.args(args).current_dir(dir).env("CI", "1").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = flags(&mut cmd, CREATE_NO_WINDOW).spawn().map_err(|e| e.to_string())?;
+    let tail = Arc::new(Mutex::new(Vec::new()));
+    let readers = [child.stdout.take().map(|s| keep_tail(s, tail.clone())), child.stderr.take().map(|s| keep_tail(s, tail.clone()))];
+    let deadline = std::time::Instant::now() + timeout;
+    let ok = loop {
+        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+            break status.success();
+        }
+        if std::time::Instant::now() > deadline {
+            let _ = kill_tree(child.id());
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("{program} didn't finish in time."));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    };
+    for reader in readers.into_iter().flatten() {
+        let _ = reader.join();
+    }
+    let output = tail.lock().map(|t| String::from_utf8_lossy(&t).into_owned()).unwrap_or_default();
+    Ok((ok, output))
+}
+
 pub fn clone_repo(url: &str, target: &Path) -> Result<(), String> {
     let git = find_on_path(if cfg!(windows) { &["git.exe"] } else { &["git"] }).ok_or("Git isn't installed.")?;
     let target = target.to_string_lossy();
@@ -1576,13 +1670,19 @@ pub fn task_args(resume: Option<(&str, bool)>, model: Option<&str>, effort: Opti
 }
 
 /// `extra` are more project folders the same chat may read and change (each edit there still asks).
-pub fn spawn_claude_task(dir: &Path, resume: Option<(&str, bool)>, model: Option<&str>, effort: Option<&str>, lean: bool, extra: &[PathBuf]) -> Result<Child, String> {
+pub fn spawn_claude_task(dir: &Path, resume: Option<(&str, bool)>, model: Option<&str>, effort: Option<&str>, lean: bool, extra: &[PathBuf], preamble: Option<&Path>, plugin: Option<&Path>) -> Result<Child, String> {
     if !dir.is_dir() {
         return Err("This project's folder no longer exists.".into());
     }
     let args = task_args(resume, model, effort, lean)?;
     let mut cmd = command(&claude_exe()?);
     cmd.args(args);
+    if let Some(file) = preamble {
+        cmd.arg("--append-system-prompt-file").arg(file);
+    }
+    if let Some(dir) = plugin {
+        cmd.arg("--plugin-dir").arg(dir);
+    }
     cmd.env("JHAROKA_TASK", "1");
     for folder in extra.iter().filter(|f| f.is_dir() && f.as_path() != dir) {
         cmd.arg("--add-dir").arg(folder);

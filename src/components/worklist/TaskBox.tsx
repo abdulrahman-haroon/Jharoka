@@ -27,6 +27,7 @@ export function TaskBox({ projects, voice, onStarted, onAdd }: Props) {
   const [others, setOthers] = useState<Agent[]>([]);
   const [claudeModel, setClaudeModel] = useState("");
   const [copilotModel, setCopilotModel] = useStored("agentpulse.copilotModel", "fusion");
+  const [codexModel, setCodexModel] = useStored("agentpulse.codexModel", "");
   const [effort, setEffort] = useState("");
   const known = projects.some((p) => p.name === project);
   const options = useProjectOptions(projects.map((p) => p.name));
@@ -43,8 +44,8 @@ export function TaskBox({ projects, voice, onStarted, onAdd }: Props) {
     if (!ready) return;
     setBusy(true);
     setError("");
-    const model = agent === "copilot" ? copilotModel : agent === "claude" ? claudeModel || null : null;
-    taskStartWithFiles(project, text.trim(), model, agent, agent === "codex" ? null : effort || null)
+    const model = (agent === "copilot" ? copilotModel : agent === "claude" ? claudeModel : codexModel) || null;
+    taskStartWithFiles(project, text.trim(), model, agent, effort || null)
       .then((id) => { setText(""); setPics([]); setFilesOpen(false); onStarted(id); })
       .catch((e) => setError(String(e)))
       .finally(() => setBusy(false));
@@ -65,7 +66,7 @@ export function TaskBox({ projects, voice, onStarted, onAdd }: Props) {
           <SearchSelect className="wl-select" label="Project" value={known ? project : ""} onChange={setProject} options={options} />
         )}
         <SearchSelect className="wl-select" label="Agent" value={agent} onChange={(v) => { setAgent(v as Agent); setEffort(""); }} options={(["claude", ...others] as Agent[]).map((id) => ({ value: id, label: providerName(id), icon: <AgentIcon provider={id} /> }))} />
-        <AgentModel agent={agent} claude={claudeModel} onClaude={setClaudeModel} copilot={copilotModel} onCopilot={setCopilotModel} effort={effort} onEffort={setEffort} />
+        <AgentModel agent={agent} claude={claudeModel} onClaude={setClaudeModel} copilot={copilotModel} onCopilot={setCopilotModel} codex={codexModel} onCodex={setCodexModel} effort={effort} onEffort={setEffort} />
         <span className="sh-grow" />
         <button type="button" className="sh-icon-btn wl-attach" aria-label="Attach files" title="Attach files" aria-expanded={filesOpen || pics.length > 0} onClick={() => setFilesOpen((open) => !open)}><ClipIcon size={16} /></button>
         <MicButton voice={voice} onError={setError} size={16} />

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-packs-starter"
+description = "Enables the packs_starter command without any pre-configured scope."
+commands.allow = ["packs_starter"]
+
+[[permission]]
+identifier = "deny-packs-starter"
+description = "Denies the packs_starter command without any pre-configured scope."
+commands.deny = ["packs_starter"]

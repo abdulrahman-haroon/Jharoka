@@ -2,7 +2,7 @@ use crate::images::Image;
 use crate::intent::Intent;
 use crate::voice::Callbacks;
 use crate::workspace::{self, Status};
-use crate::{AppState, actions, blocking, folders, isolation, logs, starter};
+use crate::{AppState, actions, blocking, folders, isolation, logs, packs, starter};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -214,8 +214,8 @@ fn start_other_in(app: &AppHandle, state: &AppState, agent: Agent, project: &str
     let handle = app.clone();
     let on_ask: workspace::OnAsk = Arc::new(move |project, pending| crate::notify_task_waiting(&handle, project, pending));
     match agent {
-        Agent::Codex => state.tasks.start_codex(project, dir, resume, prompt, model, effort, images, on_ask),
-        _ => state.tasks.start_copilot(project, dir, resume, prompt, model, effort, images, on_ask),
+        Agent::Codex => state.tasks.start_codex(project, dir, resume, prompt, model, effort, images, pack_run(state, "codex", prompt, true), on_ask),
+        _ => state.tasks.start_copilot(project, dir, resume, prompt, model, effort, images, pack_run(state, "copilot", prompt, true), on_ask),
     }
 }
 
@@ -223,7 +223,13 @@ fn start_in(app: &AppHandle, state: &AppState, project: &str, dir: &Path, prompt
     let handle = app.clone();
     let on_ask: workspace::OnAsk = Arc::new(move |project, pending| crate::notify_task_waiting(&handle, project, pending));
     let extra: Vec<PathBuf> = state.chat_extra.lock().map(|names| names.iter().filter(|n| n.as_str() != project).filter_map(|n| folder_of(state, n)).map(PathBuf::from).collect()).unwrap_or_default();
-    state.tasks.start(project, dir, resume, model, effort, lean, prompt, images, &extra, on_ask)
+    state.tasks.start(project, dir, resume, model, effort, lean, prompt, images, &extra, pack_run(state, "claude", prompt, !lean), on_ask)
+}
+
+fn pack_run(state: &AppState, agent: &str, prompt: &str, with_skills: bool) -> Option<packs::Run> {
+    let settings = state.settings.lock().ok().map(|s| s.packs.clone()).filter(|p| p.auto)?;
+    let store = state.settings_path.parent()?.join("packs");
+    packs::Run::new(&store, &settings, agent, prompt, with_skills).ok()
 }
 
 fn clone_by_voice(app: &AppHandle, state: &AppState, repo: &str) -> Result<String, String> {

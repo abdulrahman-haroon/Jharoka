@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-packs-change"
+description = "Enables the packs_change command without any pre-configured scope."
+commands.allow = ["packs_change"]
+
+[[permission]]
+identifier = "deny-packs-change"
+description = "Denies the packs_change command without any pre-configured scope."
+commands.deny = ["packs_change"]

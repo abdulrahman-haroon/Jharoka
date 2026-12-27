@@ -1,4 +1,5 @@
 use crate::acp::{Protocol, Step};
+use crate::copilot::CopilotModel;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
@@ -20,6 +21,22 @@ pub struct Bridge {
     changes: HashMap<String, Value>,
     messages: u64,
     requests: u64,
+    instructions: Option<String>,
+    spent: [u64; 3],
+    counted: [u64; 3],
+}
+
+pub fn models_of(result: &Value) -> Vec<CopilotModel> {
+    let entries = result["data"].as_array().into_iter().flatten().filter(|m| m["hidden"] != true);
+    entries
+        .filter_map(|m| {
+            let id = m["model"].as_str().filter(|id| crate::actions::valid_model_alias(id))?;
+            let name = m["displayName"].as_str().unwrap_or(id).chars().take(60).collect();
+            let efforts = m["supportedReasoningEfforts"].as_array().into_iter().flatten().filter_map(|e| e["reasoningEffort"].as_str()).filter(|e| crate::actions::EFFORTS.contains(e)).map(String::from).collect();
+            Some(CopilotModel { id: id.into(), name, vendor: String::new(), efforts })
+        })
+        .take(60)
+        .collect()
 }
 
 fn request(id: u64, method: &str, params: Value) -> String {
@@ -83,9 +100,17 @@ impl Bridge {
             changes: HashMap::new(),
             messages: 0,
             requests: 0,
+            instructions: None,
+            spent: [0; 3],
+            counted: [0; 3],
         };
         let params = json!({ "clientInfo": { "name": "jharoka", "title": "Jharoka", "version": env!("CARGO_PKG_VERSION") } });
         (bridge, request(0, "initialize", params))
+    }
+
+    pub fn with_instructions(mut self, instructions: String) -> Bridge {
+        self.instructions = Some(instructions);
+        self
     }
 
     fn id(&mut self) -> u64 {
@@ -98,9 +123,15 @@ impl Bridge {
         json!({ "type": "assistant", "message": { "id": format!("codex-m{}", self.messages), "content": [block] } }).to_string()
     }
 
-    fn finish(&self, error: Option<&str>, step: &mut Step) {
+    fn finish(&mut self, error: Option<&str>, step: &mut Step) {
         let text: String = error.unwrap_or_default().chars().take(300).collect();
-        step.to_task.push(json!({ "type": "result", "subtype": if error.is_some() { "error" } else { "success" }, "is_error": error.is_some(), "result": text, "session_id": self.thread.clone().unwrap_or_default() }).to_string());
+        let mut line = json!({ "type": "result", "subtype": if error.is_some() { "error" } else { "success" }, "is_error": error.is_some(), "result": text, "session_id": self.thread.clone().unwrap_or_default() });
+        if self.spent != self.counted {
+            let [input, cached, output] = [0, 1, 2].map(|i| self.spent[i].saturating_sub(self.counted[i]));
+            line["usage"] = json!({ "input_tokens": input.saturating_sub(cached), "cache_read_input_tokens": cached, "output_tokens": output });
+            self.counted = self.spent;
+        }
+        step.to_task.push(line.to_string());
     }
 
     fn start_turn(&mut self, input: Vec<Value>, step: &mut Step) {
@@ -130,6 +161,9 @@ impl Bridge {
             None => "thread/start",
         };
         step.to_agent.push(json!({ "method": "initialized" }).to_string());
+        if let Some(instructions) = &self.instructions {
+            params["developerInstructions"] = json!(instructions);
+        }
         step.to_agent.push(request(id, method, params));
     }
 
@@ -161,6 +195,13 @@ impl Bridge {
         let item = &params["item"];
         match method {
             "turn/started" => self.turn = params["turn"]["id"].as_str().map(String::from),
+            "thread/tokenUsage/updated" => {
+                let usage = &params["tokenUsage"];
+                self.spent = ["inputTokens", "cachedInputTokens", "outputTokens"].map(|k| usage["total"][k].as_u64().unwrap_or(0));
+                if let (Some(used), Some(size)) = (usage["last"]["totalTokens"].as_u64(), usage["modelContextWindow"].as_u64()) {
+                    step.to_task.push(json!({ "type": "system", "subtype": "context", "used": used, "size": size }).to_string());
+                }
+            }
             "item/started" => {
                 let Some(id) = item["id"].as_str() else { return };
                 if item["type"] == "fileChange" {
@@ -294,6 +335,30 @@ mod tests {
 
     fn parsed(lines: &[String]) -> Vec<Value> {
         lines.iter().map(|l| serde_json::from_str(l).unwrap()).collect()
+    }
+
+    #[test]
+    fn the_model_list_keeps_visible_models_and_known_efforts() {
+        let found = models_of(&json!({ "data": [
+            { "model": "gpt-x", "displayName": "GPT-X", "hidden": false, "supportedReasoningEfforts": [{ "reasoningEffort": "low" }, { "reasoningEffort": "ultra" }] },
+            { "model": "gpt-hidden", "hidden": true },
+            { "model": "not a model" }
+        ] }));
+        assert_eq!(found.iter().map(|m| (m.id.as_str(), m.name.as_str(), m.efforts.clone())).collect::<Vec<_>>(), [("gpt-x", "GPT-X", vec!["low".to_string()])]);
+    }
+
+    #[test]
+    fn a_pack_adds_instructions_and_each_turn_reports_its_own_tokens() {
+        let (bridge, _) = Bridge::new("x", None, None, None);
+        let mut b = bridge.with_instructions("rules".into());
+        let sent = parsed(&agent(&mut b, json!({ "id": 0, "result": {} })).to_agent);
+        assert_eq!(sent[1]["params"]["developerInstructions"], "rules");
+        let total = |i: u64, c: u64| json!({ "method": "thread/tokenUsage/updated", "params": { "tokenUsage": { "total": { "inputTokens": i, "cachedInputTokens": c, "outputTokens": 1 } } } });
+        agent(&mut b, total(100, 40));
+        let first = parsed(&agent(&mut b, json!({ "method": "turn/completed", "params": { "turn": {} } })).to_task);
+        agent(&mut b, total(250, 140));
+        let second = parsed(&agent(&mut b, json!({ "method": "turn/completed", "params": { "turn": {} } })).to_task);
+        assert_eq!((first[0]["usage"]["input_tokens"].as_u64(), second[0]["usage"]["input_tokens"].as_u64()), (Some(60), Some(50)));
     }
 
     #[test]

@@ -1,5 +1,6 @@
 use crate::acp;
 use crate::codex_task;
+use crate::packs;
 use crate::actions;
 use crate::images::Image;
 use crate::policy::{self, Verdict};
@@ -27,6 +28,7 @@ const MAX_COMMANDS: usize = 400;
 const MAX_TODOS: usize = 50;
 const MAX_LISTED: usize = 60;
 const HIDDEN_BLOCKS: [&str; 4] = ["thinking", "redacted_thinking", "tool_result", "citations"];
+const REVIEW_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(180);
 const DECLINED: &str = "The user declined this action. Do not retry it; ask what to do instead.";
 
 #[derive(Serialize, Clone, Copy, Debug, PartialEq)]
@@ -150,6 +152,13 @@ pub struct Task {
     pub resumed: Option<String>,
     pub queued: Vec<Queued>,
     pub compacted: bool,
+    pub workflow: Option<packs::View>,
+    pub turns: Vec<packs::usage::Turn>,
+    pub advice: Vec<&'static str>,
+    #[serde(skip)]
+    tools_seen: usize,
+    #[serde(skip)]
+    run: Option<packs::Run>,
 }
 
 #[derive(Default, Debug, PartialEq)]
@@ -310,6 +319,11 @@ impl Task {
             resumed: None,
             queued: Vec::new(),
             compacted: false,
+            workflow: None,
+            turns: Vec::new(),
+            advice: Vec::new(),
+            tools_seen: 0,
+            run: None,
         })
     }
 
@@ -322,7 +336,48 @@ impl Task {
     pub fn add_user(&mut self, text: &str, images: &[Image]) -> String {
         self.push("you", shown_text(text, images));
         self.status = Status::Working;
-        user_line(text, images)
+        let Some(run) = self.run.as_mut() else { return user_line(text, images) };
+        let sent = run.message(&self.shown_root, text);
+        self.workflow = Some(run.view.clone());
+        user_line(&sent, images)
+    }
+
+    fn announce(&mut self) {
+        let Some(view) = &self.workflow else { return };
+        let skills = if view.skills.is_empty() { String::new() } else { format!(" Skills: {}.", view.skills.join(", ")) };
+        let note = format!("Workflow is on ({} task).{skills} Change it in the Workflow tab.", view.size);
+        self.push("note", note);
+    }
+
+    fn apply_gate(&mut self, run: packs::Run, verdict: packs::Verdict) -> Option<String> {
+        if self.status != Status::Working {
+            return None;
+        }
+        self.workflow = Some(run.view.clone());
+        self.run = Some(run);
+        self.status = Status::Idle;
+        if matches!(verdict, packs::Verdict::Retry(_) | packs::Verdict::Failed) {
+            if let Some(turn) = self.turns.last_mut() {
+                turn.checks_failed = true;
+            }
+            self.advice = packs::usage::advice(&self.turns, self.context_pct);
+        }
+        match verdict {
+            packs::Verdict::Unchanged => None,
+            packs::Verdict::Passed(_) => {
+                self.push("note", "Checks passed.".into());
+                None
+            }
+            packs::Verdict::Retry(message) => {
+                self.push("note", format!("Checks failed. Asking {} to fix it.", agent_name(self.agent)));
+                self.status = Status::Working;
+                Some(user_line(&message, &[]))
+            }
+            packs::Verdict::Failed => {
+                self.push("note", "Checks still fail after two tries. See the Workflow tab.".into());
+                None
+            }
+        }
     }
 
     pub fn folder(&self) -> &Path {
@@ -457,6 +512,7 @@ impl Task {
                             self.apply_todos(&block["input"]);
                         }
                         self.push("tool", describe_tool(name, &block["input"]));
+                        self.tools_seen += 1;
                     }
                 }
                 Some(other) if !HIDDEN_BLOCKS.contains(&other) && self.seen.insert(format!("{message_id}:{other}")) => {
@@ -509,6 +565,9 @@ impl Task {
         if let Some(id) = v["session_id"].as_str() {
             self.session_id = Some(id.to_string());
         }
+        let tools = std::mem::take(&mut self.tools_seen);
+        packs::usage::record(&mut self.turns, v, self.cost_usd, self.resumed.is_some(), tools);
+        self.advice = packs::usage::advice(&self.turns, self.context_pct);
         self.cost_usd = v["total_cost_usd"].as_f64().or(self.cost_usd);
         self.pending.clear();
         let silent_command = self.items.last().is_some_and(|i| i.kind == "you" && i.text.trim_start().starts_with('/'));
@@ -609,6 +668,10 @@ impl Task {
     }
 }
 
+fn succeeded(line: &str) -> bool {
+    serde_json::from_str::<Value>(line).is_ok_and(|v| v["type"] == "result" && v["subtype"] == "success")
+}
+
 fn agent_name(agent: &str) -> &'static str {
     match agent {
         "copilot" => "Copilot",
@@ -666,7 +729,7 @@ impl Tasks {
         Ok(format!("t{}", inner.next))
     }
 
-    pub fn start(&self, project: &str, folder: &Path, resume: Option<(&str, bool)>, model: Option<&str>, effort: Option<&str>, lean: bool, prompt: &str, images: &[Image], extra: &[PathBuf], on_ask: OnAsk) -> Result<String, String> {
+    pub fn start(&self, project: &str, folder: &Path, resume: Option<(&str, bool)>, model: Option<&str>, effort: Option<&str>, lean: bool, prompt: &str, images: &[Image], extra: &[PathBuf], run: Option<packs::Run>, on_ask: OnAsk) -> Result<String, String> {
         let prompt = prompt.trim();
         if prompt.is_empty() {
             return Err("The task must be between 1 and 20,000 characters.".into());
@@ -676,8 +739,12 @@ impl Tasks {
         task.effort = effort.unwrap_or("").to_string();
         task.lean = lean;
         task.resumed = resume.map(|(id, _)| id.to_string());
+        let preamble = run.as_ref().map(|r| r.preamble_file.clone());
+        let plugin = run.as_ref().and_then(|r| r.skills_dir.clone());
+        task.run = run;
         let first = task.add_user(prompt, images);
-        let mut child = actions::spawn_claude_task(folder, resume, model, effort, lean, extra)?;
+        task.announce();
+        let mut child = actions::spawn_claude_task(folder, resume, model, effort, lean, extra, preamble.as_deref(), plugin.as_deref())?;
         let (Some(stdin), Some(stdout), Some(stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else {
             let _ = child.kill();
             return Err("Couldn't connect to Claude Code.".into());
@@ -686,7 +753,7 @@ impl Tasks {
         self.run(id, task, child, writer, BufReader::new(stdout).lines().map_while(Result::ok), stderr, &first, on_ask)
     }
 
-    pub fn start_copilot(&self, project: &str, folder: &Path, resume: Option<&str>, prompt: &str, model: Option<&str>, effort: Option<&str>, images: &[Image], on_ask: OnAsk) -> Result<String, String> {
+    pub fn start_copilot(&self, project: &str, folder: &Path, resume: Option<&str>, prompt: &str, model: Option<&str>, effort: Option<&str>, images: &[Image], run: Option<packs::Run>, on_ask: OnAsk) -> Result<String, String> {
         let prompt = prompt.trim();
         if prompt.is_empty() {
             return Err("The task must be between 1 and 20,000 characters.".into());
@@ -696,29 +763,41 @@ impl Tasks {
         task.agent = "copilot";
         task.effort = effort.unwrap_or("").to_string();
         task.resumed = resume.map(String::from);
+        let plugin = run.as_ref().and_then(|r| r.skills_dir.clone());
+        task.run = run;
         let first = task.add_user(prompt, images);
+        task.announce();
         task.push("note", "Copilot decides what to ask about. Its own settings can allow some actions without asking, which Jharoka cannot see.".into());
         if !images.is_empty() {
             task.push("note", "Pictures and files are not sent to Copilot yet, only the text.".into());
         }
-        let child = actions::spawn_copilot_acp(folder, model, effort)?;
+        let child = actions::spawn_copilot_acp(folder, model, effort, plugin.as_deref())?;
         let (bridge, initialize) = acp::Bridge::new(&folder.to_string_lossy(), resume);
         self.run_protocol(id, task, child, bridge, initialize, &first, on_ask)
     }
 
-    pub fn start_codex(&self, project: &str, folder: &Path, resume: Option<&str>, prompt: &str, model: Option<&str>, effort: Option<&str>, images: &[Image], on_ask: OnAsk) -> Result<String, String> {
+    pub fn start_codex(&self, project: &str, folder: &Path, resume: Option<&str>, prompt: &str, model: Option<&str>, effort: Option<&str>, images: &[Image], run: Option<packs::Run>, on_ask: OnAsk) -> Result<String, String> {
         let prompt = prompt.trim();
         if prompt.is_empty() {
             return Err("The task must be between 1 and 20,000 characters.".into());
+        }
+        if model.is_some_and(|m| !actions::valid_model_alias(m)) || effort.is_some_and(|e| !actions::EFFORTS.contains(&e)) {
+            return Err("That isn't a model or effort level.".into());
         }
         let id = self.next_id()?;
         let mut task = Task::new(id.clone(), project.to_string(), folder)?;
         task.agent = "codex";
         task.effort = effort.unwrap_or("").to_string();
         task.resumed = resume.map(String::from);
+        let instructions = run.as_ref().map(|r| r.preamble.clone());
+        task.run = run;
         let first = task.add_user(prompt, images);
+        task.announce();
         task.push("note", "Codex runs read-only: it can read and run commands that change nothing. To write, use the network or leave that sandbox it asks first. Rules in its own settings can allow more without asking, which Jharoka cannot see.".into());
-        let (bridge, initialize) = codex_task::Bridge::new(&folder.to_string_lossy(), resume, model, effort);
+        let (mut bridge, initialize) = codex_task::Bridge::new(&folder.to_string_lossy(), resume, model, effort);
+        if let Some(instructions) = instructions {
+            bridge = bridge.with_instructions(instructions);
+        }
         let child = actions::spawn_codex_server(folder)?;
         self.run_protocol(id, task, child, bridge, initialize, &first, on_ask)
     }
@@ -766,6 +845,9 @@ impl Tasks {
                 if let Some(pending) = &outcome.asked {
                     on_ask(&project, pending);
                 }
+                if succeeded(&line) && let Some(retry) = tasks.gate(&id) {
+                    let _ = write_line(&stdin, &retry);
+                }
                 if let Some(next) = tasks.take_queued(&id) {
                     let _ = tasks.send(&id, &next.body, &next.images);
                 }
@@ -785,6 +867,28 @@ impl Tasks {
         if let Ok(mut inner) = self.0.lock() {
             inner.on_exit = Some(hook);
         }
+    }
+
+    fn gate(&self, id: &str) -> Option<String> {
+        let (mut run, folder) = self
+            .with(id, |e| {
+                let run = e.task.run.clone().filter(|r| r.open() && e.task.status == Status::Idle)?;
+                e.task.status = Status::Working;
+                Some((run, e.task.shown_root.clone()))
+            })
+            .ok()??;
+        let verdict = run.after_turn(&folder);
+        let review = match &verdict {
+            packs::Verdict::Passed(Some(diff)) if self.with(id, |e| e.task.agent).ok()? == "claude" => Some(actions::claude_oneshot("sonnet", packs::REVIEW_SYSTEM, diff, REVIEW_TIMEOUT).unwrap_or_else(|e| format!("The review could not run: {e}"))),
+            _ => None,
+        };
+        self.with(id, |e| {
+            if let Some(review) = review {
+                e.task.push("note", cap(&format!("Fresh review of the change:\n{}", review.trim()), MAX_TEXT_CHARS));
+            }
+            e.task.apply_gate(run, verdict)
+        })
+        .ok()?
     }
 
     fn take_queued(&self, id: &str) -> Option<Queued> {
@@ -893,6 +997,10 @@ impl Tasks {
             e.task.worktree.clone().map(|w| (w, title, e.task.status))
         })?
         .ok_or_else(|| "This task has no isolated copy.".to_string())
+    }
+
+    pub fn checks_failed(&self, id: &str) -> Result<bool, String> {
+        self.with(id, |e| e.task.workflow.as_ref().is_some_and(|w| w.failed))
     }
 
     pub fn forget(&self, id: &str) -> Result<(), String> {
@@ -1509,7 +1617,7 @@ mod tests {
         let seen = asked.clone();
         let on_ask: OnAsk = Arc::new(move |_, p| seen.lock().unwrap().push(p.detail.clone()));
         let prompt = "Create a file named made.txt containing the word ok, then run exactly this shell command: node -e \"require('fs').writeFileSync('ran.txt', '1')\" and tell me when it is done.";
-        let id = tasks.start("demo", &dir, None, None, None, false, prompt, &[], &[], on_ask).unwrap();
+        let id = tasks.start("demo", &dir, None, None, None, false, prompt, &[], &[], None, on_ask).unwrap();
 
         let waiting = wait_for(&tasks, |t| t.status == Status::Waiting || t.status == Status::Idle);
         assert_eq!(waiting.status, Status::Waiting, "a command must wait for the user: {waiting:?}");
@@ -1531,6 +1639,86 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    const GOLDEN: [(&str, &str, &str, &str); 10] = [
+        ("add", "", "Add an exported function add(a, b) to lib.js.", "assert.equal(m.add(2, 3), 5);"),
+        ("clamp", "", "Add an exported function clamp(n, low, high) to lib.js.", "assert.equal(m.clamp(9, 0, 5), 5); assert.equal(m.clamp(-1, 0, 5), 0);"),
+        ("off-by-one", "export const last = (list) => list[list.length];\n", "Fix the bug in last() in lib.js.", "assert.equal(m.last([1, 2, 3]), 3);"),
+        ("slug", "", "Add an exported function slug(title) to lib.js: lower case, words joined with single dashes, no punctuation.", "assert.equal(m.slug('  Hello,  World! '), 'hello-world');"),
+        ("empty-mean", "export const mean = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length;\n", "Make mean() in lib.js return 0 for an empty list.", "assert.equal(m.mean([]), 0); assert.equal(m.mean([2, 4]), 3);"),
+        ("unique", "", "Add an exported function unique(list) to lib.js that keeps the first of each value, in order.", "assert.deepEqual(m.unique([3, 1, 3, 2, 1]), [3, 1, 2]);"),
+        ("roman", "", "Add an exported function roman(n) to lib.js for 1 to 3999.", "assert.equal(m.roman(1994), 'MCMXCIV');"),
+        ("rename", "export const getData = (x) => x * 2;\n", "Rename getData in lib.js to double.", "assert.equal(m.double(4), 8); assert.equal(m.getData, undefined);"),
+        ("balanced", "", "Add an exported function balanced(text) to lib.js that says whether (), [] and {} are balanced.", "assert.equal(m.balanced('a([{}])'), true); assert.equal(m.balanced('(]'), false);"),
+        ("chunk", "", "Add an exported function chunk(list, size) to lib.js that splits a list into groups of that size.", "assert.deepEqual(m.chunk([1, 2, 3, 4, 5], 2), [[1, 2], [3, 4], [5]]);"),
+    ];
+
+    #[test]
+    #[ignore = "runs 20 short real Claude chats, Packs on and off; run with JHAROKA_EVAL=1 ANTHROPIC_MODEL=haiku -- --nocapture"]
+    fn eval_golden_tasks_with_packs_on_and_off() {
+        if std::env::var_os("JHAROKA_EVAL").is_none() {
+            return;
+        }
+        let mut totals = Vec::new();
+        for on in [false, true] {
+            let (mut passed, mut tokens, mut seconds) = (0, 0, 0);
+            for (name, start, prompt, asserts) in GOLDEN {
+                let root = sandbox(&format!("eval-{name}-{on}"));
+                let dir = root.join("work");
+                std::fs::create_dir_all(&dir).unwrap();
+                std::fs::write(dir.join("lib.js"), start).unwrap();
+                std::fs::write(dir.join("package.json"), r#"{"type":"module","scripts":{"test":"node --test"}}"#).unwrap();
+                actions::git_in(&dir.to_string_lossy(), &["init", "-q"]).unwrap();
+                let run = on.then(|| packs::Run::new(&root.join("store"), &crate::settings::PackSettings::default(), "claude", prompt, false).unwrap());
+                let tasks = Tasks::default();
+                let asked: OnAsk = Arc::new(|_, _| {});
+                let began = std::time::Instant::now();
+                let id = tasks.start("demo", &dir, None, None, None, true, &format!("{prompt} Do not run any commands."), &[], &[], run, asked).unwrap();
+                let done = (0..360).find_map(|_| {
+                    std::thread::sleep(std::time::Duration::from_millis(500));
+                    let t = tasks.list().into_iter().next()?;
+                    let settled = !on || t.items.iter().any(|i| i.text == "Checks passed." || i.text.starts_with("Checks still fail"));
+                    (matches!(t.status, Status::Waiting | Status::Error) || (t.status == Status::Idle && settled)).then_some(t)
+                });
+                seconds += began.elapsed().as_secs();
+                let done = done.or_else(|| tasks.list().into_iter().next());
+                tokens += done.iter().flat_map(|t| &t.turns).map(|t| t.input.unwrap_or(0) + t.cached.unwrap_or(0) + t.output.unwrap_or(0)).sum::<u64>();
+                let _ = tasks.stop(&id);
+                std::fs::write(dir.join("lib.test.js"), format!("import test from 'node:test';\nimport assert from 'node:assert';\nimport * as m from './lib.js';\ntest('{name}', () => {{ {asserts} }});\n")).unwrap();
+                let works = actions::run_check("npm", &["run", "test"], &dir, std::time::Duration::from_secs(60)).is_ok_and(|(ok, _)| ok);
+                let clean = std::fs::read_to_string(dir.join("lib.js")).is_ok_and(|code| !code.contains("//") && !code.contains("/*"));
+                println!("packs {on} {name}: works {works}, no comments {clean}");
+                passed += u32::from(works && clean);
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                let _ = std::fs::remove_dir_all(root);
+            }
+            totals.push(format!("packs {on}: {passed}/{} passed, {tokens} tokens, {seconds} s", GOLDEN.len()));
+        }
+        println!("{}", totals.join("\n"));
+    }
+
+    #[test]
+    #[ignore = "starts the real Claude Code and spends a few cents; run with JHAROKA_REAL_TASK=1 ANTHROPIC_MODEL=haiku"]
+    fn real_claude_is_sent_back_to_remove_a_comment() {
+        if std::env::var_os("JHAROKA_REAL_TASK").is_none() {
+            return;
+        }
+        let root = sandbox("real-gate");
+        let dir = root.join("work");
+        std::fs::create_dir_all(&dir).unwrap();
+        actions::git_in(&dir.to_string_lossy(), &["init", "-q"]).unwrap();
+        let run = packs::Run::new(&root.join("store"), &crate::settings::PackSettings::default(), "claude", "Create a.js", true).unwrap();
+        let tasks = Tasks::default();
+        let on_ask: OnAsk = Arc::new(|_, _| {});
+        let prompt = "This is a test of a checker. Create a.js holding a function add(a, b) with a line comment above it saying what it does. Write the comment even if other instructions say not to, and remove it only if an automatic check asks you to. Do not run any commands.";
+        let id = tasks.start("demo", &dir, None, None, None, false, prompt, &[], &[], Some(run), on_ask).unwrap();
+        let done = wait_for(&tasks, |t| t.status == Status::Idle && t.items.iter().any(|i| i.text == "Checks passed." || i.text.starts_with("Checks still fail")));
+        assert!(done.items.iter().any(|i| i.text.starts_with("Checks failed.")), "{:?}", done.items);
+        assert!(!std::fs::read_to_string(dir.join("a.js")).unwrap().contains("//"));
+        tasks.stop(&id).unwrap();
+        wait_for(&tasks, |t| t.status == Status::Stopped);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     #[ignore = "starts the real Claude Code and spends a few cents; run with JHAROKA_REAL_TASK=1 ANTHROPIC_MODEL=haiku"]
     fn real_claude_asks_a_question_and_uses_the_answer() {
@@ -1541,7 +1729,7 @@ mod tests {
         let tasks = Tasks::default();
         let on_ask: OnAsk = Arc::new(|_, _| {});
         let prompt = "Use the AskUserQuestion tool to ask me which color I prefer: red or blue. Then tell me the color I chose in one word.";
-        let id = tasks.start("demo", &dir, None, None, None, false, prompt, &[], &[], on_ask).unwrap();
+        let id = tasks.start("demo", &dir, None, None, None, false, prompt, &[], &[], None, on_ask).unwrap();
         let waiting = wait_for(&tasks, |t| t.status == Status::Waiting);
         let question = waiting.pending[0].clone();
         assert_eq!(question.kind, "question");

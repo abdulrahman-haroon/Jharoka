@@ -28,6 +28,7 @@ mod groups;
 mod hidden;
 mod mutes;
 mod names;
+mod packs;
 mod picker;
 mod plugins;
 mod piper;
@@ -65,6 +66,7 @@ use tauri::{AppHandle, Manager, State as TauriState, WindowEvent};
 struct AppState {
     claude_dir: PathBuf,
     codex_dir: PathBuf,
+    pack_offer: Mutex<Option<PathBuf>>,
     /// Log folders of every supported agent.
     roots: Vec<(PathBuf, Provider)>,
     cache: Mutex<logs::LogCache>,
@@ -96,6 +98,7 @@ struct AppState {
     claude_catalog: Mutex<Vec<actions::ClaudeModel>>,
     copilot_probe_dir: PathBuf,
     copilot_models: Mutex<Vec<copilot::CopilotModel>>,
+    codex_models: Mutex<Vec<copilot::CopilotModel>>,
     claude_usage_path: PathBuf,
     claude_probe_tried: std::sync::atomic::AtomicBool,
     machine: Mutex<system::Sampler>,
@@ -586,6 +589,14 @@ fn spawn_model_probe(app: AppHandle) {
                 fill(&state);
             }
         }
+        if let Some(result) = actions::codex_model_list(Duration::from_secs(40)) {
+            let found = codex_task::models_of(&result);
+            if !found.is_empty() {
+                if let Ok(mut m) = state.codex_models.lock() {
+                    *m = found;
+                }
+            }
+        }
         if actions::claude_available() {
             let found = actions::claude_model_ids(Duration::from_secs(40));
             if !found.is_empty() {
@@ -652,6 +663,11 @@ fn copilot_home(app: &AppHandle) -> Option<PathBuf> {
 #[tauri::command]
 fn copilot_models(app: AppHandle) -> Vec<copilot::CopilotModel> {
     app.state::<AppState>().copilot_models.lock().map(|m| m.clone()).unwrap_or_default()
+}
+
+#[tauri::command]
+fn codex_models(state: tauri::State<'_, AppState>) -> Vec<copilot::CopilotModel> {
+    state.codex_models.lock().map(|m| m.clone()).unwrap_or_default()
 }
 
 #[tauri::command]
@@ -1423,6 +1439,98 @@ async fn task_start(app: AppHandle, project: String, prompt: String, resume: Opt
     .await
 }
 
+#[derive(serde::Serialize)]
+struct CheckView {
+    id: String,
+    command: String,
+    approved: bool,
+}
+
+#[derive(serde::Serialize)]
+struct PacksView {
+    preamble_tokens: usize,
+    checks: Vec<CheckView>,
+    installed: Vec<packs::store::Installed>,
+}
+
+fn packs_store(state: &AppState) -> Result<std::path::PathBuf, String> {
+    state.settings_path.parent().map(|d| d.join("packs")).ok_or_else(|| "No data folder.".to_string())
+}
+
+#[tauri::command]
+async fn packs_view(app: AppHandle, project: String) -> Result<PacksView, String> {
+    blocking(app, move |s| {
+        let no_comments = s.settings.lock().map_err(|e| e.to_string())?.packs.no_comments;
+        let preamble_tokens = packs::estimated_tokens(&packs::preamble(no_comments)?);
+        let store = packs_store(s)?;
+        let installed = packs::store::list(&store);
+        let Some(folder) = assistant::folder_of(s, &project) else { return Ok(PacksView { preamble_tokens, checks: Vec::new(), installed }) };
+        let dir = starter::existing_dir(&folder)?;
+        let approved: Vec<String> = packs::checks::approved(&store, &dir).into_iter().map(|(c, _)| c.id).collect();
+        let checks = packs::checks::discover(&dir).into_iter().map(|c| CheckView { approved: approved.contains(&c.id), id: c.id, command: c.command }).collect();
+        Ok(PacksView { preamble_tokens, checks, installed })
+    })
+    .await
+}
+
+fn offer_pack(state: &AppState, from: std::path::PathBuf) -> Result<packs::store::Preview, String> {
+    let preview = packs::store::inspect(&packs_store(state)?, &from)?;
+    *state.pack_offer.lock().map_err(|e| e.to_string())? = Some(from);
+    Ok(preview)
+}
+
+#[tauri::command]
+async fn packs_choose(app: AppHandle) -> Result<Option<packs::store::Preview>, String> {
+    let handle = app.clone();
+    blocking(app, move |s| pick_folder(&handle, "Choose a pack folder").map(|from| offer_pack(s, from)).transpose()).await
+}
+
+#[tauri::command]
+async fn packs_draft(app: AppHandle, description: String) -> Result<packs::store::Preview, String> {
+    blocking(app, move |s| {
+        let description = description.trim();
+        if description.is_empty() || description.chars().count() > 2000 {
+            return Err("Describe the add-on in up to 2,000 characters.".into());
+        }
+        let reply = actions::claude_oneshot("sonnet", packs::draft::SYSTEM, description, std::time::Duration::from_secs(180))?;
+        let dir = packs::draft::write(&packs_store(s)?.join("drafts"), &reply, "You (drafted by AI)")?;
+        offer_pack(s, dir)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn packs_starter(app: AppHandle, id: String) -> Result<packs::store::Preview, String> {
+    blocking(app, move |s| {
+        let dir = packs::draft::starter(&packs_store(s)?.join("drafts"), &id)?;
+        offer_pack(s, dir)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn packs_install(app: AppHandle, hash: String) -> Result<(), String> {
+    blocking(app, move |s| {
+        let from = s.pack_offer.lock().map_err(|e| e.to_string())?.take().ok_or("Choose the pack again.")?;
+        packs::store::install(&packs_store(s)?, &from, &hash)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn packs_change(app: AppHandle, id: String, action: String) -> Result<(), String> {
+    blocking(app, move |s| packs::store::change(&packs_store(s)?, &id, &action)).await
+}
+
+#[tauri::command]
+async fn packs_checks(app: AppHandle, project: String, ids: Vec<String>) -> Result<(), String> {
+    blocking(app, move |s| {
+        let folder = assistant::folder_of(s, &project).ok_or("This project's folder is unknown.")?;
+        packs::checks::approve(&packs_store(s)?, &starter::existing_dir(&folder)?, &ids)
+    })
+    .await
+}
+
 /// Starts a new chat with the files waiting on Home and the voice card.
 #[tauri::command]
 async fn task_start_with_files(app: AppHandle, project: String, prompt: String, model: Option<String>, agent: Option<String>, effort: Option<String>) -> Result<String, String> {
@@ -1448,6 +1556,9 @@ fn finished_copy(state: &AppState, id: &str) -> Result<(isolation::Worktree, Str
 #[tauri::command]
 async fn task_worktree_accept(app: AppHandle, id: String) -> Result<String, String> {
     blocking(app, move |s| {
+        if s.tasks.checks_failed(&id)? {
+            return Err("The checks still fail on this copy. Ask the chat to fix them, or discard the copy.".into());
+        }
         let (copy, title) = finished_copy(s, &id)?;
         let message = isolation::accept(&copy, &title)?;
         s.tasks.forget(&id)?;
@@ -2937,6 +3048,13 @@ pub fn run() {
             dismiss_reply,
             task_start,
             task_start_with_files,
+            packs_view,
+            packs_checks,
+            packs_choose,
+            packs_draft,
+            packs_starter,
+            packs_install,
+            packs_change,
             task_list,
             task_send,
             task_decide,
@@ -2964,6 +3082,7 @@ pub fn run() {
             refresh_usage,
             claude_models,
             copilot_models,
+            codex_models,
             claude_catalog,
             agent_setup,
             task_worktree_accept,
@@ -3043,6 +3162,7 @@ pub fn run() {
             let approvals: events::Approvals = Arc::new(Mutex::new(HashMap::new()));
             // Answers left from a previous run have no hook waiting for them.
             events::clear_stale_decisions(&data.join("decisions"));
+            packs::store::purge_sessions(&data.join("packs"));
             let script_path = data.join("hooks").join("notify.ps1");
             // Keep an installed hook script in sync with this app version.
             if script_path.exists() {
@@ -3076,6 +3196,7 @@ pub fn run() {
                 home_box: std::sync::atomic::AtomicBool::new(false),
                 claude_dir: logs::claude_dir(&home),
                 codex_dir: logs::codex_dir(&home),
+                pack_offer: Default::default(),
                 roots: logs::roots(&home),
                 cache: Mutex::new(logs::LogCache::default()),
                 live: live.clone(),
@@ -3109,6 +3230,7 @@ pub fn run() {
                 claude_models: Mutex::new(Vec::new()),
                 claude_catalog: Mutex::new(Vec::new()),
                 copilot_models: Mutex::new(Vec::new()),
+                codex_models: Default::default(),
                 copilot_probe_dir: data.join("copilot-probe"),
                 claude_probe: Mutex::new(limits::usage_from_snapshot(&std::fs::read_to_string(data.join("claude-usage.json")).unwrap_or_default())),
                 claude_usage_path: data.join("claude-usage.json"),

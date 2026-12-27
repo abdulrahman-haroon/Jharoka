@@ -291,7 +291,20 @@ export type TtsStatus = { supported: boolean; engine: boolean; voices: { id: str
 export const ttsStatus = () => invoke<TtsStatus>("tts_status");
 export const ttsInstall = (voice: string) => invoke("tts_install", { voice });
 export const ttsRemove = () => invoke("tts_remove");
-export type Settings = { github: GithubSettings; alerts: AlertSettings; push: PushSettings; approvals: ApprovalSettings; sound: SoundSettings; limits: LimitSettings; history: HistorySettings; voice: VoiceSettings; speak: SpeakSettings };
+export type Settings = { github: GithubSettings; alerts: AlertSettings; push: PushSettings; approvals: ApprovalSettings; sound: SoundSettings; limits: LimitSettings; history: HistorySettings; voice: VoiceSettings; speak: SpeakSettings; packs: PackSettings };
+export type PackSettings = { auto: boolean; preset: "quick" | "balanced" | "rigorous"; no_comments: boolean };
+export type PacksView = { preamble_tokens: number; checks: { id: string; command: string; approved: boolean }[]; installed: InstalledPack[] };
+export type InstalledPack = { id: string; name: string; description: string; version: string; enabled: boolean; active: string; previous: string[] };
+export type PackPreview = { id: string; name: string; version: string; publisher: string; description: string; permissions: string[]; findings: { file: string; what: string; serious: boolean }[]; files: string[]; updates: boolean; hash: string };
+export const packsChoose = () => invoke<PackPreview | null>("packs_choose");
+export const packsStarter = (id: string) => invoke<PackPreview>("packs_starter", { id });
+export const packsDraft = (description: string) => invoke<PackPreview>("packs_draft", { description });
+export const packsInstall = (hash: string) => invoke<void>("packs_install", { hash });
+export const packsChange = (id: string, action: "enable" | "disable" | "remove" | "rollback") => invoke<void>("packs_change", { id, action });
+export type TurnUsage = { input: number | null; cached: number | null; output: number | null; cost_usd: number | null; tools: number; checks_failed: boolean };
+export type WorkflowView = { size: "small" | "medium" | "large"; tokens: number; results: string[]; failed: boolean; skills: string[] };
+export const packsView = (project: string) => invoke<PacksView>("packs_view", { project });
+export const packsChecks = (project: string, ids: string[]) => invoke<void>("packs_checks", { project, ids });
 export const decidePermission = (requestId: string, allow: boolean, reason: string, answers?: Record<string, string>) =>
   invoke("decide_permission", { requestId, allow, reason, answers });
 export const getSettings = () => invoke<Settings>("get_settings");
@@ -361,6 +374,9 @@ export type TaskRequest = { request_id: string; tool: string; summary: string; d
 export type Todo = { content: string; status: "pending" | "in_progress" | "completed"; active_form: string };
 export type TaskWorktree = { repo: string; branch: string; path: string; base: string; base_branch: string };
 export type AgentTask = {
+  workflow: WorkflowView | null;
+  turns: TurnUsage[];
+  advice: string[];
   effort: string;
   worktree: TaskWorktree | null;
   lean: boolean;
@@ -407,6 +423,7 @@ export const taskWorktreeAccept = (id: string) => invoke<string>("task_worktree_
 export type SystemStats = { cpu_percent: number | null; memory_percent: number; memory_used_mb: number; memory_total_mb: number };
 export type CopilotModelInfo = { id: string; name: string; vendor: string; efforts: string[] };
 export const copilotModels = () => invoke<CopilotModelInfo[]>("copilot_models");
+export const codexModels = () => invoke<CopilotModelInfo[]>("codex_models");
 export type ClaudeModelInfo = { id: string; name: string; short: string; hint: string; section: string };
 export const claudeCatalog = () => invoke<ClaudeModelInfo[]>("claude_catalog");
 export const claudeModels = () => invoke<string[]>("claude_models");

@@ -1060,3 +1060,14 @@ html, body, #root { height: 100%; overflow: hidden; }
 .ck-editor-own { display: grid; place-items: center; flex: none; width: 20px; height: 20px; }
 .ck-phone, .ck-phone ~ .sh-btn { display: inline-flex; align-items: center; gap: 6px; }
 .ck-phone-on svg { color: var(--sh-done); }
+.ck-workflow { display: flex; flex-direction: column; gap: 14px; padding: 16px; }
+.ck-workflow-group { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; border: 0; }
+.ck-workflow-group label { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+.ck-workflow-results { margin: 6px 0 0; padding-left: 18px; overflow-wrap: anywhere; }
+.ck-open-code { display: inline-flex; align-items: center; gap: 6px; }
+.ck-pack, .ck-pack-offer { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.ck-pack-offer { padding: 12px; border: 1px solid var(--sh-hair2); border-radius: 8px; overflow-wrap: anywhere; }
+.ck-pack-actions { display: flex; gap: 8px; }
+.ck-workflow textarea { width: 100%; resize: vertical; }
+.ck-workflow-turns { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.ck-workflow-turns th, .ck-workflow-turns td { padding: 2px 4px; text-align: right; }

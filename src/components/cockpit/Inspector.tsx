@@ -2,13 +2,14 @@ import { useEffect, useMemo, useState } from "react";
 import { claudePlugins, sessionDiff, taskChanges, type Plugin, type AgentTask, type Changes, type Session, type SessionRow } from "../../api";
 import { modelName } from "../../features/models";
 import { ModelSelect } from "./ModelSelect";
+import { WorkflowTab } from "./WorkflowTab";
 import { Diff } from "../Diff";
 import { openCode } from "../../features/code";
 import { CheckIcon, CloseIcon, GaugeIcon, InfoIcon, ListIcon, MessageIcon, PlugIcon, PrIcon } from "../Icons";
 import { duration, money, tokens } from "../../format";
 import { clock } from "../../features/projects";
 
-type Tab = "chats" | "changes" | "files" | "session" | "plan" | "plugins" | "cost";
+type Tab = "chats" | "changes" | "session" | "plan" | "plugins" | "cost" | "workflow";
 type FilePatch = { file: string; add: number; del: number; body: string };
 
 export function splitPatch(patch: string): FilePatch[] {
@@ -325,6 +326,7 @@ export function Inspector({ chats, project, task, row, live, wide, picked, canSw
     { id: "plan", label: "Plan", icon: <ListIcon size={14} />, count: task?.todos.length || undefined, foot: true },
     { id: "plugins", label: "Plugins", icon: <PlugIcon size={14} />, foot: true },
     { id: "cost", label: "Cost", icon: <GaugeIcon size={14} />, foot: true },
+    { id: "workflow", label: "Workflow", icon: <CheckIcon size={14} />, foot: true },
   ];
   const tabButton = (t: (typeof tabs)[number]) => (
     <button key={t.id} id={`ck-tab-${t.id}`} type="button" role="tab" aria-selected={tab === t.id} aria-controls="ck-tabpanel" tabIndex={tab === t.id ? 0 : -1} className={tab === t.id ? "ck-tab-on" : ""} onClick={() => setTab(t.id)}>
@@ -358,6 +360,7 @@ export function Inspector({ chats, project, task, row, live, wide, picked, canSw
         {tab === "plan" && <PlanTab task={task} />}
         {tab === "plugins" && <PluginsTab task={task} row={row} />}
         {tab === "cost" && <CostTab task={task} row={row} live={live} />}
+        {tab === "workflow" && <WorkflowTab key={project} task={task} project={project} />}
       </div>
       <div className="ck-tabs ck-tabs-foot" role="tablist" aria-label="Chat details" onKeyDown={onTabKey}>
         {tabs.filter((t) => t.foot).map(tabButton)}

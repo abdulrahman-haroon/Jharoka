@@ -36,7 +36,7 @@ function Who({ name, provider }: { name: string; provider: string }) {
 function Steps({ steps }: { steps: string[] }) {
   if (steps.length === 0) return null;
   return (
-    <ul className="ck-steps" aria-label="What Claude did">
+    <ul className="ck-steps" aria-label="Steps taken">
       {steps.map((s, i) => {
         const line = toolLine(s);
         return (
