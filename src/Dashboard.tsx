@@ -222,16 +222,18 @@ export default function Dashboard() {
     const previous = lastSelected.current;
     lastSelected.current = tab ? tabKey(tab) : "";
     setSelected(lastSelected.current);
-    if (!tab) return;
+    const used = (t: ChatTab) => !!(t.task || t.session) || tabKey(t) === lastSelected.current || hasDraft(tabKey(t));
+    if (!tab) { setChats((all) => all.filter(used)); return; }
     setCockpit((c) => ({ ...c, project: tab.project, task: tab.task, session: tab.task ? null : tab.session, fresh: !tab.task && !tab.session }));
-    setChats((all) => {
+    const place = (all: ChatTab[]) => {
       const at = all.findIndex((t) => tabKey(t) === tabKey(tab) || (!!tab.session && t.session === tab.session));
       const blank = previous === `new:${tab.project}` ? all.findIndex((t) => tabKey(t) === previous) : -1;
       if (at < 0 && blank >= 0) return all.map((t, i) => (i === blank ? tab : t));
       if (at < 0) return [...all, tab].slice(-MAX_TABS);
       if (all[at].title === tab.title && tabKey(all[at]) === tabKey(tab)) return all;
       return all.map((t, i) => (i === at ? tab : t));
-    });
+    };
+    setChats((all) => place(all).filter(used));
   }, []);
   const openChat = (tab: ChatTab) => {
     const task = agentTasks.some((t) => t.id === tab.task) ? tab.task : null;

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { sessionHistory, type AgentTask, type Session, type SessionRow } from "../../api";
 import { buildGroups, type GroupInfo } from "../../features/groups";
 import type { ProjectInfo, Tone } from "../../features/projects";
@@ -6,7 +6,7 @@ import { duration } from "../../format";
 import { ChevronIcon, FolderIcon, PlusIcon, RefreshIcon } from "../Icons";
 import { Mark } from "./Mark";
 
-type Chat = { key: string; title: string; tone: Tone; at: number; task?: string; session?: string };
+type Chat = { key: string; title: string; tone: Tone; at: number; task?: string; session?: string; sid?: string | null };
 
 export type TreeProps = {
   projects: ProjectInfo[];
@@ -24,16 +24,25 @@ const PER_PROJECT = 5;
 const kept: { toggled: Record<string, boolean>; past: SessionRow[] | null } = { toggled: {}, past: null };
 const TASK_TONE: Record<AgentTask["status"], Tone> = { working: "work", waiting: "need", idle: "done", error: "need", stopped: "idle" };
 const SESSION_TONE: Record<string, Tone> = { working: "work", needs_you: "need", done: "done" };
+const running = (s: Session) => s.state === "working" || s.agents_running > 0 || s.background.length > 0;
+const toneOf = (s: Session): Tone => (s.state === "needs_you" ? "need" : running(s) ? "work" : SESSION_TONE[s.state] ?? "idle");
+const reveal = (el: HTMLElement | null) => el?.scrollIntoView({ block: "nearest" });
+const isOn = (c: Chat, active: TreeProps["active"]) => !!active && ((!!c.task && active.task === c.task) || (!!c.sid && active.session === c.sid));
 
-function chatsOf(project: string, tasks: AgentTask[], sessions: Session[], past: SessionRow[]): Chat[] {
+function chatsOf(project: string, tasks: AgentTask[], sessions: Session[], past: SessionRow[], active: TreeProps["active"]): Chat[] {
   const own = tasks.filter((t) => t.project === project && t.status !== "stopped");
-  const taken = new Set(own.map((t) => t.session_id));
+  const taken = new Set(own.flatMap((t) => [t.session_id, t.resumed]));
   const recent = new Set(sessions.map((s) => s.id));
-  return [
-    ...own.map((t): Chat => ({ key: t.id, task: t.id, title: t.items.find((i) => i.kind === "you")?.text ?? "New chat", tone: TASK_TONE[t.status], at: Date.parse(t.started) })),
-    ...sessions.filter((s) => s.project === project && !taken.has(s.id)).map((s): Chat => ({ key: s.id, session: s.id, title: s.title || "Untitled", tone: SESSION_TONE[s.state] ?? "idle", at: Date.parse(s.last_active) })),
-    ...past.filter((s) => s.project === project && !taken.has(s.id) && !recent.has(s.id)).map((s): Chat => ({ key: s.id, session: s.id, title: s.marks.name || s.title || s.last_prompt || "Untitled", tone: "idle", at: Date.parse(s.last_active) })),
-  ].sort((a, b) => b.at - a.at).slice(0, PER_PROJECT);
+  const all = [
+    ...own.map((t): Chat => {
+      const sid = t.session_id ?? t.resumed;
+      const elsewhere = t.status === "idle" && sessions.some((s) => s.id === sid && running(s));
+      return { key: t.id, task: t.id, sid, title: t.items.find((i) => i.kind === "you")?.text ?? "New chat", tone: elsewhere ? "work" : TASK_TONE[t.status], at: Date.parse(t.started) };
+    }),
+    ...sessions.filter((s) => s.project === project && !taken.has(s.id)).map((s): Chat => ({ key: s.id, session: s.id, sid: s.id, title: s.title || "Untitled", tone: toneOf(s), at: Date.parse(s.last_active) })),
+    ...past.filter((s) => s.project === project && !taken.has(s.id) && !recent.has(s.id)).map((s): Chat => ({ key: s.id, session: s.id, sid: s.id, title: s.marks.name || s.title || s.last_prompt || "Untitled", tone: "idle", at: Date.parse(s.last_active) })),
+  ].sort((a, b) => b.at - a.at);
+  return all.filter((c, i) => i < PER_PROJECT || isOn(c, active));
 }
 
 export function ProjectTree({ projects, groups, tasks, sessions, active, onProject, onChat, onAdd, onRefresh }: TreeProps) {
@@ -46,10 +55,19 @@ export function ProjectTree({ projects, groups, tasks, sessions, active, onProje
     setToggled((t) => (kept.toggled = { ...t, [key]: !(t[key] ?? byDefault) }));
   };
   const shown = groups.length ? groups : buildGroups(projects, { labels: {}, moves: {} });
+  const activeChat = active?.task ?? active?.session ?? null;
+  const activeProject = projects.find((p) => p.name === active?.project);
+  const activeGroup = activeProject ? activeProject.group || "other" : null;
+  useEffect(() => {
+    if (!activeChat || !activeProject) return;
+    if (!past) loadPast();
+    setToggled((t) => (kept.toggled = { ...t, [`p:${activeProject.name}`]: true, [`g:${activeGroup}`]: true }));
+  }, [activeChat, activeProject?.name, activeGroup]);
 
   const projectRow = (p: ProjectInfo) => {
-    const chats = chatsOf(p.name, tasks, sessions, past ?? []);
+    const chats = chatsOf(p.name, tasks, sessions, past ?? [], active);
     const live = chats.some((c) => c.tone !== "idle");
+    const dot = p.tone !== "need" && chats.some((c) => c.tone === "work") ? "work" : p.tone;
     const key = `p:${p.name}`;
     const open = isOpen(key, live);
     return (
@@ -60,7 +78,7 @@ export function ProjectTree({ projects, groups, tasks, sessions, active, onProje
             <FolderIcon size={14} />
             <span className="ide-row-name">{p.name}</span>
           </button>
-          {p.tone !== "idle" && <span className={`sh-dot sh-${p.tone}`} aria-hidden="true" />}
+          {dot !== "idle" && <span className={`sh-dot sh-${dot}`} aria-hidden="true" />}
         </div>
         {open && (
           <ul>
@@ -69,7 +87,7 @@ export function ProjectTree({ projects, groups, tasks, sessions, active, onProje
             )}
             {chats.map((c) => (
               <li key={c.key}>
-                <button type="button" className={`ide-row ide-row-chat ${(c.task && active?.task === c.task) || (c.session && active?.session === c.session) ? "ide-row-on" : ""}`} onClick={() => onChat(p.name, { task: c.task, session: c.session })}>
+                <button type="button" ref={isOn(c, active) ? reveal : undefined} aria-current={isOn(c, active) || undefined} className={`ide-row ide-row-chat ${isOn(c, active) ? "ide-row-on" : ""}`} onClick={() => onChat(p.name, { task: c.task, session: c.session })}>
                   <Mark tone={c.tone} />
                   <span className="ide-row-name">{c.title}</span>
                   <span className="ide-row-time">{duration(Date.now() - c.at)}</span>

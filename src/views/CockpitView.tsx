@@ -97,57 +97,50 @@ function EditorMark({ name }: { name: string }) {
   return <span className="ck-editor-mark" style={{ background: color }} aria-hidden="true">{text}</span>;
 }
 
-function RunningAgents({ agents, onOpen }: { agents: Agent[]; onOpen: (a: Agent) => void }) {
+function RunningCard({ agents, commands, onOpen }: { agents: Agent[]; commands: Session["background"]; onOpen: (a: Agent) => void }) {
   const [open, setOpen] = useState(false);
   const running = agents.filter((a) => a.running);
-  const summary = [running.length ? `${running.length} running` : "", agents.length > running.length ? `${agents.length - running.length} done` : ""].filter(Boolean).join(" · ");
+  const spin = <span className="ck-agents-spin" aria-hidden="true" />;
+  const done = <span className="sh-dot sh-done" aria-hidden="true" />;
   return (
-    <section className="ck-agents" aria-label="Sub-agents">
+    <section className="ck-agents" aria-label="Running in this chat">
       <button type="button" className="ck-agents-head" aria-expanded={open} onClick={() => setOpen(!open)}>
-        {running.length ? <span className="ck-agents-spin" aria-hidden="true" /> : <span className="sh-dot sh-done" aria-hidden="true" />}
-        <span className="ck-agents-kind">{agents.length} sub-agent{agents.length === 1 ? "" : "s"}</span>
-        <span className="sh-t3">{summary}</span>
-        <span className="ck-agents-what">{open ? "" : running.map((a) => a.description || a.kind).join(", ")}</span>
+        {running.length || commands.length ? spin : done}
+        {agents.length > 0 && <span className="ck-agents-kind">{agents.length} sub-agent{agents.length === 1 ? "" : "s"}</span>}
+        {commands.length > 0 && <span className="ck-agents-kind">{commands.length} background task{commands.length === 1 ? "" : "s"}</span>}
         <ChevronIcon size={13} up={open} />
       </button>
-      {open && <ul>
-      {[...running, ...agents.filter((a) => !a.running)].map((a) => (
-        <li key={a.id}>
-          <button type="button" className="ck-agents-row" onClick={() => onOpen(a)} title="See what this agent is doing">
-            {a.running ? <span className="ck-agents-spin" aria-hidden="true" /> : <span className="sh-dot sh-done" aria-hidden="true" />}
-            <span className="ck-agents-kind">{a.kind}</span>
-            <span className="ck-agents-what">{a.description || "Working"}</span>
-            {a.background && <span className="ck-agents-bg">background</span>}
-            <span className="ck-agents-time sh-t3">{a.started ? since(a.started) : ""}</span>
-            <span className="ck-agents-open sh-accent-t">View</span>
-          </button>
-        </li>
-      ))}
-      </ul>}
-    </section>
-  );
-}
-
-
-function RunningCommands({ commands }: { commands: Session["background"] }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <section className="ck-agents" aria-label="Background tasks">
-      <button type="button" className="ck-agents-head" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span className="ck-agents-spin" aria-hidden="true" />
-        <span className="ck-agents-kind">{commands.length} background task{commands.length === 1 ? "" : "s"}</span>
-        <span className="ck-agents-what">{open ? "" : commands.map((c) => c.label).join(", ")}</span>
-        <ChevronIcon size={13} up={open} />
-      </button>
-      {open && <ul>
-        {commands.map((c, i) => (
-          <li key={i} className="ck-agents-row">
-            <span className="ck-agents-spin" aria-hidden="true" />
-            <span className="ck-agents-what" title={c.label}>{c.label}</span>
-            <span className="ck-agents-time sh-t3">{since(c.started)}</span>
-          </li>
-        ))}
-      </ul>}
+      {open && <div className="ck-agents-body">
+        {agents.length > 0 && <>
+          <p className="sh-cap">Sub-agents · {running.length ? `${running.length} running` : "all done"}</p>
+          <ul>
+            {[...running, ...agents.filter((a) => !a.running)].map((a) => (
+              <li key={a.id}>
+                <button type="button" className="ck-agents-row" onClick={() => onOpen(a)} title="See what this agent is doing">
+                  {a.running ? spin : done}
+                  <span className="ck-agents-kind">{a.kind}</span>
+                  <span className="ck-agents-what">{a.description || "Working"}</span>
+                  {a.background && <span className="ck-agents-bg">background</span>}
+                  <span className="ck-agents-time sh-t3">{a.started ? since(a.started) : ""}</span>
+                  <span className="ck-agents-open sh-accent-t">View</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>}
+        {commands.length > 0 && <>
+          <p className="sh-cap">Background tasks</p>
+          <ul>
+            {commands.map((c, i) => (
+              <li key={i} className="ck-agents-row">
+                {spin}
+                <span className="ck-agents-what" title={c.label}>{c.label}</span>
+                <span className="ck-agents-time sh-t3">{since(c.started)}</span>
+              </li>
+            ))}
+          </ul>
+        </>}
+      </div>}
     </section>
   );
 }
@@ -399,7 +392,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
           groups={groups}
           tasks={tasks}
           sessions={data?.sessions ?? []}
-          active={{ project, task: openTask, session: openSession }}
+          active={{ project, task: openTask, session: tabSession }}
           onProject={(name) => onChat(name, { fresh: true })}
           onChat={onChat}
           onAdd={() => onAdd("add")}
@@ -480,9 +473,11 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
             </div>
           </div>
         )}
+        {!openAgent && liveSession && (() => {
+          const agents = sel.kind === "session" && (runningElsewhere || liveSession.agents.some((a) => a.running)) ? liveSession.agents : [];
+          return (agents.length > 0 || liveSession.background.length > 0) && <div className="ck-bg"><RunningCard agents={agents} commands={liveSession.background} onOpen={setOpenAgent} /></div>;
+        })()}
         {task && <TaskThread t={task} onChange={onChange} onError={setError} />}
-        {sel.kind === "session" && liveSession && liveSession.agents.length > 0 && !openAgent && (runningElsewhere || liveSession.agents.some((a) => a.running)) && <RunningAgents agents={liveSession.agents} onOpen={setOpenAgent} />}
-        {!openAgent && liveSession && liveSession.background.length > 0 && <RunningCommands commands={liveSession.background} />}
         {sel.kind === "session" && openAgent && (
           <div className="ck-agent-bar">
             <button type="button" className="sh-btn sh-ghost" onClick={() => setOpenAgent(null)}>← Back to the conversation</button>

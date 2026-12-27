@@ -625,7 +625,12 @@ html, body, #root { height: 100%; overflow: hidden; }
 .ck-agents-bg { flex: none; font-size: 10px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--sh-t3); }
 .ck-agents-time { flex: none; }
 :root[data-motion="reduced"] .ck-agents-spin { animation: none; }
-
+.ck-bg { position: relative; height: 0; z-index: 5; }
+.ck-bg .ck-agents { position: absolute; top: 8px; right: 16px; width: max-content; max-width: calc(100% - 32px); padding: 0 10px; border: 1px solid var(--sh-hair2); border-radius: 8px; background: var(--sh-pane); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18); }
+.ck-bg .ck-agents:has(.ck-agents-body) { width: min(380px, calc(100% - 32px)); }
+.ck-agents-body { max-height: min(320px, 45vh); overflow-y: auto; }
+.ck-agents-body .sh-cap { margin: 0; padding: 8px 0 2px; border-top: 1px solid var(--sh-hair); }
+.ck-bg .ck-agents ul { padding-left: 0; max-height: none; overflow: visible; }
 .ck-agents-row { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; padding: 4px 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; border-radius: 4px; }
 .ck-agents-row:hover .ck-agents-what { color: var(--sh-t1); }
 .ck-agents-open { flex: none; opacity: 0; font-weight: 600; }
