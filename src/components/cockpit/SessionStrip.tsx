@@ -1,5 +1,4 @@
 import { ContextBadge } from "./ContextBadge";
-import { modelName } from "../../features/models";
 import { tokens } from "../../format";
 import { ModelSelect } from "./ModelSelect";
 
@@ -25,7 +24,7 @@ export function SessionStrip({ model, picked, context, contextTokens, mode, appl
     <div className="ck-strip sh-s" aria-label="Session">
       <span className="ck-strip-item" title={applies === "now" ? "Applies from your next message" : "Used when you continue this conversation"}>
         <ModelSelect model={model} picked={picked} effort={effort} pickedEffort={pickedEffort} onPick={onPick} onEffort={effortLocked ? undefined : onEffort} effortNote={effortLocked ? "Effort is set when a chat starts or is continued." : undefined} />
-        {picked || pickedEffort ? <span className="sh-t3">{applies === "now" ? "model: next message" : "when you continue"}</span> : <span className="sh-t3">{modelName(model)}</span>}
+        {picked || pickedEffort ? <span className="sh-t3">{applies === "now" ? "model: next message" : "when you continue"}</span> : null}
       </span>
       {context != null && (
         <span className="ck-strip-item ck-strip-ctx" title="How full this chat's window is, not the whole project. Claude Code compacts the chat a little before it is completely full.">

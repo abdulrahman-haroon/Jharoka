@@ -2,7 +2,7 @@
 
 use crate::actions::ReplyView;
 use crate::events::{AlertKind, Live, State};
-use crate::logs::{project_name, PlanLimit, Provider, Request, SessionMeta, SubAgent};
+use crate::logs::{project_name, BackgroundCommand, PlanLimit, Provider, Request, SessionMeta, SubAgent};
 use jiff::{SignedDuration, Timestamp, ToSpan, ZonedDateTime};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -58,7 +58,7 @@ pub struct SessionView {
     pub agents_total: usize,
     // The rest is filled in by lib.rs.
     /// Background commands still running.
-    pub background: usize,
+    pub background: Vec<BackgroundCommand>,
     /// Its terminal window is known and can be brought forward.
     pub has_terminal: bool,
     /// "session" or "project" while muted.
@@ -622,7 +622,7 @@ pub fn build<'a>(
             agents,
             agents_running,
             agents_total,
-            background: 0,
+            background: vec![],
             has_terminal: false,
             muted: None,
             closed: None,
@@ -871,7 +871,7 @@ mod tests {
             agents: vec![],
             agents_running: 0,
             agents_total: 0,
-            background: 0,
+            background: vec![],
             has_terminal: false,
             closed: None,
             can_stop: false,

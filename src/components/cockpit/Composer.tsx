@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { voiceClear, voiceDictation, type Attachment } from "../../api";
 import { AttachmentList, IMAGE_TYPES, MAX_ATTACHMENTS, useAttachments, useImageDrop } from "../Attachments";
 import { SpinIcon, StopIcon, VolumeIcon } from "../Icons";
+import { dropDraft, useDraft } from "../../features/drafts";
 import { rememberImages } from "../../features/sentImages";
 import { Level, MicButton, hotkeyLabel, type VoiceInfo } from "../../features/voice";
 
@@ -29,7 +30,7 @@ type Props = {
 const MAX_HEIGHT = 220;
 
 export function Composer({ placeholder, canSend, working, commands, voice, label, imageKey, sendLabel = "Send", autoFocus, onSend, onStop, onReadAloud, onError, queued, onQueue, onSteer, onInterrupt, onUnqueue }: Props) {
-  const [text, setText] = useState("");
+  const [text, setText] = useDraft(imageKey);
   const [busy, setBusy] = useState(false);
   const [menuAt, setMenuAt] = useState(0);
   const [menuClosed, setMenuClosed] = useState(false);
@@ -74,7 +75,7 @@ export function Composer({ placeholder, canSend, working, commands, voice, label
     setBusy(true);
     const previews = attachments.items.map((i) => ({ src: i.preview, name: i.name }));
     (mode === "steer" && onSteer ? onSteer(words, attachments.payload) : mode === "queue" && onQueue ? onQueue(words, attachments.payload) : onSend(words, attachments.payload))
-      .then((result) => { rememberImages(typeof result === "string" ? result : imageKey, words, previews); setText(""); attachments.clear(); })
+      .then((result) => { rememberImages(typeof result === "string" ? result : imageKey, words, previews); dropDraft(imageKey); setText(""); attachments.clear(); })
       .catch((e) => onError(String(e)))
       .finally(() => setBusy(false));
   };

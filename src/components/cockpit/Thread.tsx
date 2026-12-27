@@ -7,9 +7,12 @@ import { useLightbox } from "../Lightbox";
 import { toolLine } from "../../features/tools";
 import { ChevronIcon } from "../Icons";
 
-type Block = { kind: "you"; text: string } | { kind: "agent"; text: string; steps: string[] } | { kind: "note"; text: string };
+type Block = { kind: "you"; text: string; sent?: Sent } | { kind: "agent"; text: string; steps: string[] } | { kind: "note"; text: string; sent?: Sent };
 
-function blocks(items: TaskItem[]): Block[] {
+type Sent = { id: string; at: string; count: number };
+type Item = TaskItem & { sent?: Sent };
+
+function blocks(items: Item[]): Block[] {
   const out: Block[] = [];
   for (const item of items) {
     const last = out[out.length - 1];
@@ -17,7 +20,7 @@ function blocks(items: TaskItem[]): Block[] {
       if (last?.kind === "agent") last.steps.push(item.text);
       else out.push({ kind: "agent", text: "", steps: [item.text] });
     } else if (item.kind === "agent") out.push({ kind: "agent", text: item.text, steps: [] });
-    else out.push({ kind: item.kind, text: item.text });
+    else out.push({ kind: item.kind, text: item.text, sent: item.sent });
   }
   return out;
 }
@@ -180,7 +183,7 @@ export function QuestionCard({ taskId, r, onDone, onError }: { taskId: string; r
   );
 }
 
-function YouBubble({ taskId, text, onOpen }: { taskId: string; text: string; onOpen: (src: string, alt: string) => void }) {
+function YouBubble({ taskId, text, sent, onOpen }: { taskId: string; text: string; sent?: Sent; onOpen: (src: string, alt: string) => void }) {
   const { body, count } = splitAttached(text);
   const shown = imagesFor(taskId, body);
   return (
@@ -192,17 +195,18 @@ function YouBubble({ taskId, text, onOpen }: { taskId: string; text: string; onO
           ))}
         </ul>
       )}
+      {sent && <SentPictures id={sent.id} at={sent.at} count={sent.count} onOpen={onOpen} />}
       {withoutPastedPaths(body)}
       {count > 0 && shown.length === 0 && <div className="ck-you-note sh-s sh-t3">{count} image{count === 1 ? "" : "s"} attached</div>}
     </div>
   );
 }
 
-function earlierItems(messages: ThreadMessage[], before: number): TaskItem[] {
-  const out: TaskItem[] = [];
+function earlierItems(id: string, messages: ThreadMessage[], before: number): Item[] {
+  const out: Item[] = [];
   for (const m of messages) {
     if (!(Date.parse(m.at) < before)) continue;
-    if (m.role === "you") out.push({ kind: "you", text: m.text });
+    if (m.role === "you") out.push({ kind: "you", text: m.text, sent: m.images > 0 ? { id, at: m.at, count: m.images } : undefined });
     else {
       if (m.text) out.push({ kind: "agent", text: m.text });
       for (const step of m.steps) out.push({ kind: "tool", text: step });
@@ -212,11 +216,11 @@ function earlierItems(messages: ThreadMessage[], before: number): TaskItem[] {
 }
 
 export function TaskThread({ t, onChange, onError }: { t: AgentTask; onChange: () => void; onError: (m: string) => void }) {
-  const [before, setBefore] = useState<TaskItem[]>([]);
+  const [before, setBefore] = useState<Item[]>([]);
   useEffect(() => {
     if (!t.resumed) { setBefore([]); return; }
     let alive = true;
-    readSessionThread(t.resumed).then((r) => { if (alive) setBefore(earlierItems(r.messages, Date.parse(t.started))); }).catch(() => {});
+    readSessionThread(t.resumed).then((r) => { if (alive) setBefore(earlierItems(t.resumed!, r.messages, Date.parse(t.started))); }).catch(() => {});
     return () => { alive = false; };
   }, [t.resumed, t.started]);
   const list = blocks([...before, ...t.items]);
@@ -225,7 +229,7 @@ export function TaskThread({ t, onChange, onError }: { t: AgentTask; onChange: (
     <Feed follow={`${t.items.length}:${t.pending.length}:${t.status}`}>
       {lightbox.node}
       {list.map((b, i) => (b.kind === "you"
-        ? <YouBubble key={i} taskId={t.id} text={b.text} onOpen={lightbox.open} />
+        ? <YouBubble key={i} taskId={t.id} text={b.text} sent={b.sent} onOpen={lightbox.open} />
         : b.kind === "note"
           ? <div key={i} className="ck-note sh-s sh-t3"><span>{b.text}</span></div>
           : (

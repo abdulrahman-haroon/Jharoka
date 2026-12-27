@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { sessionToPhone, agentClis, taskInterrupt, taskQueue, taskSteer, taskUnqueue, availableProjectEditors, getSettings, openProjectEditor, projectBranch, saveSettings, sessionHistory, taskDismiss, taskReadAloud, taskSend, taskSetModel, taskStart, type TaskAgent, taskStop, workspaceForgetFolder, type Agent, type AgentCli, type AgentTask, type Dashboard, type Project, type ProjectEditor, type SessionRow } from "../api";
+import { sessionToPhone, agentClis, taskInterrupt, taskQueue, taskSteer, taskUnqueue, availableProjectEditors, getSettings, openProjectEditor, projectBranch, saveSettings, sessionHistory, taskDismiss, taskReadAloud, taskSend, taskSetModel, taskStart, type TaskAgent, taskStop, workspaceForgetFolder, type Agent, type AgentCli, type AgentTask, type Dashboard, type Project, type ProjectEditor, type Session, type SessionRow } from "../api";
 import { AgentIcon, AgentName, providerName } from "../components/Agents";
 import { ChevronIcon, FolderIcon, PlusIcon, RefreshIcon, SearchIcon, EditorIcon } from "../components/Icons";
 import { ProjectTree } from "../components/ide/ProjectTree";
@@ -129,6 +129,31 @@ function RunningAgents({ agents, onOpen }: { agents: Agent[]; onOpen: (a: Agent)
 }
 
 
+function RunningCommands({ commands }: { commands: Session["background"] }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <section className="ck-agents" aria-label="Background tasks">
+      <button type="button" className="ck-agents-head" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <span className="ck-agents-spin" aria-hidden="true" />
+        <span className="ck-agents-kind">{commands.length} background task{commands.length === 1 ? "" : "s"}</span>
+        <span className="ck-agents-what">{open ? "" : commands.map((c) => c.label).join(", ")}</span>
+        <ChevronIcon size={13} up={open} />
+      </button>
+      {open && <ul>
+        {commands.map((c, i) => (
+          <li key={i} className="ck-agents-row">
+            <span className="ck-agents-spin" aria-hidden="true" />
+            <span className="ck-agents-what" title={c.label}>{c.label}</span>
+            <span className="ck-agents-time sh-t3">{since(c.started)}</span>
+          </li>
+        ))}
+      </ul>}
+    </section>
+  );
+}
+
+const OPEN_ELSEWHERE_MS = 30 * 60_000;
+
 export function CockpitView({ target, data, tasks, projects, rawProjects, groups, onChat, voice, onProject, onAdd, onChange, onRefresh, onProjectsChange, onSelected }: Props) {
   const [sync, setSync] = useState(0);
   const remote = useRemote();
@@ -187,7 +212,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
   const matches = (...words: (string | undefined | null)[]) => !needle || words.join(" ").toLowerCase().includes(needle);
   const own = useMemo(() => tasks.filter((t) => sameProject(t.project, project)).slice().reverse(), [tasks, project]);
   const taskSessions = new Set(own.flatMap((t) => [t.session_id, t.resumed]).filter(Boolean));
-  const liveElsewhere = (data?.sessions ?? []).filter((s) => sameProject(s.project, project) && isBusy(s) && !taskSessions.has(s.id));
+  const liveElsewhere = (data?.sessions ?? []).filter((s) => sameProject(s.project, project) && (isBusy(s) || s.background.length > 0) && !taskSessions.has(s.id));
   const liveIds = new Set(liveElsewhere.map((s) => s.id));
   const earlier = history.filter((s) => sameProject(s.project, project) && !taskSessions.has(s.id) && !liveIds.has(s.id) && matches(s.marks.name, s.title, s.last_prompt, s.provider, s.marks.tags.join(" "))).slice(0, 40);
 
@@ -234,10 +259,11 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
   const title = task ? titleOf(task) : sel.kind === "session" ? sessionTitle : sel.kind === "new" ? "New task" : "";
   const openTask = sel.kind === "task" ? sel.id : null;
   const openSession = sel.kind === "session" ? sel.id : null;
+  const tabSession = openSession ?? task?.resumed ?? task?.session_id ?? null;
   useEffect(() => {
-    if (applied !== target.seq) return;
-    onSelected(project ? { project, task: openTask, session: openSession, title: openTask || openSession ? title : `New task · ${project}` } : null);
-  }, [applied, target.seq, project, openTask, openSession, title, onSelected]);
+    if (applied !== target.seq || (openTask && !task)) return;
+    onSelected(project ? { project, task: openTask, session: tabSession, title: openTask || openSession ? title : `New task · ${project}` } : null);
+  }, [applied, target.seq, project, openTask, openSession, tabSession, title, task, onSelected]);
   useEffect(() => () => onSelected(null), [onSelected]);
 
   const maxInspector = Math.max(MIN_INSPECTOR, boxWidth - projWidth - MIN_THREAD);
@@ -339,7 +365,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
               <span className={`sh-dot sh-${s.state === "needs_you" ? "need" : "work"}`} aria-hidden="true" />
               <span className="ck-conv-title">{s.title || "Conversation"}</span>
               <span className="ck-conv-time">{since(s.state_since ?? s.last_active)}</span>
-              <span className="ck-conv-meta"><AgentName provider={s.provider} /> · {busyText(s)} in <EditorIcon name={where(s.entrypoint)} size={12} /> {where(s.entrypoint)}</span>
+              <span className="ck-conv-meta"><AgentName provider={s.provider} /> · {isBusy(s) ? busyText(s) : `${s.background.length} background task${s.background.length === 1 ? "" : "s"}`} in <EditorIcon name={where(s.entrypoint)} size={12} /> {where(s.entrypoint)}</span>
             </button>
           ))}
           {own.filter((t) => matches(titleOf(t), t.agent)).map((t) => (
@@ -456,6 +482,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
         )}
         {task && <TaskThread t={task} onChange={onChange} onError={setError} />}
         {sel.kind === "session" && liveSession && liveSession.agents.length > 0 && !openAgent && (runningElsewhere || liveSession.agents.some((a) => a.running)) && <RunningAgents agents={liveSession.agents} onOpen={setOpenAgent} />}
+        {!openAgent && liveSession && liveSession.background.length > 0 && <RunningCommands commands={liveSession.background} />}
         {sel.kind === "session" && openAgent && (
           <div className="ck-agent-bar">
             <button type="button" className="sh-btn sh-ghost" onClick={() => setOpenAgent(null)}>← Back to the conversation</button>
@@ -476,7 +503,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
             <Composer key={`new-${project}`} imageKey={`new:${project}`} label="The task" placeholder={newProject ? `Ask ${providerName(newAgent)} in ${newProject} to …` : "Add a project first"} canSend={!!newProject} working={false} commands={commands} voice={voice} sendLabel="Start" autoFocus onError={setError}
               onSend={(text, images) => startTask(newProject, text, null, images)} />
           )}
-          {task && <ContextWarning used={task.context_tokens} busy={!(task.status === "idle" || ((task.status === "error" || task.status === "stopped") && !!task.session_id))} hint={live ? "Available when Claude has finished" : undefined} onCompact={() => (task.status === "idle" ? run(taskSend(task.id, "/compact", []).then(onChange)) : run(startTask(task.project, "/compact", task.session_id, [])))} />}
+          {task && <ContextWarning used={task.context_tokens} pct={task.context_pct} busy={!(task.status === "idle" || ((task.status === "error" || task.status === "stopped") && !!task.session_id))} hint={live ? "Available when Claude has finished" : undefined} onCompact={() => (task.status === "idle" ? run(taskSend(task.id, "/compact", []).then(onChange)) : run(startTask(task.project, "/compact", task.session_id, [])))} />}
           {row && resumable && row.provider === "claude" && !runningElsewhere && liveSession?.context_pct != null && <ContextWarning used={Math.round((liveSession.context_pct / 100) * CONTEXT_WINDOW_TOKENS)} busy={false} onCompact={() => run(startTask(project, "/compact", row.id, []))} />}
           {task && task.agent === "copilot" && task.status === "idle" && !!task.session_id && <div className="ck-strip sh-s" aria-label="Session"><span className="ck-strip-item" title="Copilot fixes the model when a chat starts, so a new choice restarts this chat on the same conversation when you send your next message"><CopilotModelSelect was={copilotRowModel ?? ""} value={modelPick} seen={copilotSeen} effort={effortPick} onEffort={setEffortPick} onPick={setModelPick} /><span className="sh-t3">{modelPick ? "restarts the chat on your next message" : copilotRowModel ?? "Copilot's default"}</span></span></div>}
           {task && task.agent === "claude" && <SessionStrip model={task.model} picked={liveTask ? "" : modelPick} context={task.context_pct} contextTokens={task.context_tokens} mode={task.details.permission_mode} applies={liveTask ? "now" : "next"} effort={task.effort} pickedEffort={liveTask ? "" : effortPick} effortLocked={liveTask} onPick={pickModel} onEffort={setEffortPick} onPlugins={() => setPluginsOpen(true)} />}
@@ -512,6 +539,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
           )}
           {sel.kind === "session" && runningElsewhere && liveSession?.state === "needs_you" && sessionProvider !== "claude" && <p className="ck-readonly sh-s sh-t3">{providerName(sessionProvider ?? liveSession.provider)} is waiting for your answer in its original app.</p>}
           {sel.kind === "session" && runningElsewhere && liveSession && <p className="ck-readonly sh-s sh-t3">This conversation is running in {where(liveSession.entrypoint)} right now, so Jharoka shows it live and can't send to it. {sessionProvider === "claude" ? "You can continue it here once it finishes." : "Use its original app to reply; the editor buttons open the project, not necessarily this chat."}</p>}
+          {row && resumable && !runningElsewhere && liveSession && !liveSession.closed && liveSession.entrypoint.includes("vscode") && Date.now() - Date.parse(liveSession.last_active) < OPEN_ELSEWHERE_MS && <p className="ck-readonly sh-s sh-t3">This chat may still be open in VS Code. Continuing it here starts a second Claude on the same conversation and project.</p>}
           {row && !runningElsewhere && (resumable
             ? <Composer key={row.id} imageKey={`row:${row.id}`} label="Continue this conversation" placeholder={`Continue this conversation with ${providerName(row.provider)}`} canSend working={false} commands={commands} voice={voice} sendLabel="Continue" onError={setError}
                 onSend={(text, images) => startTask(project, text, row.id, images)} />

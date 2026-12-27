@@ -4,11 +4,11 @@ import { limitLevel } from "../../features/projects";
 export const CONTEXT_WARN_TOKENS = 150_000;
 export const CONTEXT_WINDOW_TOKENS = 200_000;
 
-type Props = { used: number; busy: boolean; hint?: string; onCompact: () => void };
+type Props = { used: number; pct?: number | null; busy: boolean; hint?: string; onCompact: () => void };
 
-export function ContextWarning({ used, busy, hint, onCompact }: Props) {
+export function ContextWarning({ used, pct, busy, hint, onCompact }: Props) {
   if (used < CONTEXT_WARN_TOKENS) return null;
-  const share = Math.min(100, Math.round((used / CONTEXT_WINDOW_TOKENS) * 100));
+  const share = pct ?? Math.min(100, Math.round((used / CONTEXT_WINDOW_TOKENS) * 100));
   return (
     <div className={`ck-ctxwarn ${limitLevel(share)}`} role="status">
       <div className="ck-ctxwarn-main">

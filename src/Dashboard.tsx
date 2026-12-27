@@ -33,6 +33,8 @@ import { Palette } from "./components/Palette";
 import { TitleBar } from "./components/ide/TitleBar";
 import { Sidebar } from "./components/ide/Sidebar";
 import { Tabs, tabKey, type ChatTab } from "./components/ide/Tabs";
+import { CloseDialog } from "./components/ide/CloseDialog";
+import { dropDraft, hasDraft } from "./features/drafts";
 import { Meter, usageTitle } from "./components/ide/Meter";
 import { HomeSwitch, useHomeView } from "./components/HomeSwitch";
 import { AddProjectDialog } from "./components/AddProjectDialog";
@@ -207,7 +209,7 @@ export default function Dashboard() {
     setOpenProject(null);
     setOpenSessionId(null);
     if (id === "setup") setSetupTab("agents");
-    if (id === "cockpit") { openCockpit(cockpit.project || infos[0]?.name || ""); return; }
+    if (id === "cockpit") { openCockpit(cockpit.project || infos[0]?.name || "", cockpit); return; }
     setPage(id as PageId);
   };
 
@@ -221,17 +223,26 @@ export default function Dashboard() {
     lastSelected.current = tab ? tabKey(tab) : "";
     setSelected(lastSelected.current);
     if (!tab) return;
+    setCockpit((c) => ({ ...c, project: tab.project, task: tab.task, session: tab.task ? null : tab.session, fresh: !tab.task && !tab.session }));
     setChats((all) => {
-      const at = all.findIndex((t) => tabKey(t) === tabKey(tab));
+      const at = all.findIndex((t) => tabKey(t) === tabKey(tab) || (!!tab.session && t.session === tab.session));
       const blank = previous === `new:${tab.project}` ? all.findIndex((t) => tabKey(t) === previous) : -1;
       if (at < 0 && blank >= 0) return all.map((t, i) => (i === blank ? tab : t));
       if (at < 0) return [...all, tab].slice(-MAX_TABS);
-      if (all[at].title === tab.title) return all;
+      if (all[at].title === tab.title && tabKey(all[at]) === tabKey(tab)) return all;
       return all.map((t, i) => (i === at ? tab : t));
     });
   }, []);
-  const openChat = (tab: ChatTab) => openCockpit(tab.project, { task: tab.task, session: tab.session, fresh: !tab.task && !tab.session });
-  const closeChat = (tab: ChatTab) => {
+  const openChat = (tab: ChatTab) => {
+    const task = agentTasks.some((t) => t.id === tab.task) ? tab.task : null;
+    openCockpit(tab.project, { task, session: tab.session, fresh: !task && !tab.session });
+  };
+  const [closing, setClosing] = useState<ChatTab | null>(null);
+  const draftKeys = (tab: ChatTab) => [tab.task, tab.session && `row:${tab.session}`, !tab.task && !tab.session && `new:${tab.project}`].filter((k): k is string => !!k);
+  const closeChat = (tab: ChatTab) => (draftKeys(tab).some(hasDraft) ? setClosing(tab) : removeChat(tab));
+  const removeChat = (tab: ChatTab) => {
+    draftKeys(tab).forEach(dropDraft);
+    setClosing(null);
     setChats((all) => all.filter((t) => tabKey(t) !== tabKey(tab)));
     if (page === "cockpit" && selected === tabKey(tab)) navigate("home");
   };
@@ -270,6 +281,7 @@ export default function Dashboard() {
       <div className="sh-slot"><SetupBar setup={setup} onOpen={setWizard} /></div>
 
       <div className="ide-main">
+        {closing && <CloseDialog title={closing.title} onKeep={() => setClosing(null)} onClose={() => removeChat(closing)} />}
         <Tabs
           chats={chats}
           active={openSessionId ? "" : page === "home" ? "home" : page === "cockpit" ? selected : ""}

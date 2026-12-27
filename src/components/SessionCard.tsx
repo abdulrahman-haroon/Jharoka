@@ -161,8 +161,8 @@ export function SessionCard({ s, reply, now, onOpen }: { s: Session; reply?: Rep
         </p>
         {s.state === "needs_you" && s.message && !s.limit && <p className="session-message">{s.message}</p>}
         <LimitNotice s={s} />
-        {s.background > 0 && (
-          <p className="live-meta"><span><SpinIcon /> {s.background} background command{s.background === 1 ? "" : "s"} still running</span></p>
+        {s.background.length > 0 && (
+          <p className="live-meta"><span title={s.background.map((c) => c.label).join("\n")}><SpinIcon /> {s.background.length} background command{s.background.length === 1 ? "" : "s"} still running</span></p>
         )}
         <AgentList agents={s.agents} total={s.agents_total} now={now} />
       </div>

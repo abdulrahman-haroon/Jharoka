@@ -46,7 +46,7 @@ export type Session = {
   agents_running: number;
   agents_total: number;
   /** Background commands still running. */
-  background: number;
+  background: { label: string; started: string }[];
   has_terminal: boolean;
   muted: "session" | "project" | null;
   /** Shown as idle because its terminal or process is gone, or because you stopped it from here. */

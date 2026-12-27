@@ -1770,20 +1770,23 @@ fn build_dashboard(state: &AppState) -> Result<stats::Dashboard, String> {
     let meta = cache.meta();
     let in_app: HashSet<String> = state.tasks.list().into_iter().filter(|t| matches!(t.status, workspace::Status::Working | workspace::Status::Waiting)).filter_map(|t| t.session_id).collect();
     for v in &mut d.sessions {
-        v.background = background.get(v.id.as_str()).copied().unwrap_or(0);
+        v.background = background.get(v.id.as_str()).cloned().unwrap_or_default();
         let session = live.get(&v.id).filter(|_| v.entrypoint == "cli");
         v.has_terminal = session.is_some_and(|l| l.terminal.is_some());
         let busy = matches!(v.state, "working" | "needs_you");
         let agent_alive = session.and_then(|l| l.agent_pid).map(actions::is_agent_process);
         let window_open = session.and_then(|l| l.terminal).map(|(w, p)| actions::terminal_open(w, p));
         let stopped_at = stopped.get(&v.id).copied();
+        if agent_alive == Some(false) || window_open == Some(false) || stopped_at.is_some() {
+            v.background.clear();
+        }
         if busy && stopped_at.is_some_and(|at| v.last_active.parse::<Timestamp>().is_ok_and(|t| t <= at + jiff::SignedDuration::from_secs(5))) {
             v.closed = Some("stopped");
         } else if busy && (agent_alive == Some(false) || (agent_alive.is_none() && window_open == Some(false))) {
             v.closed = Some("closed");
         } else if busy && v.entrypoint == "sdk-cli" && v.agents_running == 0 && !in_app.contains(&v.id) {
             v.closed = Some("closed");
-        } else if busy && v.provider == logs::Provider::Claude && agent_alive.is_none() && window_open.is_none() && v.last_active.parse::<Timestamp>().is_ok_and(|t| stats::quiet_too_long(t, now.timestamp(), v.background + v.agents_running)) {
+        } else if busy && v.provider == logs::Provider::Claude && agent_alive.is_none() && window_open.is_none() && v.last_active.parse::<Timestamp>().is_ok_and(|t| stats::quiet_too_long(t, now.timestamp(), v.background.len() + v.agents_running)) {
             v.closed = Some("quiet");
         }
         let launched = meta.get(v.id.as_str()).is_some_and(|m| m.last_prompt.contains(starter::BRIEF_FILE));

@@ -107,6 +107,7 @@ export function WorklistHome({ data, tasks, projects, voice, onTask, onChat, onP
   const lists = worklist({ tasks, sessions: data?.sessions ?? [], approvals: data?.approvals ?? [], unchecked: data?.unchecked ?? [], days }, reviewed, now);
   const shown = { ...lists, earlier: lists.earlier.slice(0, EARLIER_SHOWN) };
   const start = stripStart(days, now);
+  const background = (data?.sessions ?? []).flatMap((s) => s.background.map((c) => ({ s, c })));
   const entries: Entry[] = ORDER.flatMap((section) => shown[section].map((item) => ({ item, section })));
   const current = selected(entries, pick);
   const currentId = current?.item.id;
@@ -151,6 +152,22 @@ export function WorklistHome({ data, tasks, projects, voice, onTask, onChat, onP
               <CheckIcon size={15} />
               <span><b>Nothing needs you.</b> {lists.work.length === 0 ? "No agent is working right now." : `${plural(lists.work.length, "agent")} working.`}</span>
             </p>
+          )}
+          {background.length > 0 && (
+            <details className="wl-section" open>
+              <summary><ChevronIcon size={13} /><h2>Running in the background</h2><span>{background.length}</span></summary>
+              <div className="wl-list">
+                {background.map(({ s, c }, i) => (
+                  <button key={`${s.id}:${i}`} type="button" className="wl-row" onClick={() => onChat(s.project, s.id)}>
+                    <Mark tone="work" />
+                    <span className="wl-what"><b>{c.label}</b><span>{s.title}</span></span>
+                    <span className="wl-project">{s.project}</span>
+                    <span className="wl-agent"><AgentIcon provider={s.provider} size={12} />{providerName(s.provider)}</span>
+                    <span className="wl-time">{duration(now - Date.parse(c.started))}</span>
+                  </button>
+                ))}
+              </div>
+            </details>
           )}
           {visible.map((section) => (
             <details key={section} className="wl-section" open>

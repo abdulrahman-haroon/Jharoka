@@ -212,7 +212,7 @@ mod tests {
     fn a_reset_limit_pings_once_and_not_when_it_is_old_or_still_closed() {
         let v = |reset: &str, done: bool| SessionView {
             id: "s".into(), title: String::new(), project: "web".into(), state: "needs_you", message: String::new(), started: "x".into(), last_active: "x".into(),
-            state_since: None, cost: 0.0, requests: 1, ai_credits: None, model: String::new(), entrypoint: String::new(), provider: Provider::Claude, agents: vec![], agents_running: 0, agents_total: 0, background: 0, has_terminal: false, muted: None, closed: None, can_stop: false,
+            state_since: None, cost: 0.0, requests: 1, ai_credits: None, model: String::new(), entrypoint: String::new(), provider: Provider::Claude, agents: vec![], agents_running: 0, agents_total: 0, background: vec![], has_terminal: false, muted: None, closed: None, can_stop: false,
             limit: Some(crate::stats::LimitView { kind: "five_hour".into(), resets_at: Some(reset.into()), reset: done }),
             context_pct: None,
         };
@@ -230,7 +230,7 @@ mod tests {
     fn stuck_only_for_silent_working_sessions() {
         let view = |id: &str, state: &'static str, last: &str| SessionView {
             id: id.into(), title: String::new(), project: "web".into(), state, message: String::new(), started: last.into(), last_active: last.into(),
-            state_since: None, cost: 0.0, requests: 1, ai_credits: None, model: String::new(), entrypoint: String::new(), provider: Provider::Claude, agents: vec![], agents_running: 0, agents_total: 0, background: 0, has_terminal: false, muted: None, closed: None, can_stop: false, limit: None,
+            state_since: None, cost: 0.0, requests: 1, ai_credits: None, model: String::new(), entrypoint: String::new(), provider: Provider::Claude, agents: vec![], agents_running: 0, agents_total: 0, background: vec![], has_terminal: false, muted: None, closed: None, can_stop: false, limit: None,
             context_pct: None,
         };
         let sessions = [

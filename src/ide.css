@@ -98,3 +98,8 @@
 }
 .ide-new { display: flex; align-items: center; gap: 5px; height: 24px; margin-left: 8px; padding: 0 10px; border: 1px solid var(--sh-hair2); border-radius: 6px; background: transparent; color: var(--sh-t1); font-size: 12.5px; white-space: nowrap; cursor: pointer; }
 .ide-new:hover { background: var(--sh-hover); }
+.ide-confirm { width: 380px; padding: 20px; border: 1px solid var(--sh-hair2); border-radius: 10px; background: var(--sh-pane); color: var(--sh-t1); }
+.ide-confirm::backdrop { background: rgba(0, 0, 0, 0.45); }
+.ide-confirm h2 { margin: 0 0 8px; font-size: 15px; }
+.ide-confirm p { margin: 0 0 16px; color: var(--sh-t2); overflow-wrap: anywhere; }
+.ide-confirm div { display: flex; justify-content: flex-end; gap: 8px; }

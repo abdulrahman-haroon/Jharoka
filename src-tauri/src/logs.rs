@@ -167,6 +167,17 @@ pub fn title_from(prompt: &str) -> String {
     one_line(prompt, MAX_TITLE_CHARS)
 }
 
+fn as_text<S: serde::Serializer>(t: &Timestamp, s: S) -> Result<S::Ok, S::Error> {
+    s.collect_str(t)
+}
+
+#[derive(serde::Serialize, Clone, Debug, PartialEq)]
+pub struct BackgroundCommand {
+    pub label: String,
+    #[serde(serialize_with = "as_text")]
+    pub started: Timestamp,
+}
+
 #[derive(Default)]
 pub struct FileData {
     pub requests: Vec<Request>,
@@ -185,8 +196,10 @@ pub struct FileData {
     pub(crate) total: u64,
     /// Tool call id of a Copilot question nobody has answered yet.
     pub(crate) question: Option<String>,
-    /// Background command id → (session, started).
-    pub(crate) shells: HashMap<String, (String, Timestamp)>,
+    /// Background command id → (session, what it is).
+    pub(crate) shells: HashMap<String, (String, BackgroundCommand)>,
+    /// Tool call id → what a command or monitor does, until its result says it went to the background.
+    calls: HashMap<String, String>,
     pub(crate) shells_done: HashSet<String>,
 }
 
@@ -255,11 +268,26 @@ impl FileData {
         if v["isSidechain"] == true {
             return;
         }
+        if v["type"] == "assistant" {
+            for b in v["message"]["content"].as_array().into_iter().flatten() {
+                if b["type"] != "tool_use" || !matches!(b["name"].as_str(), Some("Bash" | "PowerShell" | "Monitor")) {
+                    continue;
+                }
+                let text = |k: &str| b["input"][k].as_str().filter(|t| !t.trim().is_empty());
+                if let (Some(id), Some(what)) = (b["id"].as_str(), text("description").or_else(|| text("command").and_then(|c| c.lines().next()))) {
+                    self.calls.insert(id.to_string(), one_line(what, 80));
+                }
+            }
+            return;
+        }
         let result = &v["toolUseResult"];
-        if let (Some("user"), Some(id)) = (v["type"].as_str(), result["backgroundTaskId"].as_str()) {
-            let Some(at) = v["timestamp"].as_str().and_then(|t| t.parse::<Timestamp>().ok()) else { return };
+        let monitor = result["taskId"].as_str().filter(|_| result["timeoutMs"].is_number());
+        if let (Some("user"), Some(id)) = (v["type"].as_str(), result["backgroundTaskId"].as_str().or(monitor)) {
+            let Some(started) = v["timestamp"].as_str().and_then(|t| t.parse::<Timestamp>().ok()) else { return };
             let session = v["sessionId"].as_str().unwrap_or(fallback_session);
-            self.shells.insert(id.to_string(), (session.to_string(), at));
+            let call = v["message"]["content"].as_array().into_iter().flatten().find_map(|b| b["tool_use_id"].as_str());
+            let label = call.and_then(|c| self.calls.remove(c)).unwrap_or_else(|| "Background command".into());
+            self.shells.insert(id.to_string(), (session.to_string(), BackgroundCommand { label, started }));
         } else if let (Some("user"), Some(id)) = (v["type"].as_str(), result["task_id"].as_str()) {
             self.shells_done.insert(id.to_string());
         } else if v["type"] == "queue-operation" {
@@ -306,7 +334,8 @@ impl FileData {
         if line.contains("usage_limit_reached") && self.ingest_limit(line, fallback_session) {
             return;
         }
-        if ["\"backgroundTaskId\"", "<task-notification>", "\"task_id\""].iter().any(|k| line.contains(k)) {
+        let keys = ["\"backgroundTaskId\"", "<task-notification>", "\"task_id\"", "\"taskId\"", "\"name\":\"Bash\"", "\"name\":\"PowerShell\"", "\"name\":\"Monitor\""];
+        if keys.iter().any(|k| line.contains(k)) {
             self.ingest_background(line, fallback_session);
         }
         if line.contains("\"type\":\"user\"") {
@@ -609,18 +638,20 @@ impl LogCache {
 
     /// Background commands per session still running. One that never reported back (Claude was
     /// closed) stops counting after 8 hours.
-    pub fn background(&self, now: Timestamp) -> HashMap<&str, usize> {
+    pub fn background(&self, now: Timestamp) -> HashMap<&str, Vec<BackgroundCommand>> {
         let done: HashSet<&String> = self.files.values().flat_map(|f| &f.data.shells_done).collect();
-        let open: HashMap<&String, &str> = self
+        let open: HashMap<&String, &(String, BackgroundCommand)> = self
             .files
             .values()
             .flat_map(|f| &f.data.shells)
-            .filter(|(id, (_, at))| !done.contains(id) && now.duration_since(*at) < jiff::SignedDuration::from_hours(8))
-            .map(|(id, (session, _))| (id, session.as_str()))
+            .filter(|(id, (_, c))| !done.contains(id) && now.duration_since(c.started) < jiff::SignedDuration::from_hours(8))
             .collect();
-        let mut out = HashMap::new();
-        for session in open.into_values() {
-            *out.entry(session).or_insert(0) += 1;
+        let mut out: HashMap<&str, Vec<BackgroundCommand>> = HashMap::new();
+        for (session, command) in open.into_values() {
+            out.entry(session.as_str()).or_default().push(command.clone());
+        }
+        for list in out.values_mut() {
+            list.sort_by_key(|c| c.started);
         }
         out
     }
@@ -748,14 +779,17 @@ pub mod tests {
         let start = |id: &str| format!(r#"{{"type":"user","sessionId":"s","timestamp":"2026-06-16T11:00:00Z","toolUseResult":{{"backgroundTaskId":"{id}"}}}}"#);
         let done = r#"{"type":"queue-operation","content":"<task-notification>\n<task-id>a</task-id>\n<status>completed</status>"}"#;
         let stopped = r#"{"type":"user","toolUseResult":{"task_id":"b"}}"#;
+        let call = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Monitor","input":{"description":"Watch the release","command":"x"}}]}}"#;
+        let watch = r#"{"type":"user","sessionId":"w","timestamp":"2026-06-16T11:00:00Z","message":{"content":[{"type":"tool_result","tool_use_id":"t1"}]},"toolUseResult":{"taskId":"m","timeoutMs":1}}"#;
         let quoted = r#"{"type":"user","message":{"content":"\"backgroundTaskId\" <task-notification>"}}"#;
         let mut cache = LogCache::default();
         let mut data = FileData::default();
-        for line in [start("a"), start("b"), start("c"), done.into(), stopped.into(), quoted.into()] {
+        for line in [start("a"), start("b"), start("c"), done.into(), stopped.into(), quoted.into(), call.into(), watch.into()] {
             data.ingest(&line, "s");
         }
         cache.files.insert(PathBuf::from("s.jsonl"), CachedFile { offset: 0, data });
-        assert_eq!(cache.background("2026-06-16T12:00:00Z".parse().unwrap()).get("s"), Some(&1));
+        assert_eq!(cache.background("2026-06-16T12:00:00Z".parse().unwrap()).get("s").map(Vec::len), Some(1));
+        assert_eq!(cache.background("2026-06-16T12:00:00Z".parse().unwrap())["w"][0].label, "Watch the release");
         assert!(cache.background("2026-06-17T12:00:00Z".parse().unwrap()).is_empty());
     }
 
