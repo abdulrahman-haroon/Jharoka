@@ -28,7 +28,9 @@ Coming in the next release, for chats you start in Jharoka.
 - **Tools picked for the task:** it recommends Claude Code add-on tools for this request, with install counts and their token cost, and you can search the whole catalog. A ticked tool loads for that chat.
 - **Set once:** your rules, your team (plan, build, test, review) and your favourite tools apply without typing them again.
 - **Does it already exist?** A one-click web check before you build something.
-- **Save tokens:** on by default. The agent searches before it reads, keeps command output short, makes the smallest complete change and answers briefly.
+- **Save tokens:** on by default. The agent searches before it reads, keeps command output short, reuses before it writes and answers briefly after a change. Plans and explanations stay as long as they need to be.
+- **Cost help while you work:** long chats show how much is re-read on every message, with **Start fresh** (carries a short brief into a new chat) and **Compact**. A small task gets a suggestion to use a cheaper model and effort.
+- **Handoff:** a brief of any chat, written on your computer without using tokens, to copy to another agent or start a new chat with.
 
 ### What Save tokens changed in our test
 
@@ -36,10 +38,12 @@ Three small coding tasks, each with one follow-up, on a made-up project with Cla
 
 | Per chat | Off | On | Change |
 |---|---|---|---|
-| Estimated cost, median | $0.098 | $0.090 | 8% lower |
-| Estimated cost, average | $0.107 | $0.091 | 15% lower |
-| Words in the agent's replies, median | 95 | 56 | 41% fewer |
+| Estimated cost, median | $0.098 | $0.089 | 10% lower |
+| Estimated cost, average | $0.107 | $0.090 | 16% lower |
+| Words in the agent's replies, median | 95 | 53 | 44% fewer |
 | Runs that passed their checks | 9 of 9 | 9 of 9 | same |
+
+Asked for a plan instead of a change, the agent's plan was not shortened (two runs each, about 400 words off and 430 on).
 
 This is a small test. Identical runs differed by up to 40% in cost, and your projects and models will give other numbers. A rewritten prompt is a different matter: it usually asks for more and so uses more tokens than the short sentence it came from.
 

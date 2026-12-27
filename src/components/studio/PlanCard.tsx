@@ -20,6 +20,7 @@ export type Choice = { tools: string[]; team: string[]; plain: boolean; text?: s
 
 type Props = {
   runs: ReactNode;
+  onThrifty?: () => void;
   agent: string;
   session: string | null;
   context: number;
@@ -52,7 +53,7 @@ function Row({ name, line, meta, checked, disabled, onChange, children }: RowPro
 
 const about = (t: StudioTool) => [installsLabel(t.installs), t.always ? "on in Claude" : costLabel(t), ...(runsCode(t).length ? [`adds ${runsCode(t).join(" and ")}`] : []), ...(t.ready || t.always ? [] : ["will be fetched"])].join(" · ");
 
-export function PlanCard({ runs, agent, session, context, project, prompt, loaded, plan, onStart, onCancel, onStudio }: Props) {
+export function PlanCard({ runs, onThrifty, agent, session, context, project, prompt, loaded, plan, onStart, onCancel, onStudio }: Props) {
   const key = `${project}\n${prompt}`;
   const saved = drafts.get(key);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -272,6 +273,9 @@ export function PlanCard({ runs, agent, session, context, project, prompt, loade
           <section className="st-col" aria-label="Who does the work">
             <h3><i>3</i>Who does the work</h3>
             <div className="st-runs">{runs}</div>
+            {claude && onThrifty && plan.size === "small" && (
+              <div className="st-hint sh-s"><b>This looks small.</b> Sonnet at low effort costs less and is usually enough. <button type="button" className="sh-link" onClick={onThrifty}>Use it</button></div>
+            )}
             {!later && (
               <>
                 <span className="sh-cap">Team</span>

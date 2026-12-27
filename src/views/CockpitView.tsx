@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { sessionToPhone, agentClis, taskInterrupt, taskQueue, taskSteer, taskUnqueue, getSettings, projectBranch, saveSettings, sessionHistory, taskDismiss, taskReadAloud, taskSend, taskSetModel, taskStart, type TaskAgent, taskStop, workspaceForgetFolder, type Agent, type AgentCli, type AgentTask, type Dashboard, type Project, type Session, type SessionRow  } from "../api";
+import { handoff, sessionToPhone, agentClis, taskInterrupt, taskQueue, taskSteer, taskUnqueue, getSettings, projectBranch, saveSettings, sessionHistory, taskDismiss, taskReadAloud, taskSend, taskSetModel, taskStart, type TaskAgent, taskStop, workspaceForgetFolder, type Agent, type AgentCli, type AgentTask, type Dashboard, type Project, type Session, type SessionRow  } from "../api";
 import { AgentIcon, AgentName, providerName } from "../components/Agents";
 import { ChevronIcon, RefreshIcon, SearchIcon, EditorIcon } from "../components/Icons";
 import { ProjectTree } from "../components/ide/ProjectTree";
@@ -12,6 +12,7 @@ import { ModelSelect } from "../components/cockpit/ModelSelect";
 import { PluginsModal } from "../components/PluginsModal";
 import { Composer } from "../components/cockpit/Composer";
 import { useStudioAsk } from "../components/studio/useStudioAsk";
+import { HandoffPanel } from "../components/SessionPanels";
 import { Inspector } from "../components/cockpit/Inspector";
 import { ContextWarning, CONTEXT_WINDOW_TOKENS } from "../components/cockpit/ContextWarning";
 import { SessionStrip } from "../components/cockpit/SessionStrip";
@@ -163,6 +164,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
   const codexReady = clis.some((c) => c.id === "codex" && c.installed);
   const [effortPick, setEffortPick] = useState("");
   const [pluginsOpen, setPluginsOpen] = useState(false);
+  const [briefFor, setBriefFor] = useState("");
   const [projWidth, projHandle] = useResize("agentpulse.projectsWidth", 220, 180, 420, "left");
   const [inspWidth, setInspWidth] = useState(() => Number(readStored(WIDTH_KEY, String(DEFAULT_INSPECTOR))) || DEFAULT_INSPECTOR);
   const [wide, setWide] = useState(false);
@@ -285,6 +287,11 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
       else setSel({ kind: "task", id });
       return id;
     });
+  };
+  const startFresh = (name: string, brief: string) => {
+    setBriefFor("");
+    const carried = brief.replace(/^# Handoff: /, "Continuing: ").replace("Check the current state of the files before continuing.", "").trim();
+    return startTask(name, `${carried}\n\nDo not run anything yet: reply with one line, then wait for my next request.`, null, []);
   };
   const latest = useRef(startTask);
   latest.current = startTask;
@@ -479,16 +486,17 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
         {error && <p className="sh-error ck-err" role="alert">{error}<button type="button" className="sh-link" onClick={() => setError("")}>Dismiss</button></p>}
 
         <div className="ck-compose-wrap">
-          {studio.card(sel.kind === "new" ? runFields : <p className="sh-s sh-t2">This chat keeps {task?.model ? modelName(task.model) : "its model"}. Change it under the message box.</p>, sel.kind === "new" ? newAgent : task?.agent ?? "claude")}
+          {studio.card(sel.kind === "new" ? runFields : <p className="sh-s sh-t2">This chat keeps {task?.model ? modelName(task.model) : "its model"}. Change it under the message box.</p>, sel.kind === "new" ? newAgent : task?.agent ?? "claude", sel.kind === "new" ? () => { setNewModel("sonnet"); setNewEffort("low"); } : undefined)}
           {sel.kind === "new" && (
             <Composer key={`new-${project}`} imageKey={`new:${project}`} label="The task" placeholder={newProject ? `Ask ${providerName(newAgent)} in ${newProject} to …` : "Add a project first"} canSend={!!newProject} working={false} commands={commands} voice={voice} sendLabel="Start" autoFocus onError={setError}
               onSend={startNew} />
           )}
-          {task && <ContextWarning used={task.context_tokens} pct={task.context_pct} busy={!(task.status === "idle" || ((task.status === "error" || task.status === "stopped") && !!task.session_id))} hint={live ? "Available when Claude has finished" : undefined} onCompact={() => (task.status === "idle" ? run(taskSend(task.id, "/compact", []).then(onChange)) : run(startTask(task.project, "/compact", task.session_id, [])))} />}
+          {task && <ContextWarning onFresh={task.agent === "claude" && task.session_id ? () => run(handoff(task.session_id!).then((brief) => startFresh(task.project, brief))) : undefined} used={task.context_tokens} pct={task.context_pct} busy={!(task.status === "idle" || ((task.status === "error" || task.status === "stopped") && !!task.session_id))} hint={live ? "Available when Claude has finished" : undefined} onCompact={() => (task.status === "idle" ? run(taskSend(task.id, "/compact", []).then(onChange)) : run(startTask(task.project, "/compact", task.session_id, [])))} />}
           {row && resumable && row.provider === "claude" && !runningElsewhere && liveSession?.context_pct != null && <ContextWarning used={Math.round((liveSession.context_pct / 100) * CONTEXT_WINDOW_TOKENS)} busy={false} onCompact={() => run(startTask(project, "/compact", row.id, []))} />}
           {task && task.agent === "copilot" && task.status === "idle" && !!task.session_id && <div className="ck-strip sh-s" aria-label="Session"><span className="ck-strip-item" title="Copilot fixes the model when a chat starts, so a new choice restarts this chat on the same conversation when you send your next message"><CopilotModelSelect was={copilotRowModel ?? ""} value={modelPick} seen={copilotSeen} effort={effortPick} onEffort={setEffortPick} onPick={setModelPick} /><span className="sh-t3">{modelPick ? "restarts the chat on your next message" : copilotRowModel ?? "Copilot's default"}</span></span></div>}
           {task && task.agent === "codex" && task.status === "idle" && !!task.session_id && <div className="ck-strip sh-s" aria-label="Session"><span className="ck-strip-item" title="A new choice restarts this chat on the same conversation when you send your next message"><CopilotModelSelect agent="codex" was={task.model || ""} value={modelPick} seen={[]} effort={effortPick} onEffort={setEffortPick} onPick={setModelPick} /><span className="sh-t3">{modelPick || effortPick ? "restarts the chat on your next message" : task.model}</span></span></div>}
-          {task && task.agent === "claude" && <SessionStrip model={task.model} picked={liveTask ? "" : modelPick} context={task.context_pct} contextTokens={task.context_tokens} mode={task.details.permission_mode} applies={liveTask ? "now" : "next"} effort={task.effort} pickedEffort={liveTask ? "" : effortPick} effortLocked={liveTask} onPick={pickModel} onEffort={setEffortPick} onPlugins={() => setPluginsOpen(true)} />}
+          {task && briefFor === task.id && task.session_id && <div className="ck-brief"><button type="button" className="sh-link sh-s" onClick={() => setBriefFor("")}>Close</button><HandoffPanel id={task.session_id} onStart={task.agent === "claude" ? (brief) => run(startFresh(task.project, brief)) : undefined} /></div>}
+          {task && task.agent === "claude" && <SessionStrip onHandoff={task.session_id ? () => setBriefFor(briefFor === task.id ? "" : task.id) : undefined} model={task.model} picked={liveTask ? "" : modelPick} context={task.context_pct} contextTokens={task.context_tokens} mode={task.details.permission_mode} applies={liveTask ? "now" : "next"} effort={task.effort} pickedEffort={liveTask ? "" : effortPick} effortLocked={liveTask} onPick={pickModel} onEffort={setEffortPick} onPlugins={() => setPluginsOpen(true)} />}
           {row && resumable && row.provider === "copilot" && !runningElsewhere && <div className="ck-strip sh-s" aria-label="Session"><span className="ck-strip-item" title="Used when you continue this conversation"><CopilotModelSelect was={row.model && row.model !== "copilot" ? row.model : ""} value={modelPick} seen={copilotSeen} effort={effortPick} onEffort={setEffortPick} onPick={setModelPick} /><span className="sh-t3">{modelPick ? "when you continue" : row.model && row.model !== "copilot" ? row.model : "Copilot's default"}</span></span>{liveSession?.context_pct != null && <span className="ck-strip-item ck-strip-ctx" title="How full this chat's window is."><ContextBadge pct={liveSession.context_pct} label="used" /><span>{Math.max(0, 100 - liveSession.context_pct)}% left</span></span>}<span className="ck-strip-item" title="Copilot decides what to ask about">Asks before commands</span></div>}
           {row && resumable && row.provider === "codex" && !runningElsewhere && <div className="ck-strip sh-s" aria-label="Session"><span className="ck-strip-item" title="Used when you continue this conversation"><CopilotModelSelect agent="codex" was={row.model ?? ""} value={modelPick} seen={[]} effort={effortPick} onEffort={setEffortPick} onPick={setModelPick} /><span className="sh-t3">{modelPick ? "when you continue" : row.model ?? "Codex's default"}</span></span></div>}
           {row && resumable && row.provider === "claude" && !runningElsewhere && <SessionStrip model={row.model} picked={modelPick} context={liveSession?.context_pct ?? null} contextTokens={null} mode="default" applies="next" pickedEffort={effortPick} onPick={pickModel} onEffort={setEffortPick} onPlugins={() => setPluginsOpen(true)} />}

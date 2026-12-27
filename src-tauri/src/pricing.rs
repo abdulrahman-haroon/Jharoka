@@ -10,17 +10,20 @@ pub struct Price {
 
 /// (model-id fragment, input, output, cache read). More specific fragments first,
 /// because matching is by substring ("opus-5" would also match "opus-5-5").
+/// Claude 5.6 rates checked 2026-12-27.
 const TABLE: &[(&str, f64, f64, f64)] = &[
     ("fable-5-2", 8.0, 40.0, 0.20),
     ("mythos-5-2", 8.0, 40.0, 0.20),
     ("fable-5-1", 10.0, 50.0, 0.25),
     ("mythos-5-1", 10.0, 50.0, 0.25),
     ("fable-5", 10.0, 50.0, 1.00),
+    ("opus-5-6", 4.0, 20.0, 0.20),
     ("opus-5-5", 4.0, 20.0, 0.20),
     ("opus-5", 5.0, 25.0, 0.50),
     ("opus-4-8", 5.0, 25.0, 0.50),
     ("opus-4-7", 5.0, 25.0, 0.50),
     ("opus-4-6", 5.0, 25.0, 0.50),
+    ("sonnet-5-6", 2.0, 10.0, 0.10),
     ("sonnet-5-5", 2.0, 10.0, 0.10),
     ("sonnet-5", 2.0, 10.0, 0.20),
     ("sonnet-4-6", 3.0, 15.0, 0.30),
@@ -122,6 +125,8 @@ mod tests {
     #[test]
     fn specific_models_win_over_prefixes() {
         assert_eq!(price_for("claude-opus-5-5", 0).unwrap().input, 4.0);
+        assert_eq!(price_for("claude-opus-5-6", 0).unwrap().input, 4.0);
+        assert_eq!(price_for("claude-sonnet-5-6", 0).unwrap().cache_read, 0.10);
         assert_eq!(price_for("claude-opus-5", 0).unwrap().input, 5.0);
         assert_eq!(price_for("claude-fable-5-2", 0).unwrap().cache_read, 0.20);
         assert!(price_for("<synthetic>", 0).is_none());

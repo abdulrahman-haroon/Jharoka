@@ -31,8 +31,8 @@ export function useStudioAsk() {
       }));
     });
 
-  const card = (runs: ReactNode, agent: string) => asking && createPortal(
-    <PlanCard runs={runs} agent={agent} session={asking.session ?? null} context={asking.context} project={asking.project} prompt={asking.text} loaded={asking.loaded} plan={asking.plan} onStart={asking.start} onCancel={asking.cancel} onStudio={() => { asking.cancel(); openStudio(); }} />,
+  const card = (runs: ReactNode, agent: string, onThrifty?: () => void) => asking && createPortal(
+    <PlanCard runs={runs} onThrifty={onThrifty} agent={agent} session={asking.session ?? null} context={asking.context} project={asking.project} prompt={asking.text} loaded={asking.loaded} plan={asking.plan} onStart={asking.start} onCancel={asking.cancel} onStudio={() => { asking.cancel(); openStudio(); }} />,
     document.querySelector(".shell") ?? document.body,
   );
   return { ask, card };

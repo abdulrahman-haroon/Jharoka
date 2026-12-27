@@ -73,3 +73,8 @@
 .st-ask { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .st-questions { margin: 0; padding-left: 18px; }
 .st-better { width: 100%; box-sizing: border-box; min-height: 220px; max-height: 48vh; field-sizing: content; resize: vertical; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--sh-hair2); background: var(--sh-raise); color: inherit; font: inherit; }
+.ck-brief { display: flex; flex-direction: column; gap: 8px; flex: none; margin: 0 0 8px; padding: 12px; border: 1px solid var(--sh-hair2); border-radius: 12px; }
+.ck-brief > .sh-link { align-self: flex-end; }
+.ck-brief p { margin: 0; }
+.ck-brief textarea { flex: none; width: 100%; box-sizing: border-box; height: 24vh; min-height: 96px; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--sh-hair2); background: var(--sh-raise); color: inherit; font: inherit; resize: vertical; }
+.ck-brief .confirm-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }

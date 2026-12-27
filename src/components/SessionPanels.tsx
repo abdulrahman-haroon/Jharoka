@@ -67,7 +67,7 @@ export function EditPanel({ s, onSaved }: { s: SessionRow; onSaved: (m: Marks) =
   );
 }
 
-export function HandoffPanel({ id }: { id: string }) {
+export function HandoffPanel({ id, onStart }: { id: string; onStart?: (brief: string) => void }) {
   const [text, setText] = useState<string | null>(null);
   const [status, setStatus] = useState("");
   useEffect(() => { handoff(id).then(setText).catch((e) => setStatus(String(e))); }, [id]);
@@ -78,7 +78,8 @@ export function HandoffPanel({ id }: { id: string }) {
       <textarea rows={12} value={text} onChange={(e) => setText(e.target.value)} aria-label="Handoff brief" />
       <div className="confirm-actions">
         <span className="muted" role="status">{status}</span>
-        <button className="primary" onClick={() => navigator.clipboard.writeText(text).then(() => setStatus("Copied."), () => setStatus("Couldn't copy. Select the text and press Ctrl+C."))}>Copy</button>
+        <button className={onStart ? "sh-btn" : "primary"} onClick={() => navigator.clipboard.writeText(text).then(() => setStatus("Copied."), () => setStatus("Couldn't copy. Select the text and press Ctrl+C."))}>Copy</button>
+        {onStart && <button className="sh-btn sh-pri" onClick={() => onStart(text)}>Start a new chat with it</button>}
       </div>
     </>
   );

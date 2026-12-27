@@ -54,7 +54,7 @@ pub enum Verdict {
     Failed,
 }
 
-const SAVE_TOKENS: &str = "Spend few tokens without doing less than was asked.\nSearch before reading, read only the part you need, and do not read a file again unless it changed.\nKeep command output short: filter or cut long logs, and never print whole files into the chat.\nReuse what the project already has and make the smallest change that fully does the job.\nAnswer in a few short lines: no plan repeated back, no recap of the code you wrote.";
+const SAVE_TOKENS: &str = "Spend few tokens without doing less than was asked.\nSearch before reading, read only the part you need, and do not read a file again unless it changed.\nKeep command output short: filter or cut long logs, and never print whole files into the chat.\nBefore writing code, check in this order: is it needed, does the project already have it, does the language or an installed package do it. Then write the smallest change that fully does the job.\nAfter a change, answer in a few short lines: no plan repeated back, no recap of the code you wrote.\nWhen you are asked to plan, explain, review or compare, or the task is large, write as much as it needs.";
 
 fn core() -> Result<manifest::Pack, String> {
     manifest::parse(include_str!("../../packs/core-workflow.json"))

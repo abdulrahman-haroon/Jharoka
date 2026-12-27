@@ -17,9 +17,10 @@ type Props = {
   onPick: (id: string) => void;
   onEffort?: (id: string) => void;
   onPlugins?: () => void;
+  onHandoff?: () => void;
 };
 
-export function SessionStrip({ model, picked, context, contextTokens, mode, applies, effort, pickedEffort, effortLocked, onPick, onEffort, onPlugins }: Props) {
+export function SessionStrip({ model, picked, context, contextTokens, mode, applies, effort, pickedEffort, effortLocked, onPick, onEffort, onPlugins, onHandoff }: Props) {
   return (
     <div className="ck-strip sh-s" aria-label="Session">
       <span className="ck-strip-item" title={applies === "now" ? "Applies from your next message" : "Used when you continue this conversation"}>
@@ -33,6 +34,7 @@ export function SessionStrip({ model, picked, context, contextTokens, mode, appl
         </span>
       )}
       {mode && <span className="ck-strip-item" title="Permission mode of this conversation">{MODES[mode] ?? mode}</span>}
+      {onHandoff && <button type="button" className="ck-strip-item ck-strip-btn" title="A short brief of this chat, to copy or to start fresh with. Uses no tokens." onClick={onHandoff}>Handoff</button>}
       {onPlugins && <button type="button" className="ck-strip-item ck-strip-btn" title="See, turn on or off, and add Claude Code plugins" onClick={onPlugins}>Plugins</button>}
     </div>
   );
