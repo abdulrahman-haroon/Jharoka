@@ -1494,6 +1494,8 @@ select.mute { appearance: none; -webkit-appearance: none; width: auto; padding-r
 .compare-form select, .compare-form textarea { font: inherit; font-size: 13.5px; font-weight: 400; color: var(--ink); background: var(--page); border: 1px solid var(--border-strong); border-radius: 10px; padding: 9px 12px; max-width: 100%; }
 .compare-form select { align-self: flex-start; min-width: 240px; }
 .compare-form textarea { resize: vertical; }
+.compare-form [role="group"] { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.compare-form .field-label { margin: 0; font-size: 12.5px; color: var(--ink-2); }
 .compare-none { padding: 6px 4px; }
 .compare-card { display: flex; flex-direction: column; gap: 14px; }
 .compare-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
