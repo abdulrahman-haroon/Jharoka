@@ -9,8 +9,13 @@
 # Anything else (off, app closed, timeout, bad answer, any error) prints nothing and exits 0,
 # so Claude Code shows its normal permission prompt. Nothing is ever approved by default.
 #
+#
 # Hook input is untrusted: it is re-serialized as JSON or placed into toast text nodes,
 # never executed or interpolated into XML. Keep this file ASCII (PowerShell 5.1 reads it as ANSI).
+
+param([string]$Agent)
+$codex = $Agent -eq 'codex'
+$name = if ($codex) { 'Codex' } else { 'Claude' }
 
 # A chat Jharoka started itself reports through its own connection; doing it twice made every
 # permission request appear again in the widget and ring again.
@@ -20,6 +25,7 @@ $ErrorActionPreference = 'Stop'
 $dir = Join-Path $env:LOCALAPPDATA 'dev.agentpulse.app'
 
 function Add-AgentPulseEvent([System.Collections.IDictionary]$fields) {
+    if ($codex) { $fields['agent'] = 'codex' }
     $fields['ts'] = (Get-Date).ToUniversalTime().ToString('o')
     $line = $fields | ConvertTo-Json -Compress -Depth 4
     # UTF-8 without BOM, one line per event; the app reads complete lines only.
@@ -58,10 +64,15 @@ function Test-AgentPulseRunning { [bool](Get-Process -Name 'AgentPulse' -ErrorAc
 try {
     [Console]::InputEncoding = [Text.Encoding]::UTF8
     $evt = [Console]::In.ReadToEnd() | ConvertFrom-Json
-    $known = 'SessionStart', 'UserPromptSubmit', 'Notification', 'PermissionRequest', 'Stop', 'SessionEnd'
+    $known = 'SessionStart', 'UserPromptSubmit', 'Notification', 'PermissionRequest', 'Stop', 'SessionEnd', 'Interrupt'
     if ($evt.hook_event_name -notin $known) { exit 0 }
-    $project = if ($evt.cwd) { Split-Path -Leaf $evt.cwd } else { 'Claude Code' }
+    $project = if ($evt.cwd) { Split-Path -Leaf $evt.cwd } else { $name }
     [void](New-Item -ItemType Directory -Force $dir)
+
+    if ($codex -and $evt.hook_event_name -eq 'PermissionRequest') {
+        $evt.hook_event_name = 'Notification'
+        $evt | Add-Member -NotePropertyName message -NotePropertyValue "Wants to use $($evt.tool_name)" -Force
+    }
 
     if ($evt.hook_event_name -eq 'PermissionRequest') {
         $settingsFile = Join-Path $dir 'settings.json'
@@ -121,7 +132,7 @@ try {
         message = [string]$evt.message; notification_type = [string]$evt.notification_type
     }
     # Once per session: walking the process tree costs a few hundred ms.
-    if ($evt.hook_event_name -eq 'SessionStart') {
+    if ($evt.hook_event_name -eq 'SessionStart' -and -not $codex) {
         try {
             $term = Get-TerminalWindow
             if ($term) { $fields['term_window'] = $term.window; $fields['term_pid'] = $term.pid }
@@ -134,8 +145,8 @@ try {
     if (Test-AgentPulseRunning) { exit 0 }
 
     switch ($evt.hook_event_name) {
-        'Stop'         { $title = "Claude finished: $project"; $body = 'Task complete.' }
-        'Notification' { $title = "Claude needs you: $project"; $body = [string]$evt.message }
+        'Stop'         { $title = "$name finished: $project"; $body = 'Task complete.' }
+        'Notification' { $title = "$name needs you: $project"; $body = [string]$evt.message }
         default        { exit 0 }
     }
     if ($body.Length -gt 200) { $body = $body.Substring(0, 200) + '...' }

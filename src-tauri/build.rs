@@ -95,6 +95,7 @@ fn main() {
         "open_dashboard",
         "open_session",
         "focus_session",
+        "show_session",
         "available_project_editors",
         "open_project_editor",
         "continue_after_limit",

@@ -94,6 +94,10 @@ try {
     $after = (Get-Content (Join-Path $data 'events.jsonl')).Count
     Assert 'a chat started inside the app: nothing recorded, nothing printed' (-not $out -and $before -eq $after) "$out $before $after"
 
+    $out = '{"hook_event_name":"PermissionRequest","session_id":"c1","cwd":"C:\\code\\demo","tool_name":"Bash","tool_input":{"command":"ls"}}' | powershell -NoProfile -ExecutionPolicy Bypass -File $script -Agent codex
+    $ev = Get-Content (Join-Path $data 'events.jsonl') | Select-Object -Last 1 | ConvertFrom-Json
+    Assert 'codex permission request: recorded as needs-you, never answered' (-not $out -and $ev.event -eq 'Notification' -and $ev.agent -eq 'codex') "$out $($ev | ConvertTo-Json -Compress)"
+
     $left = @(Get-ChildItem (Join-Path $data 'decisions')).Count
     Assert 'no leftover answer files' ($left -eq 0) "$left left"
 } finally {

@@ -1,4 +1,4 @@
-//! Connect/disconnect AgentPulse's hook in Claude Code's `settings.json`.
+//! Connect/disconnect AgentPulse's hook in Claude Code's `settings.json` and Codex's `hooks.json`.
 //! The JSON edits are pure functions (tested); file I/O backs up, then writes atomically.
 //! Only entries whose command runs our `notify.ps1` are ever added or removed.
 
@@ -7,6 +7,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 pub const HOOK_EVENTS: [&str; 6] = ["SessionStart", "UserPromptSubmit", "Notification", "PermissionRequest", "Stop", "SessionEnd"];
+
+pub const CODEX_EVENTS: [&str; 5] = ["SessionStart", "UserPromptSubmit", "PermissionRequest", "Stop", "Interrupt"];
 
 /// Seconds Claude Code lets the PermissionRequest hook run. Longer than the longest wait the
 /// script allows (settings::MAX_APPROVAL_WAIT) so the script, not a kill, ends the wait.
@@ -45,12 +47,27 @@ pub fn command_for(script: &Path) -> String {
     format!("powershell -NoProfile -ExecutionPolicy Bypass -File \"{p}\"")
 }
 
-pub fn status(settings: &Value) -> HookStatus {
-    let (mut installed, mut missing): (Vec<String>, Vec<String>) = HOOK_EVENTS.iter().map(|e| e.to_string()).partition(|e| {
+fn partition(settings: &Value, events: &[&str]) -> (Vec<String>, Vec<String>) {
+    events.iter().map(|e| e.to_string()).partition(|e| {
         settings["hooks"][e]
             .as_array()
             .is_some_and(|groups| groups.iter().any(|g| g["hooks"].as_array().is_some_and(|hs| hs.iter().any(|h| h["command"].as_str().is_some_and(is_ours)))))
-    });
+    })
+}
+
+pub fn codex_status(hooks: &Value) -> HookStatus {
+    let (installed, missing) = partition(hooks, &CODEX_EVENTS);
+    HookStatus { installed, missing }
+}
+
+pub fn codex_trusted(config: &str) -> bool {
+    ["session_start", "user_prompt_submit", "permission_request", "stop", "interrupt"]
+        .iter()
+        .all(|e| config.contains(&format!("hooks.json:{e}:")))
+}
+
+pub fn status(settings: &Value) -> HookStatus {
+    let (mut installed, mut missing) = partition(settings, &HOOK_EVENTS);
     if is_our_status_line(settings) { &mut installed } else { &mut missing }.push(STATUS_LINE.into());
     HookStatus { installed, missing }
 }
@@ -104,7 +121,7 @@ pub fn restore_status_line(mut settings: Value, original: Option<Value>) -> Valu
 pub fn disconnect(mut settings: Value) -> Result<Value, String> {
     let Some(hooks) = settings.get_mut("hooks") else { return Ok(settings) };
     let hooks = hooks.as_object_mut().ok_or("`hooks` in settings.json isn't an object; not touching it.")?;
-    for event in HOOK_EVENTS {
+    for event in HOOK_EVENTS.into_iter().chain(CODEX_EVENTS) {
         let Some(groups) = hooks.get_mut(event) else { continue };
         let groups = groups.as_array_mut().ok_or_else(|| format!("`hooks.{event}` isn't a list; not touching it."))?;
         for g in groups.iter_mut() {
@@ -125,6 +142,14 @@ pub fn disconnect(mut settings: Value) -> Result<Value, String> {
 
 /// Adds exactly one AgentPulse entry per event (replacing older ones), keeping everything else.
 pub fn connect(settings: Value, command: &str) -> Result<Value, String> {
+    add(settings, command, &HOOK_EVENTS)
+}
+
+pub fn connect_codex(hooks: Value, command: &str) -> Result<Value, String> {
+    add(hooks, &format!("{command} -Agent codex"), &CODEX_EVENTS)
+}
+
+fn add(settings: Value, command: &str, events: &[&str]) -> Result<Value, String> {
     if !settings.is_object() {
         return Err("settings.json isn't a JSON object; not touching it.".into());
     }
@@ -132,9 +157,10 @@ pub fn connect(settings: Value, command: &str) -> Result<Value, String> {
     let root = settings.as_object_mut().expect("checked above");
     let hooks = root.entry("hooks").or_insert_with(|| Value::Object(Map::new()));
     let hooks = hooks.as_object_mut().ok_or("`hooks` in settings.json isn't an object; not touching it.")?;
-    for event in HOOK_EVENTS {
+    let codex = events.len() == CODEX_EVENTS.len();
+    for &event in events {
         let mut hook = json!({ "type": "command", "command": command });
-        if event == "PermissionRequest" {
+        if event == "PermissionRequest" && !codex {
             hook["timeout"] = json!(PERMISSION_HOOK_TIMEOUT);
         }
         let groups = hooks.entry(event).or_insert_with(|| json!([]));
@@ -155,17 +181,22 @@ pub fn read_settings(path: &Path) -> Result<Value, String> {
     }
 }
 
-const BACKUP_PREFIX: &str = "settings.json.agentpulse-backup-";
+const BACKUP_MARK: &str = ".agentpulse-backup-";
+
+fn file_name(path: &Path) -> String {
+    path.file_name().unwrap_or_default().to_string_lossy().into_owned()
+}
 
 /// Keeps the oldest backup (the user's settings before AgentPulse ever touched them) and the
 /// newest one; deletes the ones in between so clicks don't pile up files in ~/.claude.
 fn prune_backups(settings: &Path) {
+    let prefix = file_name(settings) + BACKUP_MARK;
     let Some(dir) = settings.parent() else { return };
     let Ok(entries) = fs::read_dir(dir) else { return };
     let mut backups: Vec<PathBuf> = entries
         .flatten()
         .map(|e| e.path())
-        .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with(BACKUP_PREFIX)))
+        .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with(&prefix)))
         .collect();
     backups.sort();
     if backups.len() > 2 {
@@ -181,14 +212,14 @@ pub fn write_settings(path: &Path, value: &Value) -> Result<Option<PathBuf>, Str
     let backup = if path.exists() {
         // Millisecond names sort by time and can't overwrite each other on quick clicks.
         let stamp = jiff::ZonedDateTime::now().strftime("%Y%m%d-%H%M%S-%3f");
-        let b = path.with_file_name(format!("{BACKUP_PREFIX}{stamp}"));
+        let b = path.with_file_name(format!("{}{BACKUP_MARK}{stamp}", file_name(path)));
         fs::copy(path, &b).map_err(|e| format!("Couldn't back up settings.json: {e}"))?;
         prune_backups(path);
         Some(b)
     } else {
         None
     };
-    let tmp = path.with_file_name("settings.json.agentpulse-tmp");
+    let tmp = path.with_file_name(file_name(path) + ".agentpulse-tmp");
     let text = serde_json::to_string_pretty(value).map_err(|e| e.to_string())? + "\n";
     fs::write(&tmp, text).map_err(|e| e.to_string())?;
     fs::rename(&tmp, path).map_err(|e| e.to_string())?;
@@ -271,6 +302,24 @@ mod tests {
     }
 
     #[test]
+    fn codex_connect_adds_its_events_and_disconnect_removes_them() {
+        let mine = json!({ "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "mine.sh" }] }] } });
+        let s = connect_codex(mine.clone(), CMD).unwrap();
+        assert!(codex_status(&s).missing.is_empty());
+        assert_eq!(s["hooks"]["Stop"][1]["hooks"][0]["command"], format!("{CMD} -Agent codex"));
+        assert!(s["hooks"]["PermissionRequest"][0]["hooks"][0].get("timeout").is_none());
+        assert_eq!(disconnect(s).unwrap(), mine);
+    }
+
+    #[test]
+    fn codex_trust_needs_every_event() {
+        let one = |e: &str| format!("[hooks.state.'C:\\u\\.codex\\hooks.json:{e}:0:0']\ntrusted_hash = \"sha256:00\"\n");
+        let all: String = ["session_start", "user_prompt_submit", "permission_request", "stop", "interrupt"].iter().map(|e| one(e)).collect();
+        assert!(codex_trusted(&all));
+        assert!(!codex_trusted(&one("stop")));
+    }
+
+    #[test]
     fn refuses_unexpected_shapes() {
         assert!(connect(json!([]), CMD).is_err());
         assert!(connect(json!({ "hooks": "nope" }), CMD).is_err());
@@ -291,7 +340,7 @@ mod tests {
         for _ in 0..4 {
             write_settings(&p, &read_settings(&p).unwrap()).unwrap();
         }
-        let mut backups: Vec<_> = fs::read_dir(&dir).unwrap().flatten().map(|e| e.path()).filter(|p| p.to_string_lossy().contains(BACKUP_PREFIX)).collect();
+        let mut backups: Vec<_> = fs::read_dir(&dir).unwrap().flatten().map(|e| e.path()).filter(|p| p.to_string_lossy().contains(BACKUP_MARK)).collect();
         backups.sort();
         assert_eq!(backups.len(), 2);
         assert_eq!(fs::read_to_string(&backups[0]).unwrap(), r#"{"model":"opus"}"#);

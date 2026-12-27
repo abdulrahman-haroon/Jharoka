@@ -143,7 +143,7 @@ fn json(line: &str, provider: Provider) -> Option<Value> {
     let wanted = match provider {
         // Most of a Claude log is tool results; skip them before parsing.
         Provider::Claude => (line.contains("\"user\"") || line.contains("\"assistant\"")) && !line.contains("\"type\":\"tool_result\""),
-        Provider::Codex => line.contains("_message\""),
+        Provider::Codex => line.contains("_message\"") || line.contains("Message\""),
         Provider::Copilot => line.contains(".message\""),
     };
     wanted.then(|| serde_json::from_str(line).ok())?
@@ -180,12 +180,7 @@ fn message_of(v: &Value, provider: Provider) -> Option<(&'static str, String, St
             if v["type"] != "event_msg" {
                 return None;
             }
-            let role = match v["payload"]["type"].as_str()? {
-                "user_message" => "you",
-                "agent_message" => "agent",
-                _ => return None,
-            };
-            (role, v["payload"]["message"].as_str()?.to_string())
+            crate::codex::said(&v["payload"])?
         }
         Provider::Copilot => {
             let role = match v["type"].as_str()? {
@@ -521,6 +516,7 @@ mod tests {
     fn codex_and_copilot_messages() {
         assert_eq!(got(Provider::Codex, r#"{"type":"event_msg","payload":{"type":"user_message","message":"hi"}}"#), Some(("you", "hi".into())));
         assert_eq!(got(Provider::Codex, r#"{"type":"event_msg","payload":{"type":"agent_message","message":"hello"}}"#), Some(("agent", "hello".into())));
+        assert_eq!(got(Provider::Codex, r#"{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","content":[{"type":"Text","text":"hello"}]}}}"#), Some(("agent", "hello".into())));
         assert_eq!(got(Provider::Copilot, r#"{"type":"user.message","data":{"content":"add it","transformedContent":"x"}}"#), Some(("you", "add it".into())));
         assert_eq!(got(Provider::Copilot, r#"{"type":"assistant.message","data":{"content":"ok"}}"#), Some(("agent", "ok".into())));
         assert_eq!(got(Provider::Copilot, r#"{"type":"assistant.message","data":{"content":""}}"#), None);

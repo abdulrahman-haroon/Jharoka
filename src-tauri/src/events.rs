@@ -68,6 +68,7 @@ pub struct HookEvent {
     pub session_id: String,
     pub notification_type: String,
     pub ts: String,
+    pub agent: String,
     // SessionStart only
     pub term_window: i64,
     pub term_pid: u32,
@@ -188,7 +189,8 @@ pub fn apply(store: &mut HashMap<String, Live>, e: &HookEvent, now: Timestamp) -
     if e.event != "SessionEnd" && store.get(&e.session_id).is_some_and(|l| l.state == State::Ended && since <= l.since) {
         return None;
     }
-    let project = clean(if e.project.is_empty() { "Claude Code" } else { &e.project });
+    let agent = if e.agent == "codex" { "Codex" } else { "Claude" };
+    let project = clean(if e.project.is_empty() { agent } else { &e.project });
     let message = clean(&e.message);
     let prev = store.get(&e.session_id).map(|l| l.state);
     // Later events don't repeat it.
@@ -204,10 +206,10 @@ pub fn apply(store: &mut HashMap<String, Live>, e: &HookEvent, now: Timestamp) -
         "SessionStart" if store.get(&e.session_id).is_some_and(|l| l.state == State::Working && since.duration_since(l.since) < SignedDuration::from_secs(30)) => return None,
         "SessionStart" => (State::Done, None),
         "UserPromptSubmit" => (State::Working, None),
-        "Stop" => (State::Done, alert(AlertKind::Done, format!("Claude finished: {project}"), "Task complete.".into()).map(|a| Alert { took_secs: took, ..a })),
+        "Stop" => (State::Done, alert(AlertKind::Done, format!("{agent} finished: {project}"), "Task complete.".into()).map(|a| Alert { took_secs: took, ..a })),
         // Claude Code also sends an "idle" reminder after a finished turn; don't re-alert for it.
         "Notification" if e.notification_type == "idle_prompt" && prev == Some(State::Done) => (State::Done, None),
-        "Notification" => (State::NeedsYou, alert(AlertKind::NeedsYou, format!("Claude needs you: {project}"), message.clone())),
+        "Notification" => (State::NeedsYou, alert(AlertKind::NeedsYou, format!("{agent} needs you: {project}"), message.clone())),
         "PermissionRequest" => {
             let tool = clean(&e.tool_name);
             let (title, body, live_msg) = if tool == "AskUserQuestion" {
@@ -221,6 +223,7 @@ pub fn apply(store: &mut HashMap<String, Live>, e: &HookEvent, now: Timestamp) -
             }
             return a;
         }
+        "Interrupt" => (State::Done, None),
         "PermissionResolved" => (State::Working, None),
         // The hook gave up waiting; Claude Code now shows its own prompt.
         "PermissionTimeout" => (State::NeedsYou, None),
@@ -334,6 +337,15 @@ mod tests {
 
     fn ev(event: &str, session: &str) -> HookEvent {
         HookEvent { event: event.into(), session_id: session.into(), project: "demo".into(), ..Default::default() }
+    }
+
+    #[test]
+    fn codex_events_are_named_codex() {
+        let mut s = HashMap::new();
+        let a = apply(&mut s, &HookEvent { agent: "codex".into(), ..ev("Stop", "c") }, Timestamp::now()).unwrap();
+        assert_eq!(a.title, "Codex finished: demo");
+        apply(&mut s, &ev("Interrupt", "c"), Timestamp::now());
+        assert_eq!(s["c"].state, State::Done);
     }
 
     #[test]

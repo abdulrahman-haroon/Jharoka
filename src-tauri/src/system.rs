@@ -88,6 +88,30 @@ fn memory() -> Option<(u32, u64, u64)> {
     None
 }
 
+#[cfg(windows)]
+pub fn set_taskbar_icon(window: isize) {
+    const EXE_ICON: usize = 32512;
+    const IMAGE_ICON: u32 = 1;
+    const SHARED_DEFAULT_SIZE: u32 = 0x8040;
+    const WM_SETICON: u32 = 0x80;
+    const ICON_BIG: usize = 1;
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn LoadImageW(module: isize, name: usize, kind: u32, width: i32, height: i32, flags: u32) -> isize;
+        fn SendMessageW(window: isize, message: u32, wparam: usize, lparam: isize) -> isize;
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetModuleHandleW(name: *const u16) -> isize;
+    }
+    unsafe {
+        let icon = LoadImageW(GetModuleHandleW(std::ptr::null()), EXE_ICON, IMAGE_ICON, 0, 0, SHARED_DEFAULT_SIZE);
+        if icon != 0 {
+            SendMessageW(window, WM_SETICON, ICON_BIG, icon);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

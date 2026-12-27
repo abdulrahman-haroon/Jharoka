@@ -147,6 +147,10 @@ fn week_reset(rest: &str, now: Timestamp) -> Option<Timestamp> {
     let (when, zone) = after.split_once(" (")?;
     let zone = zone.strip_suffix(')')?;
     let (date, time) = when.split_once(", ")?;
+    let (stated, time) = match time.split_once(", ") {
+        Some((year, clock)) => (Some(year.trim().parse::<i16>().ok()?), clock),
+        None => (None, time),
+    };
     let (month, day) = date.split_once(' ')?;
     let month = MONTHS.iter().position(|m| month.to_ascii_lowercase().starts_with(m))? as i8 + 1;
     let day: i8 = day.trim().parse().ok()?;
@@ -161,6 +165,9 @@ fn week_reset(rest: &str, now: Timestamp) -> Option<Timestamp> {
     let tz = TimeZone::get(zone).ok()?;
     let year = now.to_zoned_datetime(tz.clone()).year();
     let at = |y: i16| jiff::civil::DateTime::new(y, month, day, hour, minute, 0, 0).ok()?.to_zoned_datetime(tz.clone()).ok().map(|z| z.timestamp());
+    if let Some(year) = stated {
+        return at(year);
+    }
     let this = at(year)?;
     Some(if this < now - jiff::SignedDuration::from_secs(2 * 24 * 3600) { at(year + 1)? } else { this })
 }
@@ -458,6 +465,13 @@ mod tests {
     }
 
     const USAGE: &str = "You are currently using your subscription to power your Claude Code usage\n\nCurrent session: 46% used · 3h 57m of 5h · resets Dec 22, 12am (Europe/London)\nCurrent week (all models): 48% used · day 3 of 7 · resets Dec 25, 11pm (Europe/London)\n\nWhat's contributing to your usage?\nLast 24h · 700 requests · 22 sessions\n  83%  Start fresh when you switch tasks";
+
+    #[test]
+    fn a_weekly_reset_in_the_next_year_states_its_year() {
+        let now = "2026-12-27T12:00:00Z".parse().unwrap();
+        let l = claude_usage("Current week (all models): 19% used · day 2 of 7 · resets Jan 1, 2027, 11pm (Europe/London)", now);
+        assert_eq!(l[0].resets_at.as_deref(), Some("2027-01-01T23:00:00Z"));
+    }
 
     #[test]
     fn claude_usage_text_becomes_two_real_limits() {

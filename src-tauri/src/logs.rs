@@ -434,12 +434,16 @@ pub struct LogCache {
     files: HashMap<PathBuf, CachedFile>,
 }
 
+pub fn codex_dir(home: &Path) -> PathBuf {
+    std::env::var_os("CODEX_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".codex"))
+}
+
 /// Where each agent keeps its session logs, honoring the same env overrides the agents do.
 pub fn roots(home: &Path) -> Vec<(PathBuf, Provider)> {
     let dir = |var: &str, default: &str| std::env::var_os(var).map(PathBuf::from).unwrap_or_else(|| home.join(default));
     let mut roots = vec![
         (claude_dir(home).join("projects"), Provider::Claude),
-        (dir("CODEX_HOME", ".codex").join("sessions"), Provider::Codex),
+        (codex_dir(home).join("sessions"), Provider::Codex),
         (dir("COPILOT_HOME", ".copilot").join("session-state"), Provider::Copilot),
     ];
     // Visual Studio runs its own Copilot home. A COPILOT_HOME override (demo data) leaves it out.

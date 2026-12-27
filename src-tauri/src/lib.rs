@@ -7,6 +7,7 @@ mod bakeoff;
 mod blueprint;
 mod browse;
 mod codex;
+mod codex_task;
 mod context;
 mod copilot;
 mod download;
@@ -62,6 +63,7 @@ use tauri::{AppHandle, Manager, State as TauriState, WindowEvent};
 
 struct AppState {
     claude_dir: PathBuf,
+    codex_dir: PathBuf,
     /// Log folders of every supported agent.
     roots: Vec<(PathBuf, Provider)>,
     cache: Mutex<logs::LogCache>,
@@ -88,6 +90,7 @@ struct AppState {
     /// Claude Code's plan-limit numbers, saved by the status-line wrapper.
     claude_limits_path: PathBuf,
     claude_probe: Mutex<Vec<logs::PlanLimit>>,
+    codex_probe: Mutex<Vec<logs::PlanLimit>>,
     claude_models: Mutex<Vec<String>>,
     claude_catalog: Mutex<Vec<actions::ClaudeModel>>,
     copilot_probe_dir: PathBuf,
@@ -536,6 +539,21 @@ fn probe_usage(state: &AppState) -> Result<(), String> {
     Ok(())
 }
 
+fn probe_codex_usage(state: &AppState) {
+    if !state.codex_dir.join("auth.json").exists() {
+        return;
+    }
+    match actions::codex_usage(Duration::from_secs(30)) {
+        Ok(reply) => {
+            let found = codex::live_limits(&reply, Timestamp::now());
+            if let (Ok(mut kept), false) = (state.codex_probe.lock(), found.is_empty()) {
+                *kept = found;
+            }
+        }
+        Err(e) => eprintln!("[agentpulse] Codex usage check skipped: {e}"),
+    }
+}
+
 fn spawn_usage_probe(app: AppHandle) {
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(2));
@@ -548,6 +566,9 @@ fn spawn_usage_probe(app: AppHandle) {
                 }
             }
             state.claude_probe_tried.store(true, std::sync::atomic::Ordering::Relaxed);
+            if wanted {
+                probe_codex_usage(&state);
+            }
             std::thread::sleep(USAGE_EVERY);
         }
     });
@@ -642,6 +663,7 @@ fn claude_models(state: tauri::State<'_, AppState>) -> Vec<String> {
 #[tauri::command]
 async fn refresh_usage(app: AppHandle) -> Result<(), String> {
     blocking(app, |state| {
+        probe_codex_usage(state);
         if !actions::claude_available() {
             return Err("Couldn't find the `claude` command.".into());
         }
@@ -1389,9 +1411,10 @@ async fn task_start(app: AppHandle, project: String, prompt: String, resume: Opt
         let (model, effort) = (model.as_deref().filter(|m| !m.is_empty()), effort.as_deref().filter(|e| !e.is_empty()));
         let (pictures, files) = images::prepare(images)?;
         let prompt = format!("{prompt}{files}");
-        let options = assistant::NewChat { isolate: isolate == Some(true), lean: lean == Some(true), copilot: agent.as_deref() == Some("copilot") };
-        if options.isolate || options.lean || options.copilot {
-            if resume.is_some() && (options.isolate || options.lean || !options.copilot) {
+        let options = assistant::NewChat { isolate: isolate == Some(true), lean: lean == Some(true), agent: assistant::Agent::named(agent.as_deref()) };
+        let other = options.agent != assistant::Agent::Claude;
+        if options.isolate || options.lean || other {
+            if resume.is_some() && (options.isolate || options.lean || !other) {
                 return Err("An isolated copy or a lean start only works for a new chat.".into());
             }
             return assistant::start_new_task(&handle, s, &project, &prompt, resume.as_deref(), model, effort, options, &pictures);
@@ -1403,12 +1426,13 @@ async fn task_start(app: AppHandle, project: String, prompt: String, resume: Opt
 
 /// Starts a new chat with the files waiting on Home and the voice card.
 #[tauri::command]
-async fn task_start_with_files(app: AppHandle, project: String, prompt: String, model: Option<String>, agent: Option<String>) -> Result<String, String> {
+async fn task_start_with_files(app: AppHandle, project: String, prompt: String, model: Option<String>, agent: Option<String>, effort: Option<String>) -> Result<String, String> {
     let handle = app.clone();
     blocking(app, move |s| {
-        let options = assistant::NewChat { isolate: false, lean: false, copilot: agent.as_deref() == Some("copilot") };
+        let options = assistant::NewChat { isolate: false, lean: false, agent: assistant::Agent::named(agent.as_deref()) };
         let model = model.as_deref().filter(|m| !m.is_empty());
-        assistant::with_waiting_files(s, &prompt, |prompt, images| assistant::start_new_task(&handle, s, &project, prompt, None, model, None, options, images))
+        let effort = effort.as_deref().filter(|e| !e.is_empty());
+        assistant::with_waiting_files(s, &prompt, |prompt, images| assistant::start_new_task(&handle, s, &project, prompt, None, model, effort, options, images))
     })
     .await
 }
@@ -1520,10 +1544,11 @@ fn workspace_forget_folder(state: TauriState<'_, AppState>, name: String) -> Res
 
 #[tauri::command]
 async fn agent_setup(app: AppHandle, agent: String) -> Result<(), String> {
-    if agent != "copilot" {
-        return Err("Only the GitHub Copilot setup can be opened from here.".into());
+    match agent.as_str() {
+        "copilot" => blocking(app, |_| actions::open_copilot_setup()).await,
+        "codex" => blocking(app, |s| actions::open_codex_setup(s.script_path.parent().ok_or("No hooks folder.")?)).await,
+        _ => Err("Only Copilot and Codex setup can be opened from here.".into()),
     }
-    blocking(app, |_| actions::open_copilot_setup()).await
 }
 
 #[tauri::command]
@@ -1619,8 +1644,8 @@ async fn plugin_install(app: AppHandle, id: String) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn agent_clis() -> Vec<actions::AgentCli> {
-    actions::agent_clis()
+async fn agent_clis(app: AppHandle) -> Result<Vec<actions::AgentCli>, String> {
+    blocking(app, |_| Ok(actions::agent_clis())).await
 }
 
 #[tauri::command]
@@ -1706,6 +1731,10 @@ fn build_dashboard(state: &AppState) -> Result<stats::Dashboard, String> {
         d.limits.extend(limits::claude(&snap, now.timestamp()));
     }
     if let Ok(probe) = state.claude_probe.lock() {
+        let live = |l: &&logs::PlanLimit| l.resets_at.as_deref().is_none_or(|r| r.parse::<Timestamp>().is_ok_and(|t| t > now.timestamp()));
+        d.limits.extend(probe.iter().filter(live).cloned());
+    }
+    if let Ok(probe) = state.codex_probe.lock() {
         let live = |l: &&logs::PlanLimit| l.resets_at.as_deref().is_none_or(|r| r.parse::<Timestamp>().is_ok_and(|t| t > now.timestamp()));
         d.limits.extend(probe.iter().filter(live).cloned());
     }
@@ -1896,12 +1925,13 @@ fn start_prompt(answers: starter::Answers) -> Result<String, String> {
 /// Creates a new or empty folder, writes the brief into it and starts the chosen agent there.
 /// The agent gets only a fixed one-line instruction; every user-written word stays in the file.
 #[tauri::command]
-fn start_project(answers: starter::Answers, folder: String, agent: actions::StartAgent) -> Result<String, String> {
+fn start_project(answers: starter::Answers, folder: String, agent: actions::StartAgent, model: Option<String>, effort: Option<String>) -> Result<String, String> {
+    let options = actions::launch_options(agent, model.as_deref(), effort.as_deref())?;
     let brief = starter::brief(&starter::clean(&answers)?);
     let dir = starter::project_dir(&folder)?;
     let exe = actions::agent_available(agent)?;
     let created = starter::prepare(&dir, &brief)?;
-    if let Err(e) = actions::start_agent(agent, &exe, &dir, starter::LAUNCH_LINE) {
+    if let Err(e) = actions::start_agent_with(agent, &exe, &dir, &options, starter::LAUNCH_LINE) {
         starter::undo(&dir, created);
         return Err(e);
     }
@@ -2118,8 +2148,7 @@ fn focus(state: &AppState, id: &str) -> Result<(), String> {
     }
     if m.entrypoint == "sdk-cli" {
         // A chat Jharoka started itself lives in Jharoka: open it here, not in VS Code.
-        let task = state.tasks.list().into_iter().find(|t| t.session_id.as_deref() == Some(id)).map(|t| t.id).unwrap_or_default();
-        assistant::request_nav(state, assistant::Nav { page: "work".into(), project: logs::project_name(&m.cwd), task, session: id.to_string(), ..Default::default() });
+        show_in_app(state, id, &m.cwd);
         return Ok(());
     }
     let terminal = state.live.lock().map_err(|e| e.to_string())?.get(id).and_then(|l| l.terminal);
@@ -2131,6 +2160,24 @@ fn focus(state: &AppState, id: &str) -> Result<(), String> {
     // Claude Code sessions that live in VS Code open their chat; the rest open their project.
     let in_extension = m.provider == Provider::Claude && m.entrypoint.contains("vscode");
     actions::open_in_vscode(id, &m.cwd, in_extension)
+}
+
+#[tauri::command]
+async fn show_session(app: AppHandle, id: String) -> Result<(), String> {
+    let handle = app.clone();
+    blocking(app, move |s| {
+        let m = s.cache.lock().map_err(|e| e.to_string())?.meta().get(id.as_str()).map(|m| (*m).clone()).ok_or("Unknown session.")?;
+        mark_checked(s, &id);
+        show_in_app(s, &id, &m.cwd);
+        show_main(&handle);
+        Ok(())
+    })
+    .await
+}
+
+fn show_in_app(state: &AppState, id: &str, cwd: &str) {
+    let task = state.tasks.list().into_iter().find(|t| t.session_id.as_deref() == Some(id)).map(|t| t.id).unwrap_or_default();
+    assistant::request_nav(state, assistant::Nav { page: "work".into(), project: logs::project_name(cwd), task, session: id.to_string(), ..Default::default() });
 }
 
 /// A desktop notification that opens its session when clicked (the dashboard if it can't).
@@ -2400,6 +2447,8 @@ struct HookInfo {
     settings_path: String,
     /// Set after connect/disconnect when an existing settings.json was backed up.
     backup_path: Option<String>,
+    heard: bool,
+    trusted: bool,
 }
 
 fn hook_info(state: &AppState, backup: Option<PathBuf>) -> Result<HookInfo, String> {
@@ -2408,22 +2457,44 @@ fn hook_info(state: &AppState, backup: Option<PathBuf>) -> Result<HookInfo, Stri
         status: hooks::status(&hooks::read_settings(&path)?),
         settings_path: path.to_string_lossy().into_owned(),
         backup_path: backup.map(|b| b.to_string_lossy().into_owned()),
+        heard: false,
+        trusted: false,
     })
 }
 
-/// Which AgentPulse hooks are registered in Claude Code's settings.json (read-only).
+fn codex_hook_info(state: &AppState, backup: Option<PathBuf>) -> Result<HookInfo, String> {
+    let path = state.codex_dir.join("hooks.json");
+    let events = state.script_path.parent().and_then(|d| d.parent()).map(|d| d.join("events.jsonl"));
+    Ok(HookInfo {
+        status: hooks::codex_status(&hooks::read_settings(&path)?),
+        settings_path: path.to_string_lossy().into_owned(),
+        backup_path: backup.map(|b| b.to_string_lossy().into_owned()),
+        trusted: std::fs::read_to_string(state.codex_dir.join("config.toml")).is_ok_and(|t| hooks::codex_trusted(&t)),
+        heard: events.and_then(|p| std::fs::read_to_string(p).ok()).is_some_and(|t| t.contains(r#""agent":"codex""#)),
+    })
+}
+
+/// Which AgentPulse hooks are registered in Claude Code's settings.json, or with
+/// `agent: "codex"` in Codex's hooks.json (read-only). The same for connect and disconnect.
 #[tauri::command]
-async fn hook_status(app: AppHandle) -> Result<HookInfo, String> {
-    blocking(app, |s| hook_info(s, None)).await
+async fn hook_status(app: AppHandle, agent: Option<String>) -> Result<HookInfo, String> {
+    blocking(app, move |s| if agent.as_deref() == Some("codex") { codex_hook_info(s, None) } else { hook_info(s, None) }).await
 }
 
 /// Installs the hook script into AgentPulse's data folder, registers it for all six events and
 /// wraps the Claude Code status line (for plan limits) in settings.json (backed up first).
 /// Only our own entries are touched; the user's own status line is saved and still runs.
 #[tauri::command]
-async fn connect_hooks(app: AppHandle) -> Result<HookInfo, String> {
-    blocking(app, |s| {
+async fn connect_hooks(app: AppHandle, agent: Option<String>) -> Result<HookInfo, String> {
+    blocking(app, move |s| {
         install_script(&s.script_path)?;
+        if agent.as_deref() == Some("codex") {
+            let path = s.codex_dir.join("hooks.json");
+            let updated = hooks::connect_codex(hooks::read_settings(&path)?, &hooks::command_for(&s.script_path))?;
+            std::fs::create_dir_all(&s.codex_dir).map_err(|e| e.to_string())?;
+            let backup = hooks::write_settings(&path, &updated)?;
+            return codex_hook_info(s, backup);
+        }
         let path = s.claude_dir.join("settings.json");
         let updated = hooks::connect(hooks::read_settings(&path)?, &hooks::command_for(&s.script_path))?;
         let (updated, saved) = hooks::wrap_status_line(updated, &hooks::command_for(&statusline_path(&s.script_path)));
@@ -2440,8 +2511,14 @@ async fn connect_hooks(app: AppHandle) -> Result<HookInfo, String> {
 }
 
 #[tauri::command]
-async fn disconnect_hooks(app: AppHandle) -> Result<HookInfo, String> {
-    blocking(app, |s| {
+async fn disconnect_hooks(app: AppHandle, agent: Option<String>) -> Result<HookInfo, String> {
+    blocking(app, move |s| {
+        if agent.as_deref() == Some("codex") {
+            let path = s.codex_dir.join("hooks.json");
+            let updated = hooks::disconnect(hooks::read_settings(&path)?)?;
+            let backup = hooks::write_settings(&path, &updated)?;
+            return codex_hook_info(s, backup);
+        }
         let path = s.claude_dir.join("settings.json");
         let saved_path = original_status_line_path(&s.script_path);
         let original = std::fs::read_to_string(&saved_path).ok().and_then(|t| serde_json::from_str(&t).ok());
@@ -2567,36 +2644,30 @@ fn show_main(app: &AppHandle) {
     }
 }
 
-const LENS_HALF_WIDTH: f32 = 13.0;
-const LENS_HALF_HEIGHT: f32 = 8.4;
-const LENS_STROKE: f32 = 2.6;
-
-const BAR_RADIUS: f32 = 1.45;
 const STATUS_AT: (f32, f32) = (25.5, 25.5);
 
-fn lens_cover(x: f32, y: f32) -> f32 {
-    let radius = (LENS_HALF_WIDTH.powi(2) + LENS_HALF_HEIGHT.powi(2)) / (2.0 * LENS_HALF_HEIGHT);
-    let offset = radius - LENS_HALF_HEIGHT;
-    let inside = (radius - (x - 16.0).hypot(y - 16.0 - offset)).min(radius - (x - 16.0).hypot(y - 16.0 + offset));
-    (inside + 0.5).clamp(0.0, 1.0) * (LENS_STROKE + 0.5 - inside).clamp(0.0, 1.0)
-}
+const BRACE: [(f32, f32); 11] = [(10.0, 6.0), (8.0, 6.0), (6.6, 6.6), (6.0, 8.0), (6.0, 14.0), (5.4, 15.4), (4.0, 16.0), (5.4, 16.6), (6.0, 18.0), (6.0, 24.0), (6.6, 25.4)];
+const BRACE_FOOT: [(f32, f32); 3] = [(6.6, 25.4), (8.0, 26.0), (10.0, 26.0)];
+const PROMPT: [(f32, f32); 3] = [(13.5, 11.0), (18.5, 16.0), (13.5, 21.0)];
 
-fn bar_cover(x: f32, y: f32) -> f32 {
-    const BARS: [(f32, f32, f32); 3] = [(12.6, 14.2, 17.8), (16.0, 12.4, 19.6), (19.4, 14.2, 17.8)];
-    BARS.iter()
-        .map(|&(bx, top, bottom)| {
-            let d = (x - bx).hypot(y - y.clamp(top, bottom));
-            (BAR_RADIUS + 0.5 - d).clamp(0.0, 1.0)
+fn stroke_cover(x: f32, y: f32, line: &[(f32, f32)], half: f32) -> f32 {
+    line.windows(2)
+        .map(|s| {
+            let ((ax, ay), (bx, by)) = (s[0], s[1]);
+            let (dx, dy) = (bx - ax, by - ay);
+            let t = (((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+            (half + 0.5 - (x - ax - t * dx).hypot(y - ay - t * dy)).clamp(0.0, 1.0)
         })
         .fold(0.0, f32::max)
 }
 
-/// The app's own logo (a teal eye with three voice bars on a dark disc), so the tray matches the
-/// taskbar and the window. The status is only a small dot in the lower corner, never the logo's colour.
+/// The app's own mark (white braces around a warm prompt on a near-black tile), so the tray matches
+/// the taskbar and the window. The status is only a small dot in the lower corner, never the logo's colour.
 fn tray_icon(light: [u8; 3], badge: bool) -> Image<'static> {
     const N: usize = 32;
-    const BG: [f32; 3] = [11.0, 23.0, 23.0];
-    const LINE: [f32; 3] = [94.0, 234.0, 212.0];
+    const BG: [f32; 3] = [23.0, 24.0, 27.0];
+    const LINE: [f32; 3] = [255.0, 255.0, 255.0];
+    const WARM: [f32; 3] = [255.0, 122.0, 77.0];
     const DOT: [f32; 3] = [52.0, 211.0, 153.0];
     const DOT_AT: (f32, f32) = (25.5, 6.5);
     let status = light != QUIET;
@@ -2604,19 +2675,22 @@ fn tray_icon(light: [u8; 3], badge: bool) -> Image<'static> {
     for y in 0..N {
         for x in 0..N {
             let (cx, cy) = (x as f32 + 0.5, y as f32 + 0.5);
-            let d_centre = (cx - 16.0).hypot(cy - 16.0);
-            let disc = (16.0 - d_centre).clamp(0.0, 1.0);
-            let ink = lens_cover(cx, cy).max(bar_cover(cx, cy));
+            let (qx, qy) = (((cx - 16.0).abs() - 9.0).max(0.0), ((cy - 16.0).abs() - 9.0).max(0.0));
+            let tile = (7.5 - qx.hypot(qy)).clamp(0.0, 1.0);
+            let mx = cx.min(N as f32 - cx);
+            let ink = stroke_cover(mx, cy, &BRACE, 2.0).max(stroke_cover(mx, cy, &BRACE_FOOT, 2.0));
+            let prompt = stroke_cover(cx, cy, &PROMPT, 1.5);
             let d = (cx - DOT_AT.0).hypot(cy - DOT_AT.1);
             let (dot, gap) = if badge { ((5.5 - d).clamp(0.0, 1.0), (7.5 - d).clamp(0.0, 1.0)) } else { (0.0, 0.0) };
             let ds = (cx - STATUS_AT.0).hypot(cy - STATUS_AT.1);
             let (lamp, cut) = if status { ((4.6 - ds).clamp(0.0, 1.0), (6.4 - ds).clamp(0.0, 1.0)) } else { (0.0, 0.0) };
             let c = |i: usize| {
                 let mut v = BG[i] * (1.0 - ink) + LINE[i] * ink;
+                v = v * (1.0 - prompt) + WARM[i] * prompt;
                 v = v * (1.0 - lamp) + light[i] as f32 * lamp;
                 (v * (1.0 - dot) + DOT[i] * dot) as u8
             };
-            let alpha = (disc * (1.0 - gap.max(cut * (1.0 - lamp)))).max(dot).max(lamp);
+            let alpha = (tile * (1.0 - gap.max(cut * (1.0 - lamp)))).max(dot).max(lamp);
             px.extend_from_slice(&[c(0), c(1), c(2), (alpha * 255.0) as u8]);
         }
     }
@@ -2681,7 +2755,7 @@ fn tray_status(live: &HashMap<String, events::Live>, logs: &HashMap<String, stat
     let recent = Timestamp::now() - SignedDuration::from_hours(8);
     let hooked = |s| live.values().filter(|l| l.state == s && l.since > recent).count();
     let needs = hooked(State::NeedsYou);
-    let working = hooked(State::Working) + logs.values().filter(|s| s.state == "working").count();
+    let working = hooked(State::Working) + logs.iter().filter(|(id, s)| s.state == "working" && !live.contains_key(*id)).count();
     // Sub-agents of a session that has ended were stopped with it.
     let agents = agent_sessions.iter().filter(|id| live.get(*id).is_none_or(|l| l.state != State::Ended)).count();
     let mut parts = Vec::new();
@@ -2721,7 +2795,9 @@ fn spawn_monitor(app: AppHandle) {
             });
             if let Some((logs, agents)) = snapshot {
                 if let Some(b) = &before {
-                    for (kind, id, s) in stats::log_alerts(b, &logs) {
+                    let mut hooked = state.live.lock().map(|l| l.keys().cloned().collect::<HashSet<_>>()).unwrap_or_default();
+                    hooked.extend(state.tasks.list().into_iter().filter_map(|t| t.session_id));
+                    for (kind, id, s) in stats::log_alerts(b, &logs).into_iter().filter(|a| !hooked.contains(a.1)) {
                         let (what, body) = match kind {
                             AlertKind::Done => ("finished", "Task complete."),
                             _ => ("needs you", "Waiting for your answer or approval."),
@@ -2843,6 +2919,7 @@ pub fn run() {
             open_dashboard,
             open_session,
             focus_session,
+            show_session,
             assistant::available_project_editors,
             assistant::open_project_editor,
             continue_after_limit,
@@ -2991,6 +3068,7 @@ pub fn run() {
                 chat_extra: Mutex::new(Vec::new()),
                 home_box: std::sync::atomic::AtomicBool::new(false),
                 claude_dir: logs::claude_dir(&home),
+                codex_dir: logs::codex_dir(&home),
                 roots: logs::roots(&home),
                 cache: Mutex::new(logs::LogCache::default()),
                 live: live.clone(),
@@ -3028,6 +3106,7 @@ pub fn run() {
                 claude_probe: Mutex::new(limits::usage_from_snapshot(&std::fs::read_to_string(data.join("claude-usage.json")).unwrap_or_default())),
                 claude_usage_path: data.join("claude-usage.json"),
                 claude_probe_tried: std::sync::atomic::AtomicBool::new(false),
+                codex_probe: Mutex::new(Vec::new()),
                 machine: Mutex::new(system::Sampler::default()),
                 settings: Mutex::new(settings::load(&data.join("settings.json"))),
                 github: Mutex::new(None),
@@ -3044,6 +3123,16 @@ pub fn run() {
                 saved_dir: data.join("saved"),
                 bakeoff_path: data.join("bakeoffs.json"),
             });
+            for window in app.config().app.windows.clone() {
+                tauri::WebviewWindowBuilder::from_config(app.handle(), &window)?.build()?;
+            }
+            #[cfg(windows)]
+            if let Some(main) = app.get_webview_window("main") {
+                let _ = main.set_decorations(false);
+                if let Ok(handle) = main.hwnd() {
+                    system::set_taskbar_icon(handle.0 as isize);
+                }
+            }
             if !std::env::args().any(|a| a == MINIMIZED_FLAG) {
                 show_main(app.handle());
             }
@@ -3148,18 +3237,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tray_icon_is_the_app_logo_a_round_lens_with_three_bars() {
+    fn tray_icon_is_the_app_mark_braces_around_a_warm_prompt() {
         let px = tray_icon(QUIET, false).rgba().to_vec();
         let at = |x: usize, y: usize| &px[(y * 32 + x) * 4..(y * 32 + x) * 4 + 4];
-        let teal = |p: &[u8]| (p[0] as i32 - 94).abs() < 12 && (p[1] as i32 - 234).abs() < 12 && (p[2] as i32 - 212).abs() < 12;
         assert_eq!(at(0, 0)[3], 0);
-        assert_eq!(at(16, 2)[3], 255);
-        assert!(teal(at(16, 16)), "the middle bar is teal");
-        assert!(teal(at(13, 16)) || teal(at(12, 16)), "a side bar is teal");
-        assert!(!teal(at(8, 16)), "between the bar and the lens is dark");
-        let line = (0..32).flat_map(|y| (0..32).map(move |x| (x, y))).filter(|&(x, y)| teal(at(x, y)) && at(x, y)[3] == 255).count();
-        assert!(line > 60, "the lens and bars are drawn: {line}");
-        assert_eq!(&at(25, 25)[..3], &[11, 23, 23]);
+        assert_eq!(at(16, 2), &[23, 24, 27, 255]);
+        assert_eq!(at(5, 10), &[255, 255, 255, 255], "the left brace is white");
+        assert_eq!(at(26, 10), &[255, 255, 255, 255], "the right brace mirrors it");
+        assert_eq!(at(18, 16), &[255, 122, 77, 255], "the prompt is warm");
+        assert_eq!(&at(10, 16)[..3], &[23, 24, 27], "between brace and prompt is dark");
     }
 
     #[test]

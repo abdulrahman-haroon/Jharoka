@@ -209,7 +209,7 @@ mod tests {
     use super::*;
 
     fn projects() -> Vec<String> {
-        ["ExpenseTrackerSystem", "AgentPulse", "web-portal", "inventory-api", "BudgetTrackerSystem", "B2C_FE", "dotnet-security-analyzers"].iter().map(|s| s.to_string()).collect()
+        ["ExpenseTrackerSystem", "AgentPulse", "web-portal", "inventory-api", "BudgetTrackerSystem", "V2X_FE", "dotnet-security-analyzers"].iter().map(|s| s.to_string()).collect()
     }
 
     fn spoken(text: &str) -> Vec<String> {
@@ -220,7 +220,7 @@ mod tests {
     fn names_split_on_case_separators_and_digits() {
         assert_eq!(tokens("BudgetTrackerSystem"), ["budget", "tracker", "system"]);
         assert_eq!(tokens("web-portal"), ["web", "portal"]);
-        assert_eq!(tokens("B2C_FE"), ["b", "2", "c", "fe"]);
+        assert_eq!(tokens("V2X_FE"), ["v", "2", "x", "fe"]);
     }
 
     #[test]

@@ -165,20 +165,36 @@ pub fn start_task(app: &AppHandle, state: &AppState, project: &str, prompt: &str
     start_in(app, state, project, &dir, prompt, resume, model, effort, false, images)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Agent {
+    Claude,
+    Copilot,
+    Codex,
+}
+
+impl Agent {
+    pub fn named(name: Option<&str>) -> Agent {
+        match name {
+            Some("copilot") => Agent::Copilot,
+            Some("codex") => Agent::Codex,
+            _ => Agent::Claude,
+        }
+    }
+}
+
 pub struct NewChat {
     pub isolate: bool,
     pub lean: bool,
-    pub copilot: bool,
+    pub agent: Agent,
 }
 
 pub fn start_new_task(app: &AppHandle, state: &AppState, project: &str, prompt: &str, resume: Option<&str>, model: Option<&str>, effort: Option<&str>, options: NewChat, images: &[Image]) -> Result<String, String> {
     let folder = folder_of(state, project).ok_or("This project's folder is unknown.")?;
     let dir = starter::existing_dir(&folder)?;
     let launch = |at: &Path| {
-        if options.copilot {
-            start_copilot_in(app, state, project, at, resume, prompt, model, effort, images)
-        } else {
-            start_in(app, state, project, at, prompt, resume.map(|r| (r, false)), model, effort, options.lean, images)
+        match options.agent {
+            Agent::Claude => start_in(app, state, project, at, prompt, resume.map(|r| (r, false)), model, effort, options.lean, images),
+            other => start_other_in(app, state, other, project, at, resume, prompt, model, effort, images),
         }
     };
     if !options.isolate {
@@ -194,10 +210,13 @@ pub fn start_new_task(app: &AppHandle, state: &AppState, project: &str, prompt: 
     }
 }
 
-fn start_copilot_in(app: &AppHandle, state: &AppState, project: &str, dir: &Path, resume: Option<&str>, prompt: &str, model: Option<&str>, effort: Option<&str>, images: &[Image]) -> Result<String, String> {
+fn start_other_in(app: &AppHandle, state: &AppState, agent: Agent, project: &str, dir: &Path, resume: Option<&str>, prompt: &str, model: Option<&str>, effort: Option<&str>, images: &[Image]) -> Result<String, String> {
     let handle = app.clone();
     let on_ask: workspace::OnAsk = Arc::new(move |project, pending| crate::notify_task_waiting(&handle, project, pending));
-    state.tasks.start_copilot(project, dir, resume, prompt, model, effort, images, on_ask)
+    match agent {
+        Agent::Codex => state.tasks.start_codex(project, dir, resume, prompt, model, effort, images, on_ask),
+        _ => state.tasks.start_copilot(project, dir, resume, prompt, model, effort, images, on_ask),
+    }
 }
 
 fn start_in(app: &AppHandle, state: &AppState, project: &str, dir: &Path, prompt: &str, resume: Option<(&str, bool)>, model: Option<&str>, effort: Option<&str>, lean: bool, images: &[Image]) -> Result<String, String> {
@@ -1305,7 +1324,7 @@ mod tests {
         let real = std::env::current_dir().unwrap();
         let elsewhere = real.join("not-home");
         assert!(plausible_project("AgentPulse", &real, Some(&elsewhere)));
-        assert!(plausible_project("B2C_FE", &real, None));
+        assert!(plausible_project("V2X_FE", &real, None));
         assert!(!plausible_project("AgentPulse", &real, Some(&real)));
         assert!(!plausible_project("AgentPulse", &real.join("gone"), None));
         assert!(!plausible_project("b246b4fb-b3d9-43fc-89e0-b32f51b963c5", &real, None));

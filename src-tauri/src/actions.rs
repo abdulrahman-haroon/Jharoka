@@ -115,13 +115,22 @@ fn find_code() -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
+pub fn open_codex_setup(dir: &Path) -> Result<(), String> {
+    let args: &[&str] = if agent_exe("codex").is_some() { &[] } else { &["--no-daemon"] };
+    let exe = codex_exe().ok_or("Couldn't find Codex. Install the ChatGPT desktop app or the Codex command line.")?;
+    allow_foreground();
+    let wt = std::env::var_os("LOCALAPPDATA").map(|l| Path::new(&l).join("Microsoft").join("WindowsApps").join("wt.exe")).filter(|p| p.exists());
+    let Some(wt) = wt else { return spawn_in_console(&exe, args, dir) };
+    let mut cmd = command(&wt);
+    cmd.arg("-d").arg(dir).arg(&exe).args(args);
+    flags(&mut cmd, 0).spawn().map(|_| ()).map_err(|e| format!("Couldn't open a terminal: {e}"))
+}
+
 pub fn open_copilot_setup() -> Result<(), String> {
     let exe = agent_exe("copilot").ok_or("Couldn't find the `copilot` command. Install the GitHub Copilot extension in VS Code, or run: npm install -g @github/copilot")?;
     let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from).filter(|p| p.is_dir()).unwrap_or_else(std::env::temp_dir);
     allow_foreground();
-    let mut cmd = command(&exe);
-    cmd.current_dir(home);
-    flags(&mut cmd, CREATE_NEW_CONSOLE).spawn().map(|_| ()).map_err(|e| format!("Couldn't open a terminal: {e}"))
+    spawn_in_console(&exe, &[], &home)
 }
 
 pub fn spawn_copilot_acp(dir: &Path, model: Option<&str>, effort: Option<&str>) -> Result<Child, String> {
@@ -142,6 +151,15 @@ pub fn spawn_copilot_acp(dir: &Path, model: Option<&str>, effort: Option<&str>) 
     }
     cmd.env("JHAROKA_TASK", "1").current_dir(dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     flags(&mut cmd, CREATE_NO_WINDOW).spawn().map_err(|e| format!("Couldn't start Copilot: {e}"))
+}
+
+pub fn spawn_codex_server(dir: &Path) -> Result<Child, String> {
+    if !dir.is_dir() {
+        return Err("This project's folder no longer exists.".into());
+    }
+    let mut cmd = command(&codex_exe().ok_or("Couldn't find Codex. Install the ChatGPT desktop app or the Codex command-line tool.")?);
+    cmd.arg("app-server").env("JHAROKA_TASK", "1").current_dir(dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    flags(&mut cmd, CREATE_NO_WINDOW).spawn().map_err(|e| format!("Couldn't start Codex: {e}"))
 }
 
 pub fn claude_available() -> bool {
@@ -1149,7 +1167,7 @@ pub fn agent_clis() -> Vec<AgentCli> {
     let works = |agent: &str| agent_exe(agent).is_some_and(|exe| capture(&exe, &["--version"], None, std::time::Duration::from_secs(8)).is_ok_and(|(ok, _, _)| ok));
     vec![
         AgentCli { id: "claude", label: "Claude Code", installed: agent_exe("claude").is_some(), install_url: "https://docs.claude.com/en/docs/claude-code/setup" },
-        AgentCli { id: "codex", label: "Codex", installed: works("codex"), install_url: "https://developers.openai.com/codex/cli" },
+        AgentCli { id: "codex", label: "Codex", installed: codex_exe().is_some_and(|exe| capture(&exe, &["--version"], None, std::time::Duration::from_secs(8)).is_ok_and(|(ok, _, _)| ok)), install_url: "https://developers.openai.com/codex/cli" },
         AgentCli { id: "copilot", label: "GitHub Copilot", installed: works("copilot"), install_url: "https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli" },
     ]
 }
@@ -1231,6 +1249,41 @@ pub fn claude_oneshot(model: &str, system: &str, input: &str, timeout: std::time
         return Err("Claude reported an error.".into());
     }
     value["result"].as_str().map(String::from).ok_or_else(|| "Claude gave no answer.".into())
+}
+
+fn codex_exe() -> Option<PathBuf> {
+    static PACKAGED: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+    agent_exe("codex").or_else(|| {
+        let mut found_before = PACKAGED.lock().ok()?;
+        if let Some(exe) = found_before.as_ref().filter(|p| p.is_file()) {
+            return Some(exe.clone());
+        }
+        let script = "(Get-AppxPackage OpenAI.Codex).InstallLocation";
+        let found = run_with_input(Path::new("powershell"), &["-NoProfile", "-Command", script], &std::env::temp_dir(), "", std::time::Duration::from_secs(20)).ok()?;
+        *found_before = Some(Path::new(found.stdout.trim()).join("app").join("resources").join("codex.exe")).filter(|p| p.is_absolute() && p.is_file());
+        found_before.clone()
+    })
+}
+
+pub fn codex_usage(timeout: std::time::Duration) -> Result<String, String> {
+    const ASK: &str = "{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"jharoka\",\"version\":\"1\"}}}\n{\"method\":\"initialized\"}\n{\"id\":2,\"method\":\"account/rateLimits/read\"}\n";
+    let mut cmd = command(&codex_exe().ok_or("Couldn't find Codex.")?);
+    cmd.arg("app-server").current_dir(std::env::temp_dir()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+    let mut child = flags(&mut cmd, CREATE_NO_WINDOW).spawn().map_err(|e| format!("Couldn't start Codex: {e}"))?;
+    let mut stdin = child.stdin.take().ok_or("no stdin")?;
+    let stdout = child.stdout.take().ok_or("no stdout")?;
+    let (send, answer) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        use std::io::BufRead;
+        let lines = std::io::BufReader::new(stdout.take(1_000_000)).lines().map_while(Result::ok);
+        if let Some(line) = lines.into_iter().find(|l| serde_json::from_str::<serde_json::Value>(l).is_ok_and(|v| v["id"] == 2)) {
+            let _ = send.send(line);
+        }
+    });
+    let result = stdin.write_all(ASK.as_bytes()).map_err(|e| e.to_string()).and_then(|_| answer.recv_timeout(timeout).map_err(|_| "Codex didn't answer in time.".to_string()));
+    let _ = child.kill();
+    let _ = child.wait();
+    result
 }
 
 pub fn claude_usage(timeout: std::time::Duration) -> Result<String, String> {
@@ -1456,7 +1509,35 @@ pub fn agent_available(agent: StartAgent) -> Result<PathBuf, String> {
 }
 
 pub fn start_agent(agent: StartAgent, exe: &Path, dir: &Path, line: &'static str) -> Result<(), String> {
-    spawn_in_console(exe, &agent.args(line), dir)
+    start_agent_with(agent, exe, dir, &[], line)
+}
+
+pub fn start_agent_with(agent: StartAgent, exe: &Path, dir: &Path, options: &[String], line: &'static str) -> Result<(), String> {
+    let mut args: Vec<&str> = options.iter().map(String::as_str).collect();
+    args.extend(agent.args(line));
+    spawn_in_console(exe, &args, dir)
+}
+
+pub fn launch_options(agent: StartAgent, model: Option<&str>, effort: Option<&str>) -> Result<Vec<String>, String> {
+    let effort_flag = match agent {
+        StartAgent::Claude => "--effort",
+        StartAgent::Copilot => "--reasoning-effort",
+        StartAgent::Codex => return Ok(Vec::new()),
+    };
+    let mut options = Vec::new();
+    if let Some(model) = model.filter(|m| !m.is_empty()) {
+        if !valid_copilot_model(model) {
+            return Err("That isn't a model name.".into());
+        }
+        options.extend(["--model".into(), model.into()]);
+    }
+    if let Some(effort) = effort.filter(|e| !e.is_empty()) {
+        if !EFFORTS.contains(&effort) {
+            return Err("That isn't an effort level.".into());
+        }
+        options.extend([effort_flag.into(), effort.into()]);
+    }
+    Ok(options)
 }
 
 pub fn valid_model_alias(model: &str) -> bool {
@@ -1755,6 +1836,17 @@ mod tests {
     }
 
     #[test]
+    fn launch_options_accept_only_model_names_and_known_efforts() {
+        assert_eq!(launch_options(StartAgent::Claude, Some("claude-opus-5-6"), Some("high")).unwrap(), ["--model", "claude-opus-5-6", "--effort", "high"]);
+        assert_eq!(launch_options(StartAgent::Copilot, Some(""), Some("low")).unwrap(), ["--reasoning-effort", "low"]);
+        assert!(launch_options(StartAgent::Codex, Some("x"), Some("high")).unwrap().is_empty());
+        for bad in ["--dangerously-skip-permissions", "a b", "x&calc", "\"q"] {
+            assert!(launch_options(StartAgent::Claude, Some(bad), None).is_err(), "{bad}");
+        }
+        assert!(launch_options(StartAgent::Claude, None, Some("ultra")).is_err());
+    }
+
+    #[test]
     fn start_arguments_are_fixed_text() {
         for agent in [StartAgent::Claude, StartAgent::Codex, StartAgent::Copilot] {
             for line in [crate::starter::LAUNCH_LINE, crate::starter::HANDOFF_LAUNCH_LINE] {
@@ -1990,8 +2082,8 @@ mod tests {
 
     #[test]
     fn ssh_greeting_and_aliases() {
-        assert_eq!(parse_ssh_greeting("Hi dev-abdul-rahman! You've successfully authenticated, but GitHub does not provide shell access.").as_deref(), Some("dev-abdul-rahman"));
-        assert_eq!(parse_ssh_greeting("git@uniti: Permission denied (publickey)."), None);
+        assert_eq!(parse_ssh_greeting("Hi dev-someone! You've successfully authenticated, but GitHub does not provide shell access.").as_deref(), Some("dev-someone"));
+        assert_eq!(parse_ssh_greeting("git@work: Permission denied (publickey)."), None);
         assert!(valid_alias("personal") && valid_alias("work.alias-2") && !valid_alias("-oProxyCommand=x") && !valid_alias("a b") && !valid_alias(""));
     }
 
@@ -2004,6 +2096,12 @@ mod tests {
     }
 
     #[cfg(windows)]
+    #[test]
+    #[ignore]
+    fn codex_setup_opens_a_terminal() {
+        open_codex_setup(&std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap().join("dev.agentpulse.app").join("hooks")).unwrap();
+    }
+
     #[test]
     fn process_name_tells_running_from_ended_and_only_agents_can_be_stopped() {
         let me = process_name(std::process::id()).expect("this test process is running");

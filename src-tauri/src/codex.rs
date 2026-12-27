@@ -45,8 +45,8 @@ pub fn ingest(d: &mut FileData, line: &str, fallback: &str) {
                 m.model = Some(model.to_string());
             }
         }
-        ("event_msg", "user_message") => {
-            let text = logs::one_line(p["message"].as_str().unwrap_or(""), logs::MAX_PROMPT_CHARS);
+        ("event_msg", "user_message" | "item_completed") if said(p).is_some_and(|(role, _)| role == "you") => {
+            let text = logs::one_line(&said(p).map(|(_, text)| text).unwrap_or_default(), logs::MAX_PROMPT_CHARS);
             if !text.is_empty() {
                 d.titles.entry(session.clone()).or_insert_with(|| logs::title_from(&text));
                 m.last_prompt = text;
@@ -92,6 +92,29 @@ pub fn ingest(d: &mut FileData, line: &str, fallback: &str) {
         }
         _ => {}
     }
+}
+
+pub fn said(payload: &Value) -> Option<(&'static str, String)> {
+    let item = &payload["item"];
+    let role = match (payload["type"].as_str()?, item["type"].as_str()) {
+        ("user_message", _) => return Some(("you", payload["message"].as_str()?.to_string())),
+        ("agent_message", _) => return Some(("agent", payload["message"].as_str()?.to_string())),
+        ("item_completed", Some("UserMessage")) => "you",
+        ("item_completed", Some("AgentMessage")) => "agent",
+        _ => return None,
+    };
+    let text: Vec<&str> = item["content"].as_array()?.iter().filter_map(|c| c["text"].as_str()).collect();
+    Some((role, text.join("\n")))
+}
+
+pub fn live_limits(reply: &str, now: Timestamp) -> Vec<PlanLimit> {
+    let Ok(v) = serde_json::from_str::<Value>(reply) else { return Vec::new() };
+    ["primary", "secondary"]
+        .iter()
+        .map(|k| &v["result"]["rateLimits"][k])
+        .filter_map(|w| limit(&serde_json::json!({ "used_percent": w["usedPercent"], "window_minutes": w["windowDurationMins"], "resets_at": w["resetsAt"] })))
+        .map(|l| PlanLimit { as_of: Some(now.to_string()), ..l })
+        .collect()
 }
 
 /// `{used_percent, window_minutes, resets_at (unix seconds)}` → a labelled limit.
@@ -171,6 +194,16 @@ mod tests {
     }
 
     #[test]
+    fn paginated_history_items_give_a_title_and_prompt() {
+        let mut lines = base();
+        lines.truncate(2);
+        lines.push(r#"{"timestamp":"2026-12-27T12:00:02Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":[{"type":"text","text":"add a footer"}]}}}"#.into());
+        lines.push(r#"{"timestamp":"2026-12-27T12:00:03Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","content":[{"type":"Text","text":"done"}]}}}"#.into());
+        let d = feed(&lines);
+        assert_eq!((d.titles[ID].as_str(), d.meta[ID].last_prompt.as_str()), ("add a footer", "add a footer"));
+    }
+
+    #[test]
     fn task_complete_means_done_and_junk_is_skipped() {
         let mut lines = base();
         lines.push("{not json \"event_msg\"".into());
@@ -181,6 +214,14 @@ mod tests {
         assert_eq!(m.last_stop.as_deref(), Some("end_turn"));
         assert_eq!(m.last_ts, Some("2026-06-15T12:01:00Z".parse().unwrap()));
         assert!(d.requests.is_empty() && d.limits.is_none());
+    }
+
+    #[test]
+    fn a_live_usage_reply_becomes_two_limits() {
+        let reply = r#"{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":7,"windowDurationMins":300,"resetsAt":1798393746},"secondary":{"usedPercent":1,"windowDurationMins":10080,"resetsAt":null}}}}"#;
+        let got = live_limits(reply, "2026-12-27T12:00:00Z".parse().unwrap());
+        assert_eq!(got.iter().map(|l| (l.window.as_str(), l.used_percent)).collect::<Vec<_>>(), [("5-hour", 7.0), ("Weekly", 1.0)]);
+        assert!(got[0].as_of.is_some() && live_limits("{}", Timestamp::now()).is_empty());
     }
 
     #[test]

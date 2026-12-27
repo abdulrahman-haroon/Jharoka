@@ -230,7 +230,7 @@ impl Bridge {
         step.to_task.push(json!({ "type": "result", "subtype": if failed.is_some() { "error" } else { "success" }, "is_error": failed.is_some(), "result": failed.unwrap_or_default(), "session_id": session }).to_string());
     }
 
-    pub fn from_agent(&mut self, line: &str) -> Step {
+    fn agent_line(&mut self, line: &str) -> Step {
         let mut step = Step::default();
         let Ok(v) = serde_json::from_str::<Value>(line) else { return step };
         if let Some(method) = v["method"].as_str() {
@@ -282,7 +282,7 @@ impl Bridge {
         step
     }
 
-    pub fn from_task(&mut self, line: &str) -> Step {
+    fn task_line(&mut self, line: &str) -> Step {
         let mut step = Step::default();
         let Ok(v) = serde_json::from_str::<Value>(line) else { return step };
         match v["type"].as_str() {
@@ -312,13 +312,28 @@ impl Bridge {
     }
 }
 
+impl Protocol for Bridge {
+    fn from_agent(&mut self, line: &str) -> Step {
+        self.agent_line(line)
+    }
+
+    fn from_task(&mut self, line: &str) -> Step {
+        self.task_line(line)
+    }
+}
+
 fn permission_reply(id: &Value, choices: &[Choice], allow: bool) -> String {
     let wanted = if allow { "allow_once" } else { "reject_once" };
     let outcome = choices.iter().find(|c| c.kind == wanted).map_or_else(|| json!({ "outcome": "cancelled" }), |c| json!({ "outcome": "selected", "optionId": c.id }));
     json!({ "jsonrpc": "2.0", "id": id, "result": { "outcome": outcome } }).to_string()
 }
 
-pub type Shared = Arc<Mutex<Bridge>>;
+pub trait Protocol: Send + 'static {
+    fn from_agent(&mut self, line: &str) -> Step;
+    fn from_task(&mut self, line: &str) -> Step;
+}
+
+pub type Shared<P> = Arc<Mutex<P>>;
 
 fn send<W: Write>(raw: &Mutex<W>, lines: &[String]) -> std::io::Result<()> {
     let mut raw = raw.lock().map_err(|e| std::io::Error::other(e.to_string()))?;
@@ -328,19 +343,19 @@ fn send<W: Write>(raw: &Mutex<W>, lines: &[String]) -> std::io::Result<()> {
     raw.flush()
 }
 
-pub struct Translator<W: Write> {
+pub struct Translator<P: Protocol, W: Write> {
     raw: Arc<Mutex<W>>,
-    bridge: Shared,
+    bridge: Shared<P>,
     buffer: Vec<u8>,
 }
 
-impl<W: Write> Translator<W> {
-    pub fn new(raw: Arc<Mutex<W>>, bridge: Shared) -> Self {
+impl<P: Protocol, W: Write> Translator<P, W> {
+    pub fn new(raw: Arc<Mutex<W>>, bridge: Shared<P>) -> Self {
         Translator { raw, bridge, buffer: Vec::new() }
     }
 }
 
-impl<W: Write> Write for Translator<W> {
+impl<P: Protocol, W: Write> Write for Translator<P, W> {
     fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
         self.buffer.extend_from_slice(data);
         while let Some(end) = self.buffer.iter().position(|b| *b == b'\n') {
@@ -357,20 +372,20 @@ impl<W: Write> Write for Translator<W> {
     }
 }
 
-pub struct Feed<R: BufRead, W: Write> {
+pub struct Feed<P: Protocol, R: BufRead, W: Write> {
     source: Lines<R>,
     raw: Arc<Mutex<W>>,
-    bridge: Shared,
+    bridge: Shared<P>,
     ready: VecDeque<String>,
 }
 
-impl<R: BufRead, W: Write> Feed<R, W> {
-    pub fn new(source: R, raw: Arc<Mutex<W>>, bridge: Shared) -> Self {
+impl<P: Protocol, R: BufRead, W: Write> Feed<P, R, W> {
+    pub fn new(source: R, raw: Arc<Mutex<W>>, bridge: Shared<P>) -> Self {
         Feed { source: source.lines(), raw, bridge, ready: VecDeque::new() }
     }
 }
 
-impl<R: BufRead, W: Write> Iterator for Feed<R, W> {
+impl<P: Protocol, R: BufRead, W: Write> Iterator for Feed<P, R, W> {
     type Item = String;
 
     fn next(&mut self) -> Option<String> {
@@ -512,7 +527,7 @@ mod tests {
     fn the_streams_translate_in_both_directions_over_plain_pipes() {
         let raw = Arc::new(Mutex::new(Vec::<u8>::new()));
         let (bridge, init) = Bridge::new("/w", None);
-        let bridge: Shared = Arc::new(Mutex::new(bridge));
+        let bridge: Shared<Bridge> = Arc::new(Mutex::new(bridge));
         raw.lock().unwrap().extend_from_slice(format!("{init}\n").as_bytes());
         let mut out = Translator::new(raw.clone(), bridge.clone());
         out.write_all(b"{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"hi\"}}\n").unwrap();

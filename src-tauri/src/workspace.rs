@@ -1,4 +1,5 @@
 use crate::acp;
+use crate::codex_task;
 use crate::actions;
 use crate::images::Image;
 use crate::policy::{self, Verdict};
@@ -603,8 +604,16 @@ impl Task {
             let tail: Vec<char> = stderr.trim().chars().collect();
             let start = tail.len().saturating_sub(MAX_ERROR_CHARS);
             let text: String = tail[start..].iter().collect();
-            self.error = if text.is_empty() { format!("{} ended without a result.", if self.agent == "copilot" { "Copilot" } else { "Claude Code" }) } else { text };
+            self.error = if text.is_empty() { format!("{} ended without a result.", agent_name(self.agent)) } else { text };
         }
+    }
+}
+
+fn agent_name(agent: &str) -> &'static str {
+    match agent {
+        "copilot" => "Copilot",
+        "codex" => "Codex",
+        _ => "Claude Code",
     }
 }
 
@@ -692,20 +701,42 @@ impl Tasks {
         if !images.is_empty() {
             task.push("note", "Pictures and files are not sent to Copilot yet, only the text.".into());
         }
-        let mut child = actions::spawn_copilot_acp(folder, model, effort)?;
+        let child = actions::spawn_copilot_acp(folder, model, effort)?;
+        let (bridge, initialize) = acp::Bridge::new(&folder.to_string_lossy(), resume);
+        self.run_protocol(id, task, child, bridge, initialize, &first, on_ask)
+    }
+
+    pub fn start_codex(&self, project: &str, folder: &Path, resume: Option<&str>, prompt: &str, model: Option<&str>, effort: Option<&str>, images: &[Image], on_ask: OnAsk) -> Result<String, String> {
+        let prompt = prompt.trim();
+        if prompt.is_empty() {
+            return Err("The task must be between 1 and 20,000 characters.".into());
+        }
+        let id = self.next_id()?;
+        let mut task = Task::new(id.clone(), project.to_string(), folder)?;
+        task.agent = "codex";
+        task.effort = effort.unwrap_or("").to_string();
+        task.resumed = resume.map(String::from);
+        let first = task.add_user(prompt, images);
+        task.push("note", "Codex runs read-only: it can read and run commands that change nothing. To write, use the network or leave that sandbox it asks first. Rules in its own settings can allow more without asking, which Jharoka cannot see.".into());
+        let (bridge, initialize) = codex_task::Bridge::new(&folder.to_string_lossy(), resume, model, effort);
+        let child = actions::spawn_codex_server(folder)?;
+        self.run_protocol(id, task, child, bridge, initialize, &first, on_ask)
+    }
+
+    fn run_protocol<P: acp::Protocol>(&self, id: String, task: Task, mut child: Child, bridge: P, initialize: String, first: &str, on_ask: OnAsk) -> Result<String, String> {
+        let name = agent_name(task.agent);
         let (Some(stdin), Some(stdout), Some(stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else {
             let _ = child.kill();
-            return Err("Couldn't connect to Copilot.".into());
+            return Err(format!("Couldn't connect to {name}."));
         };
         let raw = Arc::new(Mutex::new(stdin));
-        let (bridge, initialize) = acp::Bridge::new(&folder.to_string_lossy(), resume);
-        let bridge: acp::Shared = Arc::new(Mutex::new(bridge));
+        let bridge = Arc::new(Mutex::new(bridge));
         if let Err(e) = raw.lock().map_err(|e| e.to_string()).and_then(|mut w| w.write_all(format!("{initialize}\n").as_bytes()).and_then(|_| w.flush()).map_err(|e| e.to_string())) {
             let _ = child.kill();
-            return Err(format!("Copilot is no longer listening: {e}"));
+            return Err(format!("{name} is no longer listening: {e}"));
         }
         let writer: Writer = Arc::new(Mutex::new(Box::new(acp::Translator::new(raw.clone(), bridge.clone()))));
-        self.run(id, task, child, writer, acp::Feed::new(BufReader::new(stdout), raw, bridge), stderr, &first, on_ask)
+        self.run(id, task, child, writer, acp::Feed::new(BufReader::new(stdout), raw, bridge), stderr, first, on_ask)
     }
 
     fn run(&self, id: String, task: Task, mut child: Child, writer: Writer, lines: impl Iterator<Item = String> + Send + 'static, stderr: impl Read + Send + 'static, first: &str, on_ask: OnAsk) -> Result<String, String> {
@@ -801,7 +832,7 @@ impl Tasks {
 
     pub fn interrupt(&self, id: &str) -> Result<(), String> {
         let (line, stdin) = self.with(id, |e| {
-            if e.task.agent != "claude" || !matches!(e.task.status, Status::Working | Status::Waiting) {
+            if e.task.agent == "copilot" || !matches!(e.task.status, Status::Working | Status::Waiting) {
                 return Err("There is nothing to interrupt.".to_string());
             }
             e.task.interrupting = true;
@@ -817,7 +848,7 @@ impl Tasks {
         }
         let (line, stdin) = self.with(id, |e| {
             if e.task.status != Status::Idle {
-                return Err("Claude is still working on the last message.".to_string());
+                return Err(format!("{} is still working on the last message.", agent_name(e.task.agent)));
             }
             Ok((e.task.add_user(message, images), e.stdin.clone()))
         })??;
@@ -1092,7 +1123,7 @@ mod tests {
         let user = t.add_user("Make a file and run the tests", &[]);
         let raw = Arc::new(Mutex::new(Vec::<u8>::new()));
         let (bridge, init) = acp::Bridge::new(&dir.to_string_lossy(), None);
-        let bridge: acp::Shared = Arc::new(Mutex::new(bridge));
+        let bridge: acp::Shared<acp::Bridge> = Arc::new(Mutex::new(bridge));
         raw.lock().unwrap().extend_from_slice(format!("{init}\n").as_bytes());
         let mut writer = acp::Translator::new(raw.clone(), bridge.clone());
         writeln!(writer, "{user}").unwrap();

@@ -32,6 +32,8 @@
     "allow-voice-follow-allow-all",
     "allow-voice-follow-clear",
     "allow-voice-confirm",
+    "allow-voice-pick",
+    "allow-open-microphone-settings",
     "allow-voice-overlay-height",
     "core:window:allow-hide"
   ]
