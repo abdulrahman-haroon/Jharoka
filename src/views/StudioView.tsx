@@ -54,6 +54,7 @@ export function StudioView() {
   return (
     <div className="st">
       {error && <p className="callout callout-error" role="alert">{error}</p>}
+      <p className="muted">These are your defaults. When you start a task, a pop-up shows them and suggests tools for that task.</p>
       <div className="st-switches">
         <Switch on={packs.auto} onChange={(auto) => change({ auto })}>Use my setup in every new chat</Switch>
         <Switch on={studio.ask} disabled={!packs.auto} onChange={(ask) => save({ ask })}>Ask me before starting a bigger task</Switch>
@@ -78,6 +79,12 @@ export function StudioView() {
         </div>
         <textarea className="sh-input st-rules" maxLength={4000} value={rules} onChange={(e) => setRules(e.target.value)} onBlur={() => rules !== studio.rules && save({})} aria-label="Your rules, in your own words" placeholder="Add your own, one per line. e.g. We use pnpm. Explain things in plain words." />
         <span className="sh-s sh-t3">About {Math.ceil(rules.length / 4)} tokens a chat.</span>
+      </section>
+
+      <section className="st-own">
+        <h2>Instructions for one kind of task</h2>
+        <p className="muted">Read only when a task calls for them, so they cost nothing otherwise.</p>
+        <PackList installed={installed} onChange={loadPacks} />
       </section>
 
       <section>
@@ -116,11 +123,6 @@ export function StudioView() {
         {found.length > shown && <button type="button" className="sh-btn" onClick={() => setShown(shown + PAGE)}>Show more</button>}
       </section>
 
-      <section className="st-own">
-        <h2>Your own instructions for certain tasks</h2>
-        <p className="muted">Read only when a task calls for them, so they cost nothing otherwise.</p>
-        <PackList installed={installed} onChange={loadPacks} />
-      </section>
     </div>
   );
 }

@@ -48,7 +48,7 @@ export function TaskBox({ projects, voice, onStarted, onAdd }: Props) {
     setError("");
     const model = (agent === "copilot" ? copilotModel : agent === "claude" ? claudeModel : codexModel) || null;
     const go = (tools: string[] | null) => taskStartWithFiles(project, text.trim(), model, agent, effort || null, tools);
-    (agent === "claude" ? studio.ask(text.trim(), go) : go(null))
+    (agent === "claude" ? studio.ask({ project, text: text.trim(), go }) : go(null))
       .then((id) => { setText(""); setPics([]); setFilesOpen(false); onStarted(id); })
       .catch((e) => setError(e ? String(e) : ""))
       .finally(() => setBusy(false));

@@ -91,6 +91,16 @@ pub fn remember(store: &Path, session: &str, tools: &[String]) {
     }
 }
 
+pub fn chat_tools(store: &Path, resumed: Option<&str>, picked: Option<&[String]>) -> Vec<String> {
+    let mut tools = resumed.and_then(|session| recall(store, session)).unwrap_or_else(|| if picked.is_some() { Vec::new() } else { load(store).tools });
+    for id in picked.unwrap_or_default() {
+        if !tools.contains(id) {
+            tools.push(id.clone());
+        }
+    }
+    tools
+}
+
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct Tool {
     pub id: String,
@@ -312,6 +322,9 @@ mod tests {
         remember(&store, "s1", &["a@m".into()]);
         assert_eq!(recall(&store, "s1"), Some(vec!["a@m".into()]));
         assert_eq!(recall(&store, "s2"), None);
+        assert_eq!(chat_tools(&store, Some("s1"), Some(&["b@m".into()])), ["a@m", "b@m"]);
+        assert_eq!(chat_tools(&store, None, Some(&[])), Vec::<String>::new());
+        assert_eq!(chat_tools(&store, None, None), ["a@m"]);
         std::fs::remove_dir_all(store).unwrap();
     }
 

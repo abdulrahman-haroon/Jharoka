@@ -287,7 +287,16 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
     });
   };
   const startNew = (text: string, images: Parameters<typeof taskStart>[3]) =>
-    newAgent !== "claude" || newLean ? startTask(newProject, text, null, images) : studio.ask(text, (tools) => startTask(newProject, text, null, images, tools));
+    newAgent !== "claude" || newLean ? startTask(newProject, text, null, images) : studio.ask({ project: newProject, text, go: (tools) => startTask(newProject, text, null, images, tools) });
+  const followUp = (chat: AgentTask, text: string, images: Parameters<typeof taskStart>[3]) => {
+    const send = () => taskSend(chat.id, text, images).then(onChange);
+    const session = chat.session_id;
+    if (chat.agent !== "claude" || !session || !chat.workflow) return send();
+    return studio.ask({
+      project: chat.project, text, session, loaded: chat.workflow.tools,
+      go: (tools) => (tools ? taskDismiss(chat.id).then(() => startTask(chat.project, text, session, images, tools)) : send().then(() => chat.id)),
+    });
+  };
   const liveTask = !!task && (task.status === "working" || task.status === "waiting" || task.status === "idle");
   const pickModel = (id: string) => {
     if (!id) return;
@@ -463,7 +472,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
         {error && <p className="sh-error ck-err" role="alert">{error}<button type="button" className="sh-link" onClick={() => setError("")}>Dismiss</button></p>}
 
         <div className="ck-compose-wrap">
-          {sel.kind === "new" && studio.card}
+          {studio.card}
           {sel.kind === "new" && (
             <Composer key={`new-${project}`} imageKey={`new:${project}`} label="The task" placeholder={newProject ? `Ask ${providerName(newAgent)} in ${newProject} to …` : "Add a project first"} canSend={!!newProject} working={false} commands={commands} voice={voice} sendLabel="Start" autoFocus onError={setError}
               onSend={startNew} />
@@ -488,7 +497,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
               onUnqueue={(i) => run(taskUnqueue(task.id, i))}
               onStop={() => run(taskStop(task.id))}
               onReadAloud={task.items.some((i) => i.kind === "agent") ? () => run(taskReadAloud(task.id)) : undefined}
-              onSend={(text, images) => (task.status === "idle" ? ((task.agent === "copilot" && modelPick || task.agent === "codex" && (modelPick || effortPick)) && task.session_id ? taskDismiss(task.id).then(() => startTask(task.project, text, task.session_id, images)) : taskSend(task.id, text, images).then(onChange)) : startTask(task.project, text, task.session_id, images))} />
+              onSend={(text, images) => (task.status === "idle" ? ((task.agent === "copilot" && modelPick || task.agent === "codex" && (modelPick || effortPick)) && task.session_id ? taskDismiss(task.id).then(() => startTask(task.project, text, task.session_id, images)) : followUp(task, text, images)) : startTask(task.project, text, task.session_id, images))} />
           )}
           {sel.kind === "session" && runningElsewhere && liveSession && liveSession.state !== "needs_you" && isBusy(liveSession) && (
             <div className="ck-working sh-s" role="status" aria-live="polite">

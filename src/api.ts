@@ -304,7 +304,7 @@ export type StudioIdea = { name: string; why: string; url: string; id: string | 
 export const studioView = () => invoke<{ studio: Studio; tools: StudioTool[] }>("studio_view");
 export const studioSave = (studio: Studio) => invoke<Studio>("studio_save", { studio });
 export const studioGet = (id: string) => invoke<void>("studio_get", { id });
-export const studioSuggest = (prompt: string) => invoke<StudioPlan | null>("studio_suggest", { prompt });
+export const studioSuggest = (prompt: string, loaded: string[] | null = null) => invoke<StudioPlan | null>("studio_suggest", { prompt, loaded });
 export const studioResearch = (prompt: string) => invoke<StudioIdea[]>("studio_research", { prompt });
 export const packsChoose = () => invoke<PackPreview | null>("packs_choose");
 export const packsStarter = (id: string) => invoke<PackPreview>("packs_starter", { id });

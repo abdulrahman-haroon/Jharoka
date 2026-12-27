@@ -27,15 +27,20 @@
 .st-warn { color: var(--sh-need); }
 .st-own .ck-workflow-group { width: 100%; max-width: 560px; }
 .st-own textarea { width: 100%; height: auto; min-height: 76px; padding: 8px 10px; }
-.st-plan { display: flex; flex-direction: column; gap: 14px; padding: 14px 16px; border: 1px solid var(--sh-accent); border-radius: 12px; max-height: 55vh; overflow: auto; margin-bottom: 8px; text-align: left; }
-.st-plan header, .st-plan footer, .st-plan-team { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.st-plan footer label { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
-.st-role { border: 1px solid var(--sh-hair2); border-radius: 99px; padding: 2px 10px; font-size: 12px; }
+.st-overlay { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 24px; background: rgba(0, 0, 0, 0.55); }
+.st-plan { display: flex; flex-direction: column; gap: 16px; width: min(640px, 100%); max-height: 100%; overflow: auto; padding: 20px; border: 1px solid var(--sh-hair2); border-radius: 14px; background: var(--sh-bg); color: var(--sh-t1); box-shadow: var(--sh-shadow); text-align: left; }
+.st-plan h2 { margin: 0; font-size: 17px; }
+.st-plan p { margin: 0; }
+.st-quote { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.st-plan footer { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.st-check { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
 .st-need { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; border: 0; min-width: 0; }
 .st-option { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 10px; border: 1px solid var(--sh-hair2); border-radius: 10px; }
 .st-option:has(input:checked) { border-color: var(--sh-accent); background: var(--sh-accent-soft); }
-.st-option label { display: flex; flex: 1; align-items: flex-start; gap: 10px; cursor: pointer; }
-.st-option code, .st-url { overflow-wrap: anywhere; }
+.st-option label { display: flex; flex: 1; align-items: flex-start; gap: 10px; min-width: 0; cursor: pointer; }
+.st-option label > span, .st-option > span { display: flex; flex-direction: column; min-width: 0; }
+.st-about { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.st-wrap { overflow-wrap: anywhere; }
 .st-plan input[type="checkbox"], .st-own input[type="checkbox"], .ck-workflow input[type="checkbox"] { appearance: none; display: grid; place-items: center; flex: none; width: 16px; height: 16px; margin: 1px 0 0; border: 1px solid var(--sh-hair2); border-radius: 5px; background: var(--sh-raise); cursor: pointer; }
 .st-plan input[type="checkbox"]:checked, .st-own input[type="checkbox"]:checked, .ck-workflow input[type="checkbox"]:checked { background: var(--sh-accent); border-color: var(--sh-accent); }
 .st-plan input[type="checkbox"]:checked::after, .st-own input[type="checkbox"]:checked::after, .ck-workflow input[type="checkbox"]:checked::after { content: ""; width: 4px; height: 8px; border: solid var(--sh-accent-ink); border-width: 0 2px 2px 0; transform: translateY(-1px) rotate(45deg); }

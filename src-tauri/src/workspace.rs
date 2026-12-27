@@ -375,7 +375,8 @@ impl Task {
                 Some(user_line(&message, &[]))
             }
             packs::Verdict::Failed => {
-                self.push("note", "Checks still fail after two tries. See the Studio tab on the right.".into());
+                let left = self.workflow.as_ref().map(|w| w.results.join("\n")).unwrap_or_default();
+                self.push("note", format!("Checks still fail after two tries:\n{left}"));
                 None
             }
         }

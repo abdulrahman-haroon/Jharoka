@@ -226,7 +226,7 @@ fn start_in(app: &AppHandle, state: &AppState, project: &str, dir: &Path, prompt
     let extra: Vec<PathBuf> = state.chat_extra.lock().map(|names| names.iter().filter(|n| n.as_str() != project).filter_map(|n| folder_of(state, n)).map(PathBuf::from).collect()).unwrap_or_default();
     let mut run = pack_run(state, "claude", prompt, !lean);
     if let (Some(run), false, Some(store)) = (run.as_mut(), lean, state.settings_path.parent().map(|d| d.join("packs"))) {
-        let chosen = tools.map(<[String]>::to_vec).or_else(|| resume.and_then(|(id, _)| packs::studio::recall(&store, id))).unwrap_or_else(|| packs::studio::load(&store).tools);
+        let chosen = packs::studio::chat_tools(&store, resume.map(|(id, _)| id), tools);
         if !chosen.is_empty() {
             run.add_tools(chosen, &packs::studio::catalog(&state.claude_dir));
         }

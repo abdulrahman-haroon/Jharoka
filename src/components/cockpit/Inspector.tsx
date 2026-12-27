@@ -2,14 +2,13 @@ import { useEffect, useMemo, useState } from "react";
 import { claudePlugins, sessionDiff, taskChanges, type Plugin, type AgentTask, type Changes, type Session, type SessionRow } from "../../api";
 import { modelName } from "../../features/models";
 import { ModelSelect } from "./ModelSelect";
-import { WorkflowTab } from "./WorkflowTab";
 import { Diff } from "../Diff";
 import { openCode } from "../../features/code";
 import { CheckIcon, CloseIcon, GaugeIcon, InfoIcon, ListIcon, MessageIcon, PlugIcon, PrIcon } from "../Icons";
 import { duration, money, tokens } from "../../format";
 import { clock } from "../../features/projects";
 
-type Tab = "chats" | "changes" | "session" | "plan" | "plugins" | "cost" | "workflow";
+type Tab = "chats" | "changes" | "session" | "plan" | "plugins" | "cost";
 type FilePatch = { file: string; add: number; del: number; body: string };
 
 export function splitPatch(patch: string): FilePatch[] {
@@ -280,6 +279,22 @@ function PluginsTab({ task, row }: { task: AgentTask | null; row: SessionRow | n
   );
 }
 
+function TurnTable({ task }: { task: AgentTask }) {
+  const show = (n: number | null) => (n == null ? "n/a" : tokens(n));
+  return (
+    <>
+      {task.advice.length > 0 && <ul className="ck-workflow-results sh-s" role="status">{task.advice.map((a) => <li key={a}>{a}</li>)}</ul>}
+      <span className="sh-cap">Tokens per turn</span>
+      <table className="ck-workflow-turns sh-s">
+        <thead><tr><th>Turn</th><th>New</th><th>Reused</th><th>Out</th><th>Cost</th></tr></thead>
+        <tbody>
+          {task.turns.map((t, i) => <tr key={i}><td>{i + 1}</td><td>{show(t.input)}</td><td>{show(t.cached)}</td><td>{show(t.output)}</td><td>{t.cost_usd == null ? "n/a" : money(t.cost_usd)}</td></tr>)}
+        </tbody>
+      </table>
+    </>
+  );
+}
+
 function CostTab({ task, row, live }: { task: AgentTask | null; row: SessionRow | null; live: Session | null }) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
@@ -311,6 +326,7 @@ function CostTab({ task, row, live }: { task: AgentTask | null; row: SessionRow 
     <div className="ck-cost">
       <span className="sh-cap">{task ? "This task" : "This conversation"}</span>
       <dl className="ck-kv">{rows.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
+      {task && task.turns.length > 0 && <TurnTable task={task} />}
     </div>
   );
 }
@@ -326,7 +342,6 @@ export function Inspector({ chats, project, task, row, live, wide, picked, canSw
     { id: "plan", label: "Plan", icon: <ListIcon size={14} />, count: task?.todos.length || undefined, foot: true },
     { id: "plugins", label: "Plugins", icon: <PlugIcon size={14} />, foot: true },
     { id: "cost", label: "Cost", icon: <GaugeIcon size={14} />, foot: true },
-    { id: "workflow", label: "Studio", icon: <CheckIcon size={14} />, foot: true },
   ];
   const tabButton = (t: (typeof tabs)[number]) => (
     <button key={t.id} id={`ck-tab-${t.id}`} type="button" role="tab" aria-selected={tab === t.id} aria-controls="ck-tabpanel" tabIndex={tab === t.id ? 0 : -1} className={tab === t.id ? "ck-tab-on" : ""} onClick={() => setTab(t.id)}>
@@ -360,7 +375,6 @@ export function Inspector({ chats, project, task, row, live, wide, picked, canSw
         {tab === "plan" && <PlanTab task={task} />}
         {tab === "plugins" && <PluginsTab task={task} row={row} />}
         {tab === "cost" && <CostTab task={task} row={row} live={live} />}
-        {tab === "workflow" && <WorkflowTab key={project} task={task} project={project} />}
       </div>
       <div className="ck-tabs ck-tabs-foot" role="tablist" aria-label="Chat details" onKeyDown={onTabKey}>
         {tabs.filter((t) => t.foot).map(tabButton)}

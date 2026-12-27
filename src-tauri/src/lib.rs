@@ -1432,7 +1432,7 @@ async fn task_start(app: AppHandle, project: String, prompt: String, resume: Opt
         }
         let other = options.agent != assistant::Agent::Claude;
         if options.isolate || options.lean || options.tools.is_some() || other {
-            if resume.is_some() && (options.isolate || options.lean || options.tools.is_some() || !other) {
+            if resume.is_some() && (options.isolate || options.lean || !(other || options.tools.is_some())) {
                 return Err("An isolated copy or a lean start only works for a new chat.".into());
             }
             return assistant::start_new_task(&handle, s, &project, &prompt, resume.as_deref(), model, effort, options, &pictures);
@@ -1571,16 +1571,23 @@ async fn studio_get(app: AppHandle, id: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn studio_suggest(app: AppHandle, prompt: String) -> Result<Option<StudioPlan>, String> {
+async fn studio_suggest(app: AppHandle, prompt: String, loaded: Option<Vec<String>>) -> Result<Option<StudioPlan>, String> {
     blocking(app, move |s| {
         let on = s.settings.lock().map_err(|e| e.to_string())?.packs.auto;
         let studio = packs::studio::load(&packs_store(s)?);
-        if !on || !studio.ask || packs::size(&prompt) == "small" || prompt.starts_with('/') {
+        if !on || !studio.ask || loaded.is_none() && packs::size(&prompt) == "small" || prompt.starts_with('/') {
             return Ok(None);
         }
         let catalog = packs::studio::catalog(&s.claude_dir);
         let chosen = studio.tools.iter().filter_map(|id| catalog.iter().find(|t| t.id == *id)).cloned().collect();
-        Ok(Some(StudioPlan { size: packs::size(&prompt), needs: packs::studio::suggest(&catalog, &prompt), studio, chosen }))
+        let mut needs = packs::studio::suggest(&catalog, &prompt);
+        if let Some(loaded) = &loaded {
+            needs.retain(|n| !n.options.iter().any(|t| t.always || loaded.contains(&t.name) || studio.tools.contains(&t.id)));
+            if needs.is_empty() {
+                return Ok(None);
+            }
+        }
+        Ok(Some(StudioPlan { size: packs::size(&prompt), needs, studio, chosen }))
     })
     .await
 }
