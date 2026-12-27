@@ -42,8 +42,9 @@ export function Tabs({ items, pinned, active, onHome, onOpen, onClose, onCloseMa
     if (down.button !== 0 || (down.target as HTMLElement).closest(".ide-tab-close")) return;
     dragged.current = false;
     const from = down.clientX;
+    const fromY = down.clientY;
     const onPointerMove = (e: PointerEvent) => {
-      if (!dragged.current && Math.abs(e.clientX - from) < 6) return;
+      if (!dragged.current && Math.hypot(e.clientX - from, e.clientY - fromY) < 6) return;
       dragged.current = true;
       setDragging(id);
       const over = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>("[data-tab]")?.dataset.tab;
