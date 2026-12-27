@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { agentClis, taskStartWithFiles, type AgentTask } from "../../api";
 import { useSharedDraft } from "../../features/draft";
 import type { ProjectInfo } from "../../features/projects";
@@ -33,6 +33,8 @@ export function TaskBox({ projects, voice, onStarted, onAdd }: Props) {
   const known = projects.some((p) => p.name === project);
   const options = useProjectOptions(projects.map((p) => p.name));
   const studio = useStudioAsk();
+  const picked = useRef({ agent, model: "", effort });
+  picked.current = { agent, model: agent === "copilot" ? copilotModel : agent === "claude" ? claudeModel : codexModel, effort };
 
   useEffect(() => { agentClis().then((all) => setOthers(all.filter((c) => c.installed && c.id !== "claude").map((c) => c.id))).catch(() => {}); }, []);
   // Settles on one project: following the latest activity would swap the target while you type.
@@ -46,9 +48,11 @@ export function TaskBox({ projects, voice, onStarted, onAdd }: Props) {
     if (!ready) return;
     setBusy(true);
     setError("");
-    const model = (agent === "copilot" ? copilotModel : agent === "claude" ? claudeModel : codexModel) || null;
-    const go = (tools: string[] | null, plain = false, better?: string) => taskStartWithFiles(project, better ?? text.trim(), model, agent, effort || null, tools, plain);
-    (agent === "claude" ? studio.ask({ project, text: text.trim(), go }) : go(null))
+    const go = (tools: string[] | null, plain = false, better?: string) => {
+      const { agent, model, effort } = picked.current;
+      return taskStartWithFiles(project, better ?? text.trim(), model || null, agent, effort || null, agent === "claude" ? tools : null, plain);
+    };
+    studio.ask({ project, text: text.trim(), go })
       .then((id) => { setText(""); setPics([]); setFilesOpen(false); onStarted(id); })
       .catch((e) => setError(e ? String(e) : ""))
       .finally(() => setBusy(false));
@@ -59,18 +63,21 @@ export function TaskBox({ projects, voice, onStarted, onAdd }: Props) {
     start();
   };
 
+  const agentPick = <SearchSelect className="wl-select" label="Agent" value={agent} onChange={(v) => { setAgent(v as Agent); setEffort(""); }} options={(["claude", ...others] as Agent[]).map((id) => ({ value: id, label: providerName(id), icon: <AgentIcon provider={id} /> }))} />;
+  const modelPick = <AgentModel agent={agent} claude={claudeModel} onClaude={setClaudeModel} copilot={copilotModel} onCopilot={setCopilotModel} codex={codexModel} onCodex={setCodexModel} effort={effort} onEffort={setEffort} />;
+
   return (
     <form className="wl-ask" aria-label="Start a task" onSubmit={(e: FormEvent) => { e.preventDefault(); start(); }} onDragOver={(e) => e.preventDefault()} onDrop={(e) => take(e.dataTransfer.files, e)}>
       <textarea rows={1} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onKeyDown} onPaste={(e) => take(e.clipboardData.files, e)} placeholder="What should an agent work on?" aria-label="Describe a task" spellCheck />
-      {studio.card}
+      {studio.card(<><span className="sh-cap">Agent</span>{agentPick}<span className="sh-cap">Model and effort</span>{modelPick}</>, agent)}
       <div className="wl-ask-row">
         {projects.length === 0 ? (
           <button type="button" className="sh-btn" onClick={onAdd}><PlusIcon size={13} />Add a project</button>
         ) : (
           <SearchSelect className="wl-select" label="Project" value={known ? project : ""} onChange={setProject} options={options} />
         )}
-        <SearchSelect className="wl-select" label="Agent" value={agent} onChange={(v) => { setAgent(v as Agent); setEffort(""); }} options={(["claude", ...others] as Agent[]).map((id) => ({ value: id, label: providerName(id), icon: <AgentIcon provider={id} /> }))} />
-        <AgentModel agent={agent} claude={claudeModel} onClaude={setClaudeModel} copilot={copilotModel} onCopilot={setCopilotModel} codex={codexModel} onCodex={setCodexModel} effort={effort} onEffort={setEffort} />
+        {agentPick}
+        {modelPick}
         <span className="sh-grow" />
         <button type="button" className="sh-icon-btn wl-attach" aria-label="Attach files" title="Attach files" aria-expanded={filesOpen || pics.length > 0} onClick={() => setFilesOpen((open) => !open)}><ClipIcon size={16} /></button>
         <MicButton voice={voice} onError={setError} size={16} />

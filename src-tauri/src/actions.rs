@@ -1205,7 +1205,7 @@ pub fn agent_clis() -> Vec<AgentCli> {
     ]
 }
 
-fn valid_assistant_model(model: &str) -> bool {
+pub fn valid_assistant_model(model: &str) -> bool {
     !model.is_empty() && model.len() <= 40 && model.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '-'))
 }
 

@@ -286,15 +286,39 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
       return id;
     });
   };
+  const latest = useRef(startTask);
+  latest.current = startTask;
+  const runFields = (
+    <>
+      {(copilotReady || codexReady) && (
+        <label className="ck-new-field">
+          <span className="sh-cap">Agent</span>
+          <SearchSelect className="sh-input" label="Agent" value={newAgent} onChange={(v) => { setNewAgent(v as TaskAgent); setNewEffort(""); }} options={[{ value: "claude", label: "Claude Code", icon: <AgentIcon provider="claude" /> }, ...(codexReady ? [{ value: "codex", label: "Codex (preview)", icon: <AgentIcon provider="codex" /> }] : []), ...(copilotReady ? [{ value: "copilot", label: "GitHub Copilot (preview)", icon: <AgentIcon provider="copilot" /> }] : [])]} />
+        </label>
+      )}
+      {newAgent === "copilot" && <div className="ck-new-field">
+        <span className="sh-cap">Copilot model</span>
+        <CopilotModelSelect value={copilotModel} seen={copilotSeen} effort={newEffort} onEffort={setNewEffort} onPick={(m) => { setCopilotModel(m); localStorage.setItem("agentpulse.copilotModel", m); }} />
+      </div>}
+      {newAgent === "codex" && <div className="ck-new-field">
+        <span className="sh-cap">Model and effort</span>
+        <CopilotModelSelect agent="codex" value={codexModel} seen={[]} effort={newEffort} onEffort={setNewEffort} onPick={(m) => { setCodexModel(m); localStorage.setItem("agentpulse.codexModel", m); }} />
+      </div>}
+      {newAgent === "claude" && <div className="ck-new-field">
+        <span className="sh-cap">Model and effort</span>
+        <ModelSelect model="" picked={newModel} allowDefault effort={newEffort} pickedEffort={newEffort} onPick={setNewModel} onEffort={setNewEffort} />
+      </div>}
+    </>
+  );
   const startNew = (text: string, images: Parameters<typeof taskStart>[3]) =>
-    newAgent !== "claude" || newLean ? startTask(newProject, text, null, images) : studio.ask({ project: newProject, text, go: (tools, plain, better) => startTask(newProject, better ?? text, null, images, tools, plain) });
+    newLean && newAgent === "claude" ? startTask(newProject, text, null, images) : studio.ask({ project: newProject, text, go: (tools, plain, better) => latest.current(newProject, better ?? text, null, images, tools, plain) });
   const followUp = (chat: AgentTask, text: string, images: Parameters<typeof taskStart>[3]) => {
     const send = (words = text) => taskSend(chat.id, words, images).then(onChange);
     const session = chat.session_id;
-    if (chat.agent !== "claude" || !session || !chat.workflow) return send();
+    if (!session || !chat.workflow) return send();
     return studio.ask({
       project: chat.project, text, session, loaded: chat.workflow.tools, context: chat.context_tokens,
-      go: (tools, _plain, better) => (tools ? taskDismiss(chat.id).then(() => startTask(chat.project, better ?? text, session, images, tools)) : send(better).then(() => chat.id)),
+      go: (tools, _plain, better) => (tools && chat.agent === "claude" ? taskDismiss(chat.id).then(() => latest.current(chat.project, better ?? text, session, images, tools)) : send(better).then(() => chat.id)),
     });
   };
   const liveTask = !!task && (task.status === "working" || task.status === "waiting" || task.status === "idle");
@@ -409,24 +433,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
                   <span className="sh-cap">Project</span>
                   <SearchSelect className="sh-input" label="Project" value={newProject} onChange={setNewProject} options={projectOptions} />
                 </label>
-                {(copilotReady || codexReady) && (
-                  <label className="ck-new-field">
-                    <span className="sh-cap">Agent</span>
-                    <SearchSelect className="sh-input" label="Agent" value={newAgent} onChange={(v) => { setNewAgent(v as TaskAgent); setNewEffort(""); }} options={[{ value: "claude", label: "Claude Code", icon: <AgentIcon provider="claude" /> }, ...(codexReady ? [{ value: "codex", label: "Codex (preview)", icon: <AgentIcon provider="codex" /> }] : []), ...(copilotReady ? [{ value: "copilot", label: "GitHub Copilot (preview)", icon: <AgentIcon provider="copilot" /> }] : [])]} />
-                  </label>
-                )}
-                {newAgent === "copilot" && <div className="ck-new-field">
-                  <span className="sh-cap">Copilot model</span>
-                  <CopilotModelSelect value={copilotModel} seen={copilotSeen} effort={newEffort} onEffort={setNewEffort} onPick={(m) => { setCopilotModel(m); localStorage.setItem("agentpulse.copilotModel", m); }} />
-                </div>}
-                {newAgent === "codex" && <div className="ck-new-field">
-                  <span className="sh-cap">Model and effort</span>
-                  <CopilotModelSelect agent="codex" value={codexModel} seen={[]} effort={newEffort} onEffort={setNewEffort} onPick={(m) => { setCodexModel(m); localStorage.setItem("agentpulse.codexModel", m); }} />
-                </div>}
-                {newAgent === "claude" && <div className="ck-new-field">
-                  <span className="sh-cap">Model and effort</span>
-                  <ModelSelect model="" picked={newModel} allowDefault effort={newEffort} pickedEffort={newEffort} onPick={setNewModel} onEffort={setNewEffort} />
-                </div>}
+                {runFields}
                 <div className="ck-new-field ck-new-check">
                   <label>
                     <input type="checkbox" checked={newIsolate} onChange={(e) => setNewIsolate(e.target.checked)} />
@@ -472,7 +479,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
         {error && <p className="sh-error ck-err" role="alert">{error}<button type="button" className="sh-link" onClick={() => setError("")}>Dismiss</button></p>}
 
         <div className="ck-compose-wrap">
-          {studio.card}
+          {studio.card(sel.kind === "new" ? runFields : <p className="sh-s sh-t2">This chat keeps {task?.model ? modelName(task.model) : "its model"}. Change it under the message box.</p>, sel.kind === "new" ? newAgent : task?.agent ?? "claude")}
           {sel.kind === "new" && (
             <Composer key={`new-${project}`} imageKey={`new:${project}`} label="The task" placeholder={newProject ? `Ask ${providerName(newAgent)} in ${newProject} to …` : "Add a project first"} canSend={!!newProject} working={false} commands={commands} voice={voice} sendLabel="Start" autoFocus onError={setError}
               onSend={startNew} />

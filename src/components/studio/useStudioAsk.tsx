@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { studioSave, studioSuggest, type StudioPlan } from "../../api";
 import { openStudio } from "../../features/studio";
@@ -31,8 +31,8 @@ export function useStudioAsk() {
       }));
     });
 
-  const card = asking && createPortal(
-    <PlanCard context={asking.context} project={asking.project} prompt={asking.text} loaded={asking.loaded} plan={asking.plan} onStart={asking.start} onCancel={asking.cancel} onStudio={() => { asking.cancel(); openStudio(); }} />,
+  const card = (runs: ReactNode, agent: string) => asking && createPortal(
+    <PlanCard runs={runs} agent={agent} session={asking.session ?? null} context={asking.context} project={asking.project} prompt={asking.text} loaded={asking.loaded} plan={asking.plan} onStart={asking.start} onCancel={asking.cancel} onStudio={() => { asking.cancel(); openStudio(); }} />,
     document.querySelector(".shell") ?? document.body,
   );
   return { ask, card };

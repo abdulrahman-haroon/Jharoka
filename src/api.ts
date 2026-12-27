@@ -300,7 +300,7 @@ export type AskWhen = "always" | "big" | "never";
 export type Studio = { rules: string; team: string[]; tools: string[]; when: AskWhen };
 export type StudioTool = { id: string; name: string; category: string; description: string; installs: number; tokens: number | null; adds: string[]; ready: boolean; always: boolean };
 export type StudioNeed = { title: string; options: StudioTool[]; outside: { name: string; about: string; url: string; command: string }[] };
-export type StudioPlan = { size: string; studio: Studio; needs: StudioNeed[]; chosen: StudioTool[]; base_tokens: number };
+export type StudioPlan = { size: string; studio: Studio; needs: StudioNeed[]; chosen: StudioTool[]; base_tokens: number; higgsfield: StudioNeed["outside"][number] };
 export type StudioIdea = { name: string; why: string; url: string; id: string | null };
 export const studioView = () => invoke<{ studio: Studio; tools: StudioTool[] }>("studio_view");
 export const studioSave = (studio: Studio) => invoke<Studio>("studio_save", { studio });
@@ -311,7 +311,7 @@ export type StudioVerdict = { verdict: "exists" | "partly" | "new"; summary: str
 export const studioExists = (prompt: string) => invoke<StudioVerdict>("studio_exists", { prompt });
 export type StudioPick = { name: string; line: string; tool: StudioTool | null; outside: StudioNeed["outside"][number] | null };
 export type StudioBetter = { prompt: string; words: { term: string; meaning: string }[]; questions: string[]; tools: StudioPick[]; used_tokens: number };
-export const studioImprove = (project: string, prompt: string, model: string) => invoke<StudioBetter>("studio_improve", { project, prompt, model });
+export const studioImprove = (project: string, prompt: string, agent: string, model: string, session: string | null) => invoke<StudioBetter>("studio_improve", { project, prompt, agent, model, session });
 export const packsChoose = () => invoke<PackPreview | null>("packs_choose");
 export const packsStarter = (id: string) => invoke<PackPreview>("packs_starter", { id });
 export const packsDraft = (description: string) => invoke<PackPreview>("packs_draft", { description });

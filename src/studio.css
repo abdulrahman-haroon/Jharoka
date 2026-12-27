@@ -27,43 +27,47 @@
 .st-warn { color: var(--sh-need); }
 .st-own .ck-workflow-group { width: 100%; max-width: 560px; }
 .st-own textarea { width: 100%; height: auto; min-height: 76px; padding: 8px 10px; }
-.st-plan { width: min(1040px, calc(100vw - 48px)); max-width: none; max-height: calc(100vh - 48px); padding: 0; border: 1px solid var(--sh-hair2); border-radius: 16px; background: var(--sh-bg); color: var(--sh-t1); box-shadow: var(--sh-shadow); font: 13px/20px var(--sh-font); text-align: left; overflow: hidden; }
+.st-plan { position: fixed; inset: 38px 0 0 0; z-index: 40; width: auto; height: auto; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: var(--sh-bg); color: var(--sh-t1); font: 13px/20px var(--sh-font); text-align: left; overflow: hidden; }
 .st-plan[open] { display: flex; flex-direction: column; }
-.st-plan::backdrop { background: rgba(0, 0, 0, 0.6); }
 .st-plan h2 { margin: 0; font-size: 19px; line-height: 26px; }
+.st-plan h3 { display: flex; align-items: center; gap: 10px; margin: 0 0 2px; font-size: 15px; }
+.st-plan h3 i { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 99px; background: var(--sh-t1); color: var(--sh-bg); font: 700 12px/1 var(--sh-font); }
 .st-plan p { margin: 0; }
-.st-plan header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 18px 24px; border-bottom: 1px solid var(--sh-hair2); }
-.st-quote { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.st-body { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); align-items: start; gap: 28px; min-height: 0; overflow: auto; padding: 20px 24px; }
-.st-col { display: flex; flex-direction: column; align-items: stretch; gap: 20px; min-width: 0; }
+.st-plan header { display: flex; align-items: center; gap: 16px; padding: 14px 28px; border-bottom: 1px solid var(--sh-hair2); }
+.st-quote { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; }
+.st-body { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(260px, 320px); gap: 16px; min-height: 0; padding: 16px 28px; }
+.st-col { display: flex; flex-direction: column; gap: 12px; min-width: 0; min-height: 0; overflow: auto; padding: 18px; border: 1px solid var(--sh-hair2); border-radius: 12px; }
+.st-col > * { flex: none; }
 .st-col > .sh-link { align-self: flex-start; }
-.st-plan footer { display: flex; flex-direction: column; gap: 12px; padding: 14px 24px 18px; border-top: 1px solid var(--sh-hair2); }
-.st-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.st-plan .st-actions .sh-btn { height: 34px; padding: 0 14px; }
-.st-start { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 20px; border: 1px dashed var(--sh-hair2); border-radius: 12px; }
-.st-start b { font-size: 15px; }
-.st-plan .st-start .sh-pri { height: 36px; padding: 0 18px; }
+.st-browse { flex: 1; display: flex; flex-direction: column; align-items: flex-start; gap: 14px; min-height: 0; overflow: auto; padding: 16px 28px; }
+.st-browse > * { flex: none; }
+.st-asked { padding: 10px 12px; border-radius: 8px; border: 1px solid var(--sh-hair2); background: var(--sh-raise); max-height: 96px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.st-improve { justify-content: center; }
+.st-plan .st-improve, .st-plan footer .sh-btn { height: 34px; padding: 0 16px; }
+.st-runs { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
+.st-runs > label, .st-runs > div { align-self: stretch; }
+.st-plan footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 28px; border-top: 1px solid var(--sh-hair2); }
+.st-error { width: 100%; color: var(--sh-need); }
 .st-hint { padding: 10px 12px; border-radius: 10px; background: var(--sh-raise); }
 .st-words { display: grid; gap: 4px; margin: 0; }
 .st-words div { display: flex; flex-wrap: wrap; gap: 8px; }
 .st-words dt { font-weight: 600; }
 .st-words dd { margin: 0; }
 .st-rulelist { max-height: 96px; overflow: auto; white-space: pre-line; }
-@media (max-width: 860px) { .st-body { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 960px) { .st-body { display: block; overflow: auto; } .st-col { overflow: visible; margin-bottom: 16px; } }
 .st-check { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
-.st-need { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; border: 0; min-width: 0; }
 .st-option { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 10px; border: 1px solid var(--sh-hair2); border-radius: 10px; }
 .st-option:has(input:checked) { border-color: var(--sh-accent); background: var(--sh-accent-soft); }
 .st-option label { display: flex; flex: 1; align-items: flex-start; gap: 10px; min-width: 0; cursor: pointer; }
 .st-option label > span, .st-option > span { display: flex; flex-direction: column; min-width: 0; }
-.st-about { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.st-about { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .st-wrap { overflow-wrap: anywhere; }
 .st-plan input[type="checkbox"], .st-own input[type="checkbox"], .ck-workflow input[type="checkbox"] { appearance: none; display: grid; place-items: center; flex: none; width: 16px; height: 16px; margin: 1px 0 0; border: 1px solid var(--sh-hair2); border-radius: 5px; background: var(--sh-raise); cursor: pointer; }
 .st-plan input[type="checkbox"]:checked, .st-own input[type="checkbox"]:checked, .ck-workflow input[type="checkbox"]:checked { background: var(--sh-accent); border-color: var(--sh-accent); }
 .st-plan input[type="checkbox"]:checked::after, .st-own input[type="checkbox"]:checked::after, .ck-workflow input[type="checkbox"]:checked::after { content: ""; width: 4px; height: 8px; border: solid var(--sh-accent-ink); border-width: 0 2px 2px 0; transform: translateY(-1px) rotate(45deg); }
 .st-plan input[type="checkbox"]:disabled { opacity: 0.45; cursor: default; }
 .st-plan input[type="checkbox"]:focus-visible, .st-own input[type="checkbox"]:focus-visible, .ck-workflow input[type="checkbox"]:focus-visible { outline: 2px solid var(--sh-accent); outline-offset: 2px; }
-.st-info { align-self: stretch; margin: 0; padding: 8px 12px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--sh-work) 40%, transparent); background: color-mix(in srgb, var(--sh-work) 12%, transparent); }
+.st-info { margin: 0; padding: 8px 12px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--sh-work) 40%, transparent); background: color-mix(in srgb, var(--sh-work) 12%, transparent); }
 .st-ask { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .st-questions { margin: 0; padding-left: 18px; }
-.st-better { width: 100%; box-sizing: border-box; min-height: 220px; max-height: 40vh; field-sizing: content; resize: vertical; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--sh-hair2); background: var(--sh-raise); color: inherit; font: inherit; }
+.st-better { width: 100%; box-sizing: border-box; min-height: 220px; max-height: 48vh; field-sizing: content; resize: vertical; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--sh-hair2); background: var(--sh-raise); color: inherit; font: inherit; }

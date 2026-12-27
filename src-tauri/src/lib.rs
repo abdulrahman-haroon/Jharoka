@@ -1547,6 +1547,7 @@ struct StudioPlan {
     needs: Vec<packs::studio::Need>,
     chosen: Vec<packs::studio::Tool>,
     base_tokens: usize,
+    higgsfield: packs::studio::Outside,
 }
 
 #[tauri::command]
@@ -1591,7 +1592,7 @@ async fn studio_suggest(app: AppHandle, prompt: String, loaded: Option<Vec<Strin
         }
         let no_comments = s.settings.lock().map_err(|e| e.to_string())?.packs.no_comments;
         let base_tokens = packs::estimated_tokens(&packs::preamble(no_comments)?) + packs::estimated_tokens(&studio.lines());
-        Ok(Some(StudioPlan { size: packs::size(&prompt), needs, studio, chosen, base_tokens }))
+        Ok(Some(StudioPlan { size: packs::size(&prompt), needs, studio, chosen, base_tokens, higgsfield: packs::studio::HIGGSFIELD }))
     })
     .await
 }
@@ -1617,9 +1618,10 @@ async fn studio_exists(app: AppHandle, prompt: String) -> Result<packs::studio::
 }
 
 #[tauri::command]
-async fn studio_improve(app: AppHandle, project: String, prompt: String, model: String) -> Result<packs::studio::Better, String> {
+async fn studio_improve(app: AppHandle, project: String, prompt: String, agent: String, model: String, session: Option<String>) -> Result<packs::studio::Better, String> {
     blocking(app, move |s| {
-        if !["haiku", "sonnet", "opus"].contains(&model.as_str()) {
+        let claude = agent == "claude";
+        if !["claude", "codex", "copilot"].contains(&agent.as_str()) || !(model.is_empty() && !claude || actions::valid_assistant_model(&model)) {
             return Err("Unknown model.".into());
         }
         let studio = packs::studio::load(&packs_store(s)?);
@@ -1628,14 +1630,29 @@ async fn studio_improve(app: AppHandle, project: String, prompt: String, model: 
             Some(folder) => explore::about(&project, &starter::existing_dir(&folder)?),
             None => "Unknown.".to_string(),
         };
-        let always = catalog.iter().filter(|t| studio.tools.contains(&t.id)).map(|t| t.name.as_str()).collect::<Vec<_>>().join(", ");
-        let input = format!(
-            "Request:\n{}\n\nProject:\n{about}\n\nThe user's standing rules, sent separately so do not repeat them:\n{}\n\nTools the user always adds, include each in your tools:\n{always}\n\nTools:\n{}",
+        let mut input = format!(
+            "Request:\n{}\n\nProject:\n{about}\n\nThe user's standing rules, sent separately so do not repeat them:\n{}",
             prompt.chars().take(2000).collect::<String>(),
             studio.rules.chars().take(1000).collect::<String>(),
-            packs::studio::listing(&catalog),
         );
-        let (reply, used) = actions::claude_counted(&model, packs::studio::IMPROVE_SYSTEM, &input, std::time::Duration::from_secs(120))?;
+        if claude {
+            if let Some(id) = &session {
+                let messages = messages_of(s, session_files(s)?.get(id), id);
+                if let Some(last) = messages.iter().rev().find(|m| m.role == "agent") {
+                    let text = last.text.trim();
+                    let skip = text.chars().count().saturating_sub(MAX_PEEK_CHARS);
+                    input.push_str(&format!("\n\nThis is a follow-up in a running chat, so keep it short. The agent's last reply ended:\n{}", text.chars().skip(skip).collect::<String>()));
+                }
+            }
+            let always = catalog.iter().filter(|t| studio.tools.contains(&t.id)).map(|t| t.name.as_str()).collect::<Vec<_>>().join(", ");
+            input.push_str(&format!("\n\nTools the user always adds, include each in your tools:\n{always}\n\nTools:\n{}", packs::studio::listing(&catalog)));
+        }
+        let wait = std::time::Duration::from_secs(120);
+        let (reply, used) = if claude {
+            actions::claude_counted(&model, packs::studio::IMPROVE_SYSTEM, &input, wait)?
+        } else {
+            (actions::agent_oneshot(&agent, &model, packs::studio::IMPROVE_SYSTEM, &input.replace('\n', " "), wait)?, 0)
+        };
         packs::studio::better(&catalog, &reply, used)
     })
     .await
