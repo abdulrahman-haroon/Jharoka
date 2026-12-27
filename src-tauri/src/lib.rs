@@ -1644,14 +1644,14 @@ async fn studio_improve(app: AppHandle, project: String, prompt: String, agent: 
                     input.push_str(&format!("\n\nThis is a follow-up in a running chat, so keep it short. The agent's last reply ended:\n{}", text.chars().skip(skip).collect::<String>()));
                 }
             }
-            let always = catalog.iter().filter(|t| studio.tools.contains(&t.id)).map(|t| t.name.as_str()).collect::<Vec<_>>().join(", ");
-            input.push_str(&format!("\n\nTools the user always adds, include each in your tools:\n{always}\n\nTools:\n{}", packs::studio::listing(&catalog)));
         }
+        let always = catalog.iter().filter(|t| studio.tools.contains(&t.id)).map(|t| t.name.as_str()).collect::<Vec<_>>().join(", ");
+        input.push_str(&format!("\n\nTools the user always adds, include each in your tools:\n{always}\n\nTools:\n{}", packs::studio::listing(&catalog)));
         let wait = std::time::Duration::from_secs(120);
         let (reply, used) = if claude {
             actions::claude_counted(&model, packs::studio::IMPROVE_SYSTEM, &input, wait)?
         } else {
-            (actions::agent_oneshot(&agent, &model, packs::studio::IMPROVE_SYSTEM, &input.replace('\n', " "), wait)?, 0)
+            (actions::agent_oneshot(&agent, &model, packs::studio::IMPROVE_SYSTEM, &input, wait)?, 0)
         };
         packs::studio::better(&catalog, &reply, used)
     })

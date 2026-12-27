@@ -57,7 +57,7 @@ export function CopilotModelSelect({ agent = "copilot", value, seen, was, up = t
     onPick(o.id);
     setOpen(false);
   };
-  const { up: openUp, maxHeight } = usePopSide(open, box, up);
+  const { up: openUp, ...fit } = usePopSide(open, box, up);
   const now = options.find((o) => o.id === value) ?? options[0];
   const [query, setQuery] = useState("");
   const needle = query.trim().toLowerCase();
@@ -70,7 +70,7 @@ export function CopilotModelSelect({ agent = "copilot", value, seen, was, up = t
         <ChevronIcon size={11} />
       </button>
       {open && (
-        <div className={`mp-pop ${openUp ? "mp-up" : "mp-down"}`} style={{ maxHeight }} role="dialog" aria-label={`${name} model`}>
+        <div className={`mp-pop ${openUp ? "mp-up" : "mp-down"}`} style={fit} role="dialog" aria-label={`${name} model`}>
           <p className="mp-head"><AgentIcon provider={agent} size={14} />{name} model</p>
           <div className="mp-search"><SearchIcon size={13} /><input autoFocus aria-label={`Search ${name} models`} placeholder="Type to search" value={query} spellCheck={false} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); if (shown[0]) pick(shown[0]); } }} /></div>
           <div className="mp-scroll" role="radiogroup" aria-label="Model">

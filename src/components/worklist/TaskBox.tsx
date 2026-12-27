@@ -69,7 +69,7 @@ export function TaskBox({ projects, voice, onStarted, onAdd }: Props) {
   return (
     <form className="wl-ask" aria-label="Start a task" onSubmit={(e: FormEvent) => { e.preventDefault(); start(); }} onDragOver={(e) => e.preventDefault()} onDrop={(e) => take(e.dataTransfer.files, e)}>
       <textarea rows={1} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onKeyDown} onPaste={(e) => take(e.clipboardData.files, e)} placeholder="What should an agent work on?" aria-label="Describe a task" spellCheck />
-      {studio.card(<><span className="sh-cap">Agent</span>{agentPick}<span className="sh-cap">Model and effort</span>{modelPick}</>, agent, () => { setClaudeModel("sonnet"); setEffort("low"); })}
+      {studio.card(<><span className="sh-cap">Agent</span>{agentPick}<span className="sh-cap">Model and effort</span>{modelPick}</>, agent, () => setClaudeModel("sonnet"))}
       <div className="wl-ask-row">
         {projects.length === 0 ? (
           <button type="button" className="sh-btn" onClick={onAdd}><PlusIcon size={13} />Add a project</button>

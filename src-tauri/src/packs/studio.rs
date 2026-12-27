@@ -346,9 +346,16 @@ struct Draft {
     #[serde(default)]
     words: Vec<Word>,
     #[serde(default)]
-    questions: Vec<String>,
+    questions: Vec<Asked>,
     #[serde(default)]
     tools: Vec<Named>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Asked {
+    Text(String),
+    Item { question: String },
 }
 
 pub fn better(catalog: &[Tool], reply: &str, used_tokens: u64) -> Result<Better, String> {
@@ -371,7 +378,7 @@ pub fn better(catalog: &[Tool], reply: &str, used_tokens: u64) -> Result<Better,
         .take(5)
         .collect();
     let words = draft.words.into_iter().take(4).map(|w| Word { term: short(&w.term, 40), meaning: short(&w.meaning, 100) }).collect();
-    Ok(Better { prompt, words, questions: draft.questions.iter().take(2).map(|q| short(q, 200)).collect(), tools, used_tokens })
+    Ok(Better { prompt, words, questions: draft.questions.iter().take(2).map(|q| short(match q { Asked::Text(t) | Asked::Item { question: t } => t }, 200)).collect(), tools, used_tokens })
 }
 
 #[cfg(test)]
@@ -458,6 +465,7 @@ mod tests {
         assert_eq!((found.prompt.as_str(), found.used_tokens), ("Build it", 9));
         assert_eq!(found.tools.iter().map(|t| (t.name.as_str(), t.line.as_str())).collect::<Vec<_>>(), [("playwright", "Use playwright to test."), ("Higgsfield", "Use Higgsfield.")]);
         assert!(better(&catalog, r#"{"prompt":" "}"#, 0).is_err());
+        assert_eq!(better(&catalog, r#"{"prompt":"p","questions":[{"question":"q1"},"q2"]}"#, 0).unwrap().questions, ["q1", "q2"]);
     }
 
     #[test]

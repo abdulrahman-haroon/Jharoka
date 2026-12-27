@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+- **Task setup:** before a new chat, a page can turn a short request into a clear prompt (using Claude, Codex or Copilot), recommend add-on tools with their token cost, check whether the idea already exists, and apply your saved rules and team.
+- **Studio:** set your rules, team and favourite tools once.
+- **Lower cost:** a Save tokens switch (on by default), a long-chat bar with Start fresh and Compact, Handoff from any chat, and a suggestion to use a cheaper model for small tasks.
+- **Workflow packs:** quality checks that run after each turn.
+- **Code page:** read the project's files, changes and history.
+- **Workspace:** pinnable page tabs, open and running chats in the project tree, background tasks, and drafts kept per chat.
+- **Meters:** green, amber from 50% and red from 80%.
+- **Fixed:** the model menu is no longer cut off in narrow columns, Codex and Copilot rewrites work, and slow history loading at startup is shorter.
+
+## 0.13.0
+
+- **A new layout:** an IDE-style workspace with tabs, search, resizable panels, a new icon and an off-white light theme.
+- **Codex chats:** start and follow Codex chats, see its plan usage, and pick model and effort for new chats.
+
 ## 0.12.0
 
 - **A calmer Home:** Home now opens as a worklist: chats that need you, work ready to review, running chats and earlier today. A small strip on each row shows when the agent worked and when it waited for you, and the panel on the right lets you allow, deny, answer, accept or discard. The orbit is still there: use the Worklist / Orbit switch at the top.

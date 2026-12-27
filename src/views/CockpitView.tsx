@@ -486,7 +486,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
         {error && <p className="sh-error ck-err" role="alert">{error}<button type="button" className="sh-link" onClick={() => setError("")}>Dismiss</button></p>}
 
         <div className="ck-compose-wrap">
-          {studio.card(sel.kind === "new" ? runFields : <p className="sh-s sh-t2">This chat keeps {task?.model ? modelName(task.model) : "its model"}. Change it under the message box.</p>, sel.kind === "new" ? newAgent : task?.agent ?? "claude", sel.kind === "new" ? () => { setNewModel("sonnet"); setNewEffort("low"); } : undefined)}
+          {studio.card(sel.kind === "new" ? runFields : <p className="sh-s sh-t2">This chat keeps {task?.model ? modelName(task.model) : "its model"}. Change it under the message box.</p>, sel.kind === "new" ? newAgent : task?.agent ?? "claude", sel.kind === "new" ? () => setNewModel("sonnet") : undefined)}
           {sel.kind === "new" && (
             <Composer key={`new-${project}`} imageKey={`new:${project}`} label="The task" placeholder={newProject ? `Ask ${providerName(newAgent)} in ${newProject} to …` : "Add a project first"} canSend={!!newProject} working={false} commands={commands} voice={voice} sendLabel="Start" autoFocus onError={setError}
               onSend={startNew} />

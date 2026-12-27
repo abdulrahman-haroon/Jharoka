@@ -61,7 +61,7 @@ export function ModelSelect({ model, picked, disabled, allowDefault, up = true, 
   const want = picked || model;
   // A saved "opus" or a session's own id counts as the entry it stands for.
   const current = entries.some((e) => e.id === want) || earlier.some((e) => e.id === want) ? want : want ? entries.find((e) => e.id === choiceFor(want) || e.label.toLowerCase() === choiceFor(want))?.id ?? "" : "";
-  const { up: openUp, maxHeight } = usePopSide(open, box, up);
+  const { up: openUp, ...fit } = usePopSide(open, box, up);
   const entry = entries.find((e) => e.id === current);
   const name = entry ? `${entry.label} ${entry.version}` : model ? modelName(model) : "Default model";
   const shownEffort = pickedEffort || effort;
@@ -82,7 +82,7 @@ export function ModelSelect({ model, picked, disabled, allowDefault, up = true, 
         <ChevronIcon size={11} />
       </button>
       {open && (
-        <div className={`mp-pop ${openUp ? "mp-up" : "mp-down"}`} style={{ maxHeight }} role="dialog" aria-label={label}>
+        <div className={`mp-pop ${openUp ? "mp-up" : "mp-down"}`} style={fit} role="dialog" aria-label={label}>
           <p className="mp-head"><AgentIcon provider="claude" size={14} />Claude model</p>
           <div className="mp-scroll">
             <div className="mp-grid" role="radiogroup" aria-label="Model">

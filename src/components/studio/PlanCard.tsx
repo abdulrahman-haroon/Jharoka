@@ -274,7 +274,7 @@ export function PlanCard({ runs, onThrifty, agent, session, context, project, pr
             <h3><i>3</i>Who does the work</h3>
             <div className="st-runs">{runs}</div>
             {claude && onThrifty && plan.size === "small" && (
-              <div className="st-hint sh-s"><b>This looks small.</b> Sonnet at low effort costs less and is usually enough. <button type="button" className="sh-link" onClick={onThrifty}>Use it</button></div>
+              <div className="st-hint sh-s"><b>This looks small.</b> Sonnet costs less per token and is usually enough. <button type="button" className="sh-link" onClick={onThrifty}>Use it</button></div>
             )}
             {!later && (
               <>

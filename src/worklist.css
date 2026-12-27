@@ -9,7 +9,7 @@
 .wl-ask { position: relative; margin: 16px 18px 12px; padding: 4px 10px 9px 30px; border: 1px solid var(--sh-hair2); border-radius: 8px; background: var(--sh-pane); }
 .wl-ask::before { content: "\203A"; position: absolute; top: 11px; left: 14px; color: var(--sh-t2); font: 700 20px/22px var(--sh-mono); }
 .wl-ask:has(textarea:focus-visible) { border-color: var(--sh-accent); }
-.wl-ask textarea { display: block; width: 100%; min-height: 46px; max-height: 190px; padding: 12px 8px; border: 0; outline: none; background: transparent; color: var(--sh-t1); font: 400 16px/22px var(--sh-font); resize: none; field-sizing: content; }
+.wl-ask textarea { display: block; width: 100%; min-height: 46px; max-height: 190px; padding: 12px 8px; border: 0; outline: none; background: transparent; color: var(--sh-t1); font: 400 14px/22px var(--sh-font); resize: none; field-sizing: content; }
 .shell .wl-ask textarea:focus-visible { outline: none; }
 .wl-ask textarea::placeholder { color: var(--sh-t3); }
 .wl-ask-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }

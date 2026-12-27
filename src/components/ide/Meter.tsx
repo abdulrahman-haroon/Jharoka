@@ -16,7 +16,7 @@ function timeLeft(resetsAt: string | null | undefined) {
 
 export function Meter({ label, value, estimate, title, resetsAt, icon }: { label: string; value: number | null; estimate?: boolean; title?: string; resetsAt?: string | null; icon?: React.ReactNode }) {
   const left = timeLeft(resetsAt);
-  const level = value == null ? "" : value >= 90 ? "sh-meter-high" : value >= 75 ? "sh-meter-warn" : "";
+  const level = value == null ? "" : value >= 80 ? "sh-meter-high" : value >= 50 ? "sh-meter-warn" : "sh-meter-ok";
   return (
     <span className="sh-meter-row" title={title}>
       {icon}
