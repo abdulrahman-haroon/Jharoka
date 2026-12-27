@@ -49,3 +49,4 @@
 .st-info { align-self: stretch; margin: 0; padding: 8px 12px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--sh-work) 40%, transparent); background: color-mix(in srgb, var(--sh-work) 12%, transparent); }
 .st-ask { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .st-questions { margin: 0; padding-left: 18px; }
+.st-better { width: 100%; min-height: 120px; max-height: 320px; field-sizing: content; resize: vertical; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--sh-hair2); background: var(--sh-raise); color: inherit; font: inherit; }

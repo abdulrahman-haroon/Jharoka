@@ -131,6 +131,7 @@ fn main() {
         "studio_suggest",
         "studio_research",
         "studio_exists",
+        "studio_improve",
         "packs_view",
         "packs_checks",
         "packs_choose",

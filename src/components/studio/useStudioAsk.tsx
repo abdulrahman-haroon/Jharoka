@@ -4,7 +4,7 @@ import { studioSave, studioSuggest, type StudioPlan } from "../../api";
 import { openStudio } from "../../features/studio";
 import { PlanCard, type Choice } from "./PlanCard";
 
-type Request = { context?: number | null; project: string; text: string; session?: string | null; loaded?: string[] | null; go: (tools: string[] | null, plain?: boolean) => Promise<string> };
+type Request = { context?: number | null; project: string; text: string; session?: string | null; loaded?: string[] | null; go: (tools: string[] | null, plain?: boolean, better?: string) => Promise<string> };
 type Asking = Omit<Request, "go" | "loaded"> & { loaded: string[] | null; context: number; plan: StudioPlan; start: (choice: Choice) => void; cancel: () => void };
 
 const offered = new Set<string>();
@@ -19,12 +19,12 @@ export function useStudioAsk() {
       const plan = { ...found, needs };
       return new Promise<string>((resolve, reject) => setAsking({
         project, text, session, loaded, plan, context: context ?? 0,
-        start: ({ tools, team, stopAsking, plain }) => {
+        start: ({ tools, team, stopAsking, plain, text: better }) => {
           setAsking(null);
           if (session) needs.forEach((n) => offered.add(`${session}:${n.title}`));
           const changed = stopAsking || team.join() !== plan.studio.team.join();
           (changed ? studioSave({ ...plan.studio, team, when: stopAsking ? "never" : plan.studio.when }) : Promise.resolve())
-            .then(() => go(plain || (loaded && tools.length === 0) ? null : tools, plain))
+            .then(() => go(plain || (loaded && tools.length === 0) ? null : tools, plain, better))
             .then(resolve, reject);
         },
         cancel: () => { setAsking(null); reject(""); },

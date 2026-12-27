@@ -287,14 +287,14 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
     });
   };
   const startNew = (text: string, images: Parameters<typeof taskStart>[3]) =>
-    newAgent !== "claude" || newLean ? startTask(newProject, text, null, images) : studio.ask({ project: newProject, text, go: (tools, plain) => startTask(newProject, text, null, images, tools, plain) });
+    newAgent !== "claude" || newLean ? startTask(newProject, text, null, images) : studio.ask({ project: newProject, text, go: (tools, plain, better) => startTask(newProject, better ?? text, null, images, tools, plain) });
   const followUp = (chat: AgentTask, text: string, images: Parameters<typeof taskStart>[3]) => {
-    const send = () => taskSend(chat.id, text, images).then(onChange);
+    const send = (words = text) => taskSend(chat.id, words, images).then(onChange);
     const session = chat.session_id;
     if (chat.agent !== "claude" || !session || !chat.workflow) return send();
     return studio.ask({
       project: chat.project, text, session, loaded: chat.workflow.tools, context: chat.context_tokens,
-      go: (tools) => (tools ? taskDismiss(chat.id).then(() => startTask(chat.project, text, session, images, tools)) : send().then(() => chat.id)),
+      go: (tools, _plain, better) => (tools ? taskDismiss(chat.id).then(() => startTask(chat.project, better ?? text, session, images, tools)) : send(better).then(() => chat.id)),
     });
   };
   const liveTask = !!task && (task.status === "working" || task.status === "waiting" || task.status === "idle");

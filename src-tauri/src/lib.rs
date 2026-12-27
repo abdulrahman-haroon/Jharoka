@@ -1616,6 +1616,21 @@ async fn studio_exists(app: AppHandle, prompt: String) -> Result<packs::studio::
     .await
 }
 
+#[tauri::command]
+async fn studio_improve(app: AppHandle, project: String, prompt: String) -> Result<packs::studio::Better, String> {
+    blocking(app, move |s| {
+        let catalog = packs::studio::catalog(&s.claude_dir);
+        let about = match assistant::folder_of(s, &project) {
+            Some(folder) => explore::about(&project, &starter::existing_dir(&folder)?),
+            None => "Unknown.".to_string(),
+        };
+        let input = format!("Request:\n{}\n\nProject:\n{about}\n\nTools:\n{}", prompt.chars().take(2000).collect::<String>(), packs::studio::listing(&catalog));
+        let (reply, used) = actions::claude_counted("sonnet", packs::studio::IMPROVE_SYSTEM, &input, std::time::Duration::from_secs(120))?;
+        packs::studio::better(&catalog, &reply, used)
+    })
+    .await
+}
+
 /// Starts a new chat with the files waiting on Home and the voice card.
 #[tauri::command]
 async fn task_start_with_files(app: AppHandle, project: String, prompt: String, model: Option<String>, agent: Option<String>, effort: Option<String>, tools: Option<Vec<String>>, plain: Option<bool>) -> Result<String, String> {
@@ -3148,6 +3163,7 @@ pub fn run() {
             studio_suggest,
             studio_research,
             studio_exists,
+            studio_improve,
             packs_view,
             packs_checks,
             packs_choose,

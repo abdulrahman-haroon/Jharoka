@@ -1256,14 +1256,18 @@ pub fn plugin_cli(action: &str, id: &str) -> Result<String, String> {
 }
 
 pub fn claude_oneshot(model: &str, system: &str, input: &str, timeout: std::time::Duration) -> Result<String, String> {
+    claude_ask(model, system, input, "", timeout).map(|(text, _)| text)
+}
+
+pub fn claude_counted(model: &str, system: &str, input: &str, timeout: std::time::Duration) -> Result<(String, u64), String> {
     claude_ask(model, system, input, "", timeout)
 }
 
 pub fn claude_research(system: &str, input: &str) -> Result<String, String> {
-    claude_ask("sonnet", system, input, "WebSearch", std::time::Duration::from_secs(180))
+    claude_ask("sonnet", system, input, "WebSearch", std::time::Duration::from_secs(180)).map(|(text, _)| text)
 }
 
-fn claude_ask(model: &str, system: &str, input: &str, tools: &str, timeout: std::time::Duration) -> Result<String, String> {
+fn claude_ask(model: &str, system: &str, input: &str, tools: &str, timeout: std::time::Duration) -> Result<(String, u64), String> {
     let mut cmd = command(&claude_exe()?);
     cmd.args([
         "-p",
@@ -1292,7 +1296,8 @@ fn claude_ask(model: &str, system: &str, input: &str, tools: &str, timeout: std:
     if value["is_error"] == true {
         return Err("Claude reported an error.".into());
     }
-    value["result"].as_str().map(String::from).ok_or_else(|| "Claude gave no answer.".into())
+    let used = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"].iter().filter_map(|k| value["usage"][*k].as_u64()).sum();
+    value["result"].as_str().map(|text| (text.to_string(), used)).ok_or_else(|| "Claude gave no answer.".into())
 }
 
 fn codex_exe() -> Option<PathBuf> {
