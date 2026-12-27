@@ -1,0 +1,3 @@
+:root { --logo-tile: #17181b; --logo-edge: #34363b; --logo-ink: #ffffff; --logo-prompt: #ff7a4d; }
+:root[data-mode="light"] { --logo-tile: #f7f5f1; --logo-edge: #dcdde0; --logo-ink: #1b1c1f; --logo-prompt: #e5502f; }
+svg.logo { border-radius: 22%; box-shadow: none; }
