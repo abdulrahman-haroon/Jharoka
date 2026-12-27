@@ -46,3 +46,6 @@
 .st-plan input[type="checkbox"]:checked::after, .st-own input[type="checkbox"]:checked::after, .ck-workflow input[type="checkbox"]:checked::after { content: ""; width: 4px; height: 8px; border: solid var(--sh-accent-ink); border-width: 0 2px 2px 0; transform: translateY(-1px) rotate(45deg); }
 .st-plan input[type="checkbox"]:disabled { opacity: 0.45; cursor: default; }
 .st-plan input[type="checkbox"]:focus-visible, .st-own input[type="checkbox"]:focus-visible, .ck-workflow input[type="checkbox"]:focus-visible { outline: 2px solid var(--sh-accent); outline-offset: 2px; }
+.st-info { align-self: stretch; margin: 0; padding: 8px 12px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--sh-work) 40%, transparent); background: color-mix(in srgb, var(--sh-work) 12%, transparent); }
+.st-ask { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.st-questions { margin: 0; padding-left: 18px; }

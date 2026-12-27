@@ -6,6 +6,7 @@ import { ToolCard } from "../components/studio/ToolCard";
 import { ROLES, RULE_IDEAS, prettyName } from "../features/studio";
 
 const PAGE = 24;
+const ASK = [["always", "Every message"], ["big", "Bigger tasks only"], ["never", "Never"]] as const;
 
 export function StudioView() {
   const [studio, setStudio] = useState<Studio | null>(null);
@@ -45,6 +46,7 @@ export function StudioView() {
   if (!studio || !settings) return <p className="muted">{error || "Loading…"}</p>;
   const packs = settings.packs;
   const mine = studio.tools;
+  const added = tools.filter((t) => mine.includes(t.id));
   const words = search.trim().toLowerCase();
   const categories = [...new Set(tools.map((t) => t.category).filter(Boolean))].filter((c) => tools.filter((t) => t.category === c).length >= 5).sort();
   const found = tools
@@ -57,9 +59,18 @@ export function StudioView() {
       <p className="muted">These are your defaults. When you start a task, a pop-up shows them and suggests tools for that task.</p>
       <div className="st-switches">
         <Switch on={packs.auto} onChange={(auto) => change({ auto })}>Use my setup in every new chat</Switch>
-        <Switch on={studio.ask} disabled={!packs.auto} onChange={(ask) => save({ ask })}>Ask me before starting a bigger task</Switch>
         <Switch on={packs.no_comments} disabled={!packs.auto} onChange={(no_comments) => change({ no_comments })}>No new code comments</Switch>
       </div>
+
+      <section>
+        <h2>When should the pop-up appear?</h2>
+        <div className="sh-switch" role="group" aria-label="When to ask">
+          {ASK.map(([value, label]) => <button key={value} type="button" disabled={!packs.auto} aria-pressed={studio.when === value} onClick={() => save({ when: value })}>{label}</button>)}
+        </div>
+        <span className="sh-s sh-t3">Very short replies such as “yes, go on” are sent straight away.</span>
+      </section>
+
+      {studio.tools.length > 0 && <p className="st-info sh-s">Your added tools put about {added.reduce((sum, t) => sum + (t.tokens ?? 0), 0).toLocaleString("en-US")} tokens into every new chat{added.some((t) => t.tokens == null) ? ", plus some with no measured cost" : ""}.</p>}
 
       <section>
         <h2>Your rules</h2>

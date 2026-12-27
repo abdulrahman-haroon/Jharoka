@@ -2,29 +2,29 @@ import { useState } from "react";
 import { createPortal } from "react-dom";
 import { studioSave, studioSuggest, type StudioPlan } from "../../api";
 import { openStudio } from "../../features/studio";
-import { PlanCard } from "./PlanCard";
+import { PlanCard, type Choice } from "./PlanCard";
 
-type Request = { project: string; text: string; session?: string | null; loaded?: string[] | null; go: (tools: string[] | null) => Promise<string> };
-type Asking = Omit<Request, "go" | "loaded"> & { loaded: string[] | null; plan: StudioPlan; start: (choice: { tools: string[]; team: string[]; stopAsking: boolean }) => void; cancel: () => void };
+type Request = { context?: number | null; project: string; text: string; session?: string | null; loaded?: string[] | null; go: (tools: string[] | null, plain?: boolean) => Promise<string> };
+type Asking = Omit<Request, "go" | "loaded"> & { loaded: string[] | null; context: number; plan: StudioPlan; start: (choice: Choice) => void; cancel: () => void };
 
 const offered = new Set<string>();
 
 export function useStudioAsk() {
   const [asking, setAsking] = useState<Asking | null>(null);
 
-  const ask = ({ project, text, session, loaded = null, go }: Request) =>
+  const ask = ({ project, text, session, loaded = null, context, go }: Request) =>
     studioSuggest(text, loaded).catch(() => null).then((found) => {
       const needs = found?.needs.filter((n) => !session || !offered.has(`${session}:${n.title}`)) ?? [];
-      if (!found || (loaded && needs.length === 0)) return go(null);
+      if (!found || (loaded && needs.length === 0 && found.studio.when !== "always")) return go(null);
       const plan = { ...found, needs };
       return new Promise<string>((resolve, reject) => setAsking({
-        project, text, session, loaded, plan,
-        start: ({ tools, team, stopAsking }) => {
+        project, text, session, loaded, plan, context: context ?? 0,
+        start: ({ tools, team, stopAsking, plain }) => {
           setAsking(null);
           if (session) needs.forEach((n) => offered.add(`${session}:${n.title}`));
           const changed = stopAsking || team.join() !== plan.studio.team.join();
-          (changed ? studioSave({ ...plan.studio, team, ask: !stopAsking }) : Promise.resolve())
-            .then(() => go(loaded && tools.length === 0 ? null : tools))
+          (changed ? studioSave({ ...plan.studio, team, when: stopAsking ? "never" : plan.studio.when }) : Promise.resolve())
+            .then(() => go(plain || (loaded && tools.length === 0) ? null : tools, plain))
             .then(resolve, reject);
         },
         cancel: () => { setAsking(null); reject(""); },
@@ -32,7 +32,7 @@ export function useStudioAsk() {
     });
 
   const card = asking && createPortal(
-    <PlanCard project={asking.project} prompt={asking.text} loaded={asking.loaded} plan={asking.plan} onStart={asking.start} onCancel={asking.cancel} onStudio={() => { asking.cancel(); openStudio(); }} />,
+    <PlanCard context={asking.context} project={asking.project} prompt={asking.text} loaded={asking.loaded} plan={asking.plan} onStart={asking.start} onCancel={asking.cancel} onStudio={() => { asking.cancel(); openStudio(); }} />,
     document.querySelector(".shell") ?? document.body,
   );
   return { ask, card };

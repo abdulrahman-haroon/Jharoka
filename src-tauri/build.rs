@@ -130,6 +130,7 @@ fn main() {
         "studio_get",
         "studio_suggest",
         "studio_research",
+        "studio_exists",
         "packs_view",
         "packs_checks",
         "packs_choose",

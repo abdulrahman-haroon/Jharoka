@@ -162,7 +162,7 @@ pub fn start_task(app: &AppHandle, state: &AppState, project: &str, prompt: &str
         None => folder_of(state, project).ok_or("This project's folder is unknown.")?,
     };
     let dir = starter::existing_dir(&folder)?;
-    start_in(app, state, project, &dir, prompt, resume, model, effort, false, None, images)
+    start_in(app, state, project, &dir, prompt, resume, model, effort, false, None, false, images)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -187,6 +187,7 @@ pub struct NewChat {
     pub lean: bool,
     pub agent: Agent,
     pub tools: Option<Vec<String>>,
+    pub plain: bool,
 }
 
 pub fn start_new_task(app: &AppHandle, state: &AppState, project: &str, prompt: &str, resume: Option<&str>, model: Option<&str>, effort: Option<&str>, options: NewChat, images: &[Image]) -> Result<String, String> {
@@ -194,7 +195,7 @@ pub fn start_new_task(app: &AppHandle, state: &AppState, project: &str, prompt: 
     let dir = starter::existing_dir(&folder)?;
     let launch = |at: &Path| {
         match options.agent {
-            Agent::Claude => start_in(app, state, project, at, prompt, resume.map(|r| (r, false)), model, effort, options.lean, options.tools.as_deref(), images),
+            Agent::Claude => start_in(app, state, project, at, prompt, resume.map(|r| (r, false)), model, effort, options.lean, options.tools.as_deref(), options.plain, images),
             other => start_other_in(app, state, other, project, at, resume, prompt, model, effort, images),
         }
     };
@@ -220,11 +221,11 @@ fn start_other_in(app: &AppHandle, state: &AppState, agent: Agent, project: &str
     }
 }
 
-fn start_in(app: &AppHandle, state: &AppState, project: &str, dir: &Path, prompt: &str, resume: Option<(&str, bool)>, model: Option<&str>, effort: Option<&str>, lean: bool, tools: Option<&[String]>, images: &[Image]) -> Result<String, String> {
+fn start_in(app: &AppHandle, state: &AppState, project: &str, dir: &Path, prompt: &str, resume: Option<(&str, bool)>, model: Option<&str>, effort: Option<&str>, lean: bool, tools: Option<&[String]>, plain: bool, images: &[Image]) -> Result<String, String> {
     let handle = app.clone();
     let on_ask: workspace::OnAsk = Arc::new(move |project, pending| crate::notify_task_waiting(&handle, project, pending));
     let extra: Vec<PathBuf> = state.chat_extra.lock().map(|names| names.iter().filter(|n| n.as_str() != project).filter_map(|n| folder_of(state, n)).map(PathBuf::from).collect()).unwrap_or_default();
-    let mut run = pack_run(state, "claude", prompt, !lean);
+    let mut run = if plain { None } else { pack_run(state, "claude", prompt, !lean) };
     if let (Some(run), false, Some(store)) = (run.as_mut(), lean, state.settings_path.parent().map(|d| d.join("packs"))) {
         let chosen = packs::studio::chat_tools(&store, resume.map(|(id, _)| id), tools);
         if !chosen.is_empty() {

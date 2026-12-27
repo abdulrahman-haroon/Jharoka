@@ -39,6 +39,7 @@
     "allow-studio-get",
     "allow-studio-suggest",
     "allow-studio-research",
+    "allow-studio-exists",
     "allow-packs-view",
     "allow-packs-checks",
     "allow-packs-choose",

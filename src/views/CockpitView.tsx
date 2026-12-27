@@ -274,12 +274,12 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
   };
   const commands = task?.commands.length ? task.commands : own.find((t) => t.commands.length)?.commands ?? tasks.find((t) => t.commands.length)?.commands ?? [];
   const studio = useStudioAsk();
-  const startTask = (name: string, text: string, resume: string | null, images: Parameters<typeof taskStart>[3], tools: string[] | null = null) => {
+  const startTask = (name: string, text: string, resume: string | null, images: Parameters<typeof taskStart>[3], tools: string[] | null = null, plain = false) => {
     const fresh = sel.kind === "new";
     const agent: TaskAgent = resume ? row?.provider ?? task?.agent ?? "claude" : fresh ? newAgent : "claude";
     const chosen = fresh ? (agent === "copilot" ? copilotModel.trim() : agent === "codex" ? codexModel : newModel) : modelPick;
     const effort = fresh ? newEffort : effortPick;
-    return taskStart(name, text, resume, images, chosen || null, effort || null, fresh && newIsolate && !resume, fresh && newLean && !resume && agent === "claude", agent, tools).then((id) => {
+    return taskStart(name, text, resume, images, chosen || null, effort || null, fresh && newIsolate && !resume, fresh && newLean && !resume && agent === "claude", agent, tools, plain).then((id) => {
       onChange();
       if (!sameProject(name, project)) onChat(name, { task: id });
       else setSel({ kind: "task", id });
@@ -287,13 +287,13 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
     });
   };
   const startNew = (text: string, images: Parameters<typeof taskStart>[3]) =>
-    newAgent !== "claude" || newLean ? startTask(newProject, text, null, images) : studio.ask({ project: newProject, text, go: (tools) => startTask(newProject, text, null, images, tools) });
+    newAgent !== "claude" || newLean ? startTask(newProject, text, null, images) : studio.ask({ project: newProject, text, go: (tools, plain) => startTask(newProject, text, null, images, tools, plain) });
   const followUp = (chat: AgentTask, text: string, images: Parameters<typeof taskStart>[3]) => {
     const send = () => taskSend(chat.id, text, images).then(onChange);
     const session = chat.session_id;
     if (chat.agent !== "claude" || !session || !chat.workflow) return send();
     return studio.ask({
-      project: chat.project, text, session, loaded: chat.workflow.tools,
+      project: chat.project, text, session, loaded: chat.workflow.tools, context: chat.context_tokens,
       go: (tools) => (tools ? taskDismiss(chat.id).then(() => startTask(chat.project, text, session, images, tools)) : send().then(() => chat.id)),
     });
   };

@@ -1,18 +1,24 @@
 import { useEffect, useState } from "react";
-import { packsChecks, packsView, studioGet, studioResearch, studioSuggest, type PacksView, type StudioIdea, type StudioPlan, type StudioTool } from "../../api";
+import { packsChecks, packsView, studioExists, studioGet, studioResearch, studioSuggest, type PacksView, type StudioIdea, type StudioPlan, type StudioTool, type StudioVerdict } from "../../api";
+import { tokens as short } from "../../format";
 import { ROLES, costLabel, prettyName, runsCode } from "../../features/studio";
 
+const VERDICTS = { exists: "This already exists", partly: "Partly exists already", new: "Nothing like it found" };
+
+export type Choice = { tools: string[]; team: string[]; stopAsking: boolean; plain: boolean };
+
 type Props = {
+  context: number;
   project: string;
   prompt: string;
   loaded: string[] | null;
   plan: StudioPlan;
-  onStart: (choice: { tools: string[]; team: string[]; stopAsking: boolean }) => void;
+  onStart: (choice: Choice) => void;
   onCancel: () => void;
   onStudio: () => void;
 };
 
-export function PlanCard({ project, prompt, loaded, plan: first, onStart, onCancel, onStudio }: Props) {
+export function PlanCard({ context, project, prompt, loaded, plan: first, onStart, onCancel, onStudio }: Props) {
   const [plan, setPlan] = useState(first);
   const [team, setTeam] = useState(first.studio.team);
   const [picked, setPicked] = useState<Record<string, string>>({});
@@ -21,6 +27,7 @@ export function PlanCard({ project, prompt, loaded, plan: first, onStart, onCanc
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [stopAsking, setStopAsking] = useState(false);
+  const [verdict, setVerdict] = useState<StudioVerdict | null>(null);
   const later = loaded !== null;
   const chosen = later ? [] : plan.chosen;
   const tools = [...new Set([...chosen.map((t) => t.id), ...Object.values(picked).filter(Boolean)])];
@@ -31,6 +38,18 @@ export function PlanCard({ project, prompt, loaded, plan: first, onStart, onCanc
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, [onCancel]);
+
+  const known = [...chosen, ...plan.needs.flatMap((n) => n.options)];
+  const added = tools.map((id) => known.find((t) => t.id === id)).filter((t) => t && !t.always) as StudioTool[];
+  const extra = added.reduce((sum, t) => sum + (t.tokens ?? 0), later ? 0 : plan.base_tokens);
+  const unmeasured = added.filter((t) => t.tokens == null).length;
+
+  const check = () => {
+    setBusy("exists");
+    setError("");
+    studioExists(prompt).then(setVerdict).catch((e) => setError(String(e))).finally(() => setBusy(""));
+  };
+  const finish = (choice: Partial<Choice>) => onStart({ tools, team, stopAsking, plain: false, ...choice });
 
   const approve = (id: string, on: boolean) => {
     const ids = checks.filter((c) => (c.id === id ? on : c.approved)).map((c) => c.id);
@@ -51,7 +70,7 @@ export function PlanCard({ project, prompt, loaded, plan: first, onStart, onCanc
     <div className="st-overlay">
       <section className="st-plan" role="dialog" aria-modal="true" aria-labelledby="st-plan-title">
         <header>
-          <h2 id="st-plan-title">{later ? "This needs something new" : "How should I do this?"}</h2>
+          <h2 id="st-plan-title">{!later ? "How should I do this?" : plan.needs.length ? "This needs something new" : "Before I send this"}</h2>
           <p className="sh-s sh-t3 st-quote">{prompt}</p>
         </header>
 
@@ -99,6 +118,20 @@ export function PlanCard({ project, prompt, loaded, plan: first, onStart, onCanc
           </fieldset>
         ))}
 
+        {verdict && (
+          <fieldset className="st-need">
+            <legend className="sh-cap">{VERDICTS[verdict.verdict]}</legend>
+            <p className="sh-s">{verdict.summary}</p>
+            {verdict.found.map((i) => (
+              <div key={i.url} className="st-option">
+                <span><b>{i.name}</b><span className="sh-s sh-t2 st-wrap">{i.why}</span><span className="sh-s sh-t3 st-wrap">{i.url}</span></span>
+                <button type="button" className="sh-btn" onClick={() => navigator.clipboard.writeText(i.url).catch(() => setError(i.url))}>Copy link</button>
+              </div>
+            ))}
+            {verdict.questions.length > 0 && <ul className="st-questions sh-s">{verdict.questions.map((q) => <li key={q}>{q}</li>)}</ul>}
+          </fieldset>
+        )}
+
         {ideas && (
           <fieldset className="st-need">
             <legend className="sh-cap">Found on the web</legend>
@@ -127,12 +160,26 @@ export function PlanCard({ project, prompt, loaded, plan: first, onStart, onCanc
         )}
 
         {error && <p className="sh-s st-wrap" role="alert">{error}</p>}
+        <p className="st-info sh-s" role="status">
+          {later
+            ? added.length
+              ? `Adds about ${extra.toLocaleString("en-US")} tokens. The chat restarts to load it and rereads ${context ? `about ${short(context)} tokens` : "its history"}.`
+              : "Nothing extra is added to this chat."
+            : `Your setup adds about ${extra.toLocaleString("en-US")} tokens to this chat.`}
+          {unmeasured > 0 && ` ${unmeasured} of the tools ${unmeasured === 1 ? "has" : "have"} no measured cost, so it will be more.`}
+        </p>
+        <div className="st-ask">
+          <button type="button" className="sh-btn" disabled={!!busy} onClick={check}>{busy === "exists" ? "Checking…" : "Does this already exist?"}</button>
+          <button type="button" className="sh-btn" disabled={!!busy} onClick={research}>{busy === "research" ? "Searching…" : "Find newer tools"}</button>
+          <span className="sh-s sh-t3">Both search the web with your own Claude usage.</span>
+        </div>
         <footer>
-          <button type="button" className="sh-btn" disabled={!!busy} onClick={research} title="Asks Claude to search the web. This uses some of your Claude usage.">{busy === "research" ? "Searching…" : "Research newer options"}</button>
           <label className="st-check sh-s sh-t3"><input type="checkbox" checked={stopAsking} onChange={(e) => setStopAsking(e.target.checked)} />Don't ask again</label>
           <span className="sh-grow" />
           <button type="button" className="sh-btn sh-ghost" onClick={onCancel}>Cancel</button>
-          <button type="button" className="sh-btn sh-pri" autoFocus disabled={!!busy} onClick={() => onStart({ tools, team, stopAsking })}>{later ? (tools.length ? "Add and send" : "Just send") : "Start"}</button>
+          {!later && <button type="button" className="sh-btn" onClick={() => finish({ tools: [], plain: true })} title="Sends only your words: no rules, team or tools.">Plain</button>}
+          {!later && <button type="button" className="sh-btn" onClick={() => finish({ tools: chosen.map((t) => t.id), team: plan.studio.team })} title="Uses your saved defaults and ignores the choices above.">Skip</button>}
+          <button type="button" className="sh-btn sh-pri" autoFocus disabled={!!busy} onClick={() => finish({})}>{later ? (added.length ? "Add and send" : "Send") : "Start"}</button>
         </footer>
       </section>
     </div>
