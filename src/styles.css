@@ -1579,23 +1579,11 @@ select.mute { appearance: none; -webkit-appearance: none; width: auto; padding-r
 .attach-list img { display: block; height: 64px; max-width: 120px; object-fit: cover; border-radius: 8px; border: 1px solid var(--border-strong); }
 .attach-remove { position: absolute; top: -6px; right: -6px; display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border-radius: 50%; border: 1px solid var(--border-strong); background: var(--card-3); color: var(--ink); }
 .drop-over { outline: 2px dashed var(--accent); outline-offset: 2px; }
-.files { display: flex; flex-direction: column; gap: 10px; }
-.files-bar { display: flex; align-items: center; gap: 10px; }
-.files-bar code { overflow-wrap: anywhere; font-size: 12.5px; color: var(--ink-2); }
-.files-body { display: grid; grid-template-columns: minmax(180px, 260px) 1fr; gap: 12px; min-height: 240px; }
-.files-list { list-style: none; margin: 0; padding: 0; max-height: 420px; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); }
-.files-entry { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 10px; border: 0; background: transparent; color: var(--ink); text-align: left; font-size: 13px; }
-.files-entry:hover, .files-on { background: var(--card-2); }
-.files-entry small { margin-left: auto; }
-.files-dot { width: 14px; height: 14px; flex: none; }
-.files-view { min-width: 0; }
-.files-text { max-height: 420px; overflow: auto; margin: 0; padding: 10px 12px; font-family: var(--mono); font-size: 12px; line-height: 1.5; background: var(--page); border: 1px solid var(--border); border-radius: var(--radius-sm); white-space: pre; }
 .work-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .work-roots { display: flex; flex-direction: column; gap: 8px; }
 .work-roots ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .work-roots li { display: flex; align-items: center; gap: 10px; font-size: 13px; }
 .work-roots code { overflow-wrap: anywhere; }
-@media (max-width: 760px) { .files-body { grid-template-columns: 1fr; } }
 
 /* ---------- Command center ---------- */
 .command { display: flex; flex-direction: column; gap: 14px; }

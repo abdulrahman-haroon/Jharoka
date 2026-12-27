@@ -1,14 +1,19 @@
 import type { Span } from "../../api";
-import { bars } from "../../features/worklist";
+import { clock } from "../../features/projects";
+import { bars, type Tick } from "../../features/worklist";
 import { duration } from "../../format";
 
-const total = (spans: Span[], kind: Span["kind"]) => spans.filter((s) => s.kind === kind).reduce((ms, s) => ms + (s.to - s.from) * 1000, 0);
+export const spanTotal = (spans: Span[], kind: Span["kind"]) => spans.filter((s) => s.kind === kind).reduce((ms, s) => ms + (s.to - s.from) * 1000, 0);
 
-export function DayStrip({ spans, start, now }: { spans: Span[]; start: number; now: number }) {
-  const label = `Today: worked ${duration(total(spans, "work"))}, waited for you ${duration(total(spans, "wait"))}`;
+const NAME = { work: "Agent working", wait: "Waiting for your reply" };
+
+export function DayStrip({ spans, start, now, ticks }: { spans: Span[]; start: number; now: number; ticks: Tick[] }) {
   return (
-    <span className="wl-strip" role="img" aria-label={label} title={label}>
-      {bars(spans, start, now).map((b, i) => <i key={i} className={`wl-bar-${b.kind}`} style={{ left: `${b.left}%`, width: `${b.width}%` }} />)}
+    <span className="wl-strip" aria-hidden="true">
+      {ticks.map((t) => <u key={t.at} style={{ left: `${t.left}%` }} />)}
+      {bars(spans, start, now).map((b, i) => (
+        <i key={i} className={`wl-bar-${b.kind}`} style={{ left: `${b.left}%`, width: `${b.width}%` }} title={`${NAME[b.kind]}\n${clock(spans[i].from * 1000)} to ${clock(spans[i].to * 1000)} (${duration((spans[i].to - spans[i].from) * 1000)})`} />
+      ))}
     </span>
   );
 }

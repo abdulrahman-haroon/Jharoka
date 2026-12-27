@@ -48,6 +48,8 @@ export const ChevronIcon = ({ size = 14, up = false }: P & { up?: boolean }) => 
 export const BellIcon = ({ size = 14 }: P) => svg(size, <><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" /><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" /></>);
 export const BellOffIcon = ({ size = 14 }: P) => svg(size, <><path d="M8.7 3.7A6 6 0 0 1 18 8c0 3.2.6 5.4 1.3 6.8" /><path d="M17 17H3s3-2 3-9c0-.6.1-1.2.3-1.8" /><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" /><path d="M3 3l18 18" /></>);
 export const PlayIcon =({ size = 12 }: P) => svg(size, <path d="M7 5l12 7-12 7z" />);
+export const CodeIcon = ({ size = 16 }: P) => svg(size, <><path d="M9 7l-5 5 5 5" /><path d="M15 7l5 5-5 5" /></>);
+export const TackIcon = ({ size = 14 }: P) => svg(size, <><path d="M9 4h6l-1 6 3 3H7l3-3z" /><path d="M12 13v7" /></>);
 export const RefreshIcon = ({ size = 18 }: P) => svg(size, <><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8" /><path d="M4 4v4h4" /><path d="M4 13a8 8 0 0 0 14.3 4.9L20 16" /><path d="M20 20v-4h-4" /></>);
 export const GaugeIcon = ({ size = 14 }: P) => svg(size, <><path d="M4.5 17a8.5 8.5 0 1 1 15 0" /><path d="M12 13l4-4" /></>);
 export const ClipIcon = ({ size = 16 }: P) => svg(size, <path d="M20 11.5l-8.2 8.2a5 5 0 0 1-7-7L13 4.5a3.3 3.3 0 0 1 4.7 4.7l-8.2 8.2a1.7 1.7 0 0 1-2.4-2.4L14.5 7.6" />);

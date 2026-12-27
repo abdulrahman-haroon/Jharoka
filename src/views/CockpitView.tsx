@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { sessionToPhone, agentClis, taskInterrupt, taskQueue, taskSteer, taskUnqueue, availableProjectEditors, getSettings, openProjectEditor, projectBranch, saveSettings, sessionHistory, taskDismiss, taskReadAloud, taskSend, taskSetModel, taskStart, type TaskAgent, taskStop, workspaceForgetFolder, type Agent, type AgentCli, type AgentTask, type Dashboard, type Project, type ProjectEditor, type Session, type SessionRow } from "../api";
+import { sessionToPhone, agentClis, taskInterrupt, taskQueue, taskSteer, taskUnqueue, getSettings, projectBranch, saveSettings, sessionHistory, taskDismiss, taskReadAloud, taskSend, taskSetModel, taskStart, type TaskAgent, taskStop, workspaceForgetFolder, type Agent, type AgentCli, type AgentTask, type Dashboard, type Project, type Session, type SessionRow } from "../api";
 import { AgentIcon, AgentName, providerName } from "../components/Agents";
-import { ChevronIcon, FolderIcon, PlusIcon, RefreshIcon, SearchIcon, EditorIcon } from "../components/Icons";
+import { ChevronIcon, RefreshIcon, SearchIcon, EditorIcon } from "../components/Icons";
 import { ProjectTree } from "../components/ide/ProjectTree";
 import type { ChatTab } from "../components/ide/Tabs";
 import type { GroupInfo } from "../features/groups";
@@ -16,6 +16,8 @@ import { ContextWarning, CONTEXT_WINDOW_TOKENS } from "../components/cockpit/Con
 import { SessionStrip } from "../components/cockpit/SessionStrip";
 import { InfoTip } from "../components/InfoTip";
 import { ContextBadge } from "../components/cockpit/ContextBadge";
+import { openCode } from "../features/code";
+import { CodeIcon } from "../components/Icons";
 import { PhoneChip } from "../components/cockpit/PhoneChip";
 import { useRemote } from "../features/useRemote";
 import { useResize } from "../features/useResize";
@@ -80,21 +82,6 @@ function writeStored(key: string, value: string) {
   } catch {
     return;
   }
-}
-
-const EDITOR_MARKS = [
-  ["visual studio", "VS", "#7b52c9"],
-  ["vs code", "<>", "#1f7fd0"],
-  ["intellij", "IJ", "#d63a6f"],
-  ["rider", "RD", "#c1447e"],
-  ["cursor", "Cu", "#4b4f56"],
-  ["windsurf", "WS", "#12877a"],
-] as const;
-
-function EditorMark({ name }: { name: string }) {
-  if (/visual studio|vs code|terminal|powershell|explorer/i.test(name)) return <span className="ck-editor-own"><EditorIcon name={name} size={18} /></span>;
-  const [, text, color] = EDITOR_MARKS.find(([key]) => name.toLowerCase().includes(key)) ?? ["", name.slice(0, 2), "#4b4f56"];
-  return <span className="ck-editor-mark" style={{ background: color }} aria-hidden="true">{text}</span>;
 }
 
 function RunningCard({ agents, commands, onOpen }: { agents: Agent[]; commands: Session["background"]; onOpen: (a: Agent) => void }) {
@@ -175,9 +162,6 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
   const codexReady = clis.some((c) => c.id === "codex" && c.installed);
   const [effortPick, setEffortPick] = useState("");
   const [pluginsOpen, setPluginsOpen] = useState(false);
-  const [editorMenu, setEditorMenu] = useState(false);
-  const [editorBusy, setEditorBusy] = useState(false);
-  const [editors, setEditors] = useState<ProjectEditor[]>([]);
   const [projWidth, projHandle] = useResize("agentpulse.projectsWidth", 220, 180, 420, "left");
   const [inspWidth, setInspWidth] = useState(() => Number(readStored(WIDTH_KEY, String(DEFAULT_INSPECTOR))) || DEFAULT_INSPECTOR);
   const [wide, setWide] = useState(false);
@@ -309,18 +293,6 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
     } else setModelPick(id);
   };
   const run = (work: Promise<unknown>) => { setError(""); work.then(onChange).catch((e) => setError(String(e))); };
-  const showEditors = () => {
-    if (editorMenu) { setEditorMenu(false); return; }
-    setEditorMenu(true);
-    setEditorBusy(true);
-    setError("");
-    availableProjectEditors().then(setEditors).catch((e) => { setEditorMenu(false); setError(String(e)); }).finally(() => setEditorBusy(false));
-  };
-  const openEditor = (id: string) => {
-    setEditorBusy(true);
-    setError("");
-    openProjectEditor(project, id).then(() => setEditorMenu(false)).catch((e) => setError(String(e))).finally(() => setEditorBusy(false));
-  };
   const live = task && (task.status === "working" || task.status === "waiting");
   const resumable = row && !row.saved && (row.provider === "claude" || (row.provider === "codex" && codexReady) || (row.provider === "copilot" && copilotReady && row.entrypoint !== "visual-studio"));
 
@@ -332,18 +304,6 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
             <button type="button" className="sh-refresh" onClick={refresh} aria-label="Refresh conversations" title="Reload conversations and projects now"><RefreshIcon size={15} /></button>
           </div>
           {raw && <div className="ck-path sh-mono" title={raw.path}>{raw.path}{branch ? ` · ${branch}` : ""}</div>}
-          <div className="ck-list-btns">
-            <button type="button" className="sh-btn sh-pri" disabled={!project} onClick={() => setSel({ kind: "new" })}><PlusIcon size={14} />New task</button>
-          </div>
-          <div className="ck-editor" onKeyDown={(e) => { if (e.key === "Escape") setEditorMenu(false); }}>
-            <button type="button" className="sh-btn ck-editor-toggle" disabled={!raw} aria-expanded={editorMenu} aria-controls="ck-editors" title="Open the project in an installed editor; the selected conversation may not open automatically" onClick={showEditors}><FolderIcon size={14} />Open in…</button>
-            {editorMenu && <div id="ck-editors" className="ck-editor-menu sh-glass" role="group" aria-label="Installed editors">
-              {editorBusy ? <span className="sh-s sh-t3">Please wait…</span> : editors.length === 0 ? <span className="sh-s sh-t3">No supported editors found. Check your PATH or Start Menu shortcuts.</span> : editors.map((editor) => (
-                <button key={editor.id} type="button" className="sh-btn" onClick={() => openEditor(editor.id)}><EditorMark name={editor.name} />{editor.name}</button>
-              ))}
-              {!editorBusy && editors.length > 0 && <span className="sh-s sh-t3">Some installations may not appear.</span>}
-            </div>}
-          </div>
           {raw?.source === "added" && <button type="button" className="sh-link ck-forget" title="The folder stays on your computer" onClick={() => { workspaceForgetFolder(raw.name).then(onProjectsChange).catch((e) => setError(String(e))); }}>Remove from list</button>}
         </div>
         <div className="ck-find">
@@ -419,6 +379,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
           {sel.kind === "session" && sessionProvider && <span className="sh-s sh-t3 ck-meta"><AgentIcon provider={sessionProvider} size={12} /> {providerName(sessionProvider)}{(row?.model ?? liveSession?.model) ? ` · ${modelName(row?.model ?? liveSession?.model ?? "")}` : ""}</span>}
           {sel.kind === "session" && sessionProvider && liveSession?.context_pct != null && <span className="sh-s ck-meta ck-meta-bright"><ContextBadge pct={liveSession.context_pct} /></span>}
           {task && !live && <button type="button" className="sh-btn sh-ghost" title="Closes this live chat window. The conversation is kept: find it under Earlier and continue it any time." onClick={() => run(taskDismiss(task.id).then(() => setSel({ kind: "new" })))}>Close chat</button>}
+          {project && <button type="button" className="sh-chip-btn ck-open-code" onClick={() => openCode({ project, changes: true })} title={`See ${project}'s files and changes in the Code page`}><CodeIcon size={13} />Code</button>}
           <button type="button" className={`sh-icon-btn ck-insp-toggle ${inspector ? "ck-insp-toggle-on" : ""}`} onClick={toggleInspector} aria-pressed={inspector} aria-label={inspector ? "Hide inspector" : "Show inspector"} title={inspector ? "Hide inspector" : "Show inspector"}>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5" /><path d="M15 4v16" /></svg>
           </button>
@@ -533,12 +494,12 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
             </div>
           )}
           {sel.kind === "session" && runningElsewhere && liveSession?.state === "needs_you" && sessionProvider !== "claude" && <p className="ck-readonly sh-s sh-t3">{providerName(sessionProvider ?? liveSession.provider)} is waiting for your answer in its original app.</p>}
-          {sel.kind === "session" && runningElsewhere && liveSession && <p className="ck-readonly sh-s sh-t3">This conversation is running in {where(liveSession.entrypoint)} right now, so Jharoka shows it live and can't send to it. {sessionProvider === "claude" ? "You can continue it here once it finishes." : "Use its original app to reply; the editor buttons open the project, not necessarily this chat."}</p>}
+          {sel.kind === "session" && runningElsewhere && liveSession && <p className="ck-readonly sh-s sh-t3">This conversation is running in {where(liveSession.entrypoint)} right now, so Jharoka shows it live and can't send to it. {sessionProvider === "claude" ? "You can continue it here once it finishes." : "Use its original app to reply."}</p>}
           {row && resumable && !runningElsewhere && liveSession && !liveSession.closed && liveSession.entrypoint.includes("vscode") && Date.now() - Date.parse(liveSession.last_active) < OPEN_ELSEWHERE_MS && <p className="ck-readonly sh-s sh-t3">This chat may still be open in VS Code. Continuing it here starts a second Claude on the same conversation and project.</p>}
           {row && !runningElsewhere && (resumable
             ? <Composer key={row.id} imageKey={`row:${row.id}`} label="Continue this conversation" placeholder={`Continue this conversation with ${providerName(row.provider)}`} canSend working={false} commands={commands} voice={voice} sendLabel="Continue" onError={setError}
                 onSend={(text, images) => startTask(project, text, row.id, images)} />
-            : <p className="ck-readonly sh-s sh-t3">{row.saved ? "Only a saved copy of this conversation is left, so it can't be continued." : `${providerName(row.provider)} conversations are read-only here. Use the original app to reply; the editor buttons open the project, not necessarily this chat.`}</p>)}
+            : <p className="ck-readonly sh-s sh-t3">{row.saved ? "Only a saved copy of this conversation is left, so it can't be continued." : `${providerName(row.provider)} conversations are read-only here. Use the original app to reply.`}</p>)}
         </div>
       </main>
 

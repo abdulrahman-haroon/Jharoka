@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { gigabytes, useMachine } from "./features/machine";
 import { PAGES, type PageId } from "./features/pages";
 import { useStored } from "./features/useStored";
-import { claudeCatalog, claudeModels, type ClaudeModelInfo, refreshUsage as refreshUsageNow, autoCheckEnabled, backgroundTasks, appVersion, checkUpdate, claudePlugins, getSettings, hookStatus, takeNav, taskList, toggleWidget, useDashboard, voiceContext, workspaceProjects, projectGroups, type Groups, type AgentTask, type BackgroundTask, type HookStatus, type Nav, type Project, type UpdateInfo, type VoiceSettings } from "./api";
+import { claudeCatalog, claudeModels, type ClaudeModelInfo, refreshUsage as refreshUsageNow, autoCheckEnabled, backgroundTasks, appVersion, checkUpdate, claudePlugins, getSettings, hookStatus, markSessionChecked, takeNav, taskList, toggleWidget, useDashboard, voiceContext, workspaceProjects, projectGroups, type Groups, type AgentTask, type BackgroundTask, type HookStatus, type Nav, type Project, type UpdateInfo, type VoiceSettings } from "./api";
 import { RefreshIcon, PlugIcon, PlusIcon, SpinIcon } from "./components/Icons";
 import { SessionsView } from "./views/SessionsView";
 import { ProjectsView } from "./views/ProjectsView";
@@ -29,10 +29,14 @@ import { HomeView } from "./views/HomeView";
 import { OrbitHome } from "./views/OrbitHome";
 import { WorklistHome } from "./views/WorklistHome";
 import { CockpitView, type CockpitTarget } from "./views/CockpitView";
+import { CodeView } from "./views/CodeView";
+import { CODE_EVENT } from "./features/code";
 import { Palette } from "./components/Palette";
 import { TitleBar } from "./components/ide/TitleBar";
 import { Sidebar } from "./components/ide/Sidebar";
-import { Tabs, tabKey, type ChatTab } from "./components/ide/Tabs";
+import { Tabs, tabKey, type ChatTab, type TabItem } from "./components/ide/Tabs";
+import { ProjectMark } from "./components/ProjectMark";
+import { arrange, moveTo } from "./features/tabOrder";
 import { CloseDialog } from "./components/ide/CloseDialog";
 import { dropDraft, hasDraft } from "./features/drafts";
 import { Meter, usageTitle } from "./components/ide/Meter";
@@ -51,6 +55,25 @@ const NARROW = "(max-width: 900px)";
 const SIDE_MIN = 180;
 const SIDE_MAX = 420;
 const SIDE_HIDE = 140;
+const CHATS_KEY = "agentpulse.chatTabs";
+
+function readList(json: string): string[] {
+  try {
+    const list = JSON.parse(json);
+    return Array.isArray(list) ? list.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function savedChats(): ChatTab[] {
+  try {
+    const list = JSON.parse(localStorage.getItem(CHATS_KEY) ?? "[]");
+    return Array.isArray(list) ? list.filter((t): t is ChatTab => typeof t?.project === "string" && typeof t?.title === "string" && !!t.session).slice(-MAX_TABS) : [];
+  } catch {
+    return [];
+  }
+}
 
 export default function Dashboard() {
   const [page, setPage] = useState<PageId>("home");
@@ -80,6 +103,23 @@ export default function Dashboard() {
     setCockpit((c) => ({ project: name, task: target.task ?? null, session: target.session ?? null, fresh: target.fresh, seq: c.seq + 1 }));
     setPage("cockpit");
   }, []);
+
+  useEffect(() => {
+    const show = () => { setOpenSessionId(null); setMenu(false); setPage("code"); };
+    window.addEventListener(CODE_EVENT, show);
+    return () => window.removeEventListener(CODE_EVENT, show);
+  }, []);
+
+  const [openPages, setOpenPages] = useStored("agentpulse.pageTabs", "");
+  const pageIds = PAGES.map((p) => p.id).filter((id) => id !== "home" && id !== "cockpit");
+  const pageTabs = openPages.split(",").filter((id): id is PageId => (pageIds as string[]).includes(id));
+  useEffect(() => {
+    if ((pageIds as string[]).includes(page) && !pageTabs.includes(page)) setOpenPages([...pageTabs, page].join(","));
+  }, [page]);
+  const closePage = (id: string) => {
+    setOpenPages(pageTabs.filter((p) => p !== id).join(","));
+    if (page === id && !openSessionId) setPage("home");
+  };
 
   const [groupMap, setGroupMap] = useState<Groups>({ labels: {}, moves: {} });
   const [group, setGroup] = useGroupPick();
@@ -215,8 +255,14 @@ export default function Dashboard() {
 
   const current = PAGES.find((p) => p.id === page)!;
   const cockpitProject = cockpit.project || infos[0]?.name || "";
-  const [chats, setChats] = useState<ChatTab[]>([]);
+  const [chats, setChats] = useState<ChatTab[]>(savedChats);
+  useEffect(() => { try { localStorage.setItem(CHATS_KEY, JSON.stringify(chats)); } catch { return; } }, [chats]);
+  const chatsRef = useRef(chats);
+  chatsRef.current = chats;
+  const [tabOrder, setTabOrder] = useStored("agentpulse.tabOrder", "[]");
+  const [pins, setPins] = useStored("agentpulse.tabPins", "[]");
   const [selected, setSelected] = useState("");
+  const renameTab = useRef<(from: string, to: string) => void>(() => {});
   const lastSelected = useRef("");
   const onSelected = useCallback((tab: ChatTab | null) => {
     const previous = lastSelected.current;
@@ -233,6 +279,8 @@ export default function Dashboard() {
       if (all[at].title === tab.title && tabKey(all[at]) === tabKey(tab)) return all;
       return all.map((t, i) => (i === at ? tab : t));
     };
+    const known = chatsRef.current.find((t) => tabKey(t) === tabKey(tab) || (!!tab.session && t.session === tab.session)) ?? chatsRef.current.find((t) => previous === `new:${tab.project}` && tabKey(t) === previous);
+    if (known && tabKey(known) !== tabKey(tab)) renameTab.current(tabKey(known), tabKey(tab));
     setChats((all) => place(all).filter(used));
   }, []);
   const openChat = (tab: ChatTab) => {
@@ -240,6 +288,11 @@ export default function Dashboard() {
     openCockpit(tab.project, { task, session: tab.session, fresh: !task && !tab.session });
   };
   const [closing, setClosing] = useState<ChatTab | null>(null);
+  const shownTab = page === "cockpit" && !openSessionId ? chats.find((t) => tabKey(t) === selected) : undefined;
+  const shownChat = shownTab?.session ?? agentTasks.find((t) => t.id === shownTab?.task)?.session_id;
+  useEffect(() => {
+    if (shownChat && document.hasFocus() && data?.unchecked.includes(shownChat)) markSessionChecked(shownChat).then(reload).catch(() => {});
+  }, [shownChat, data]);
   const draftKeys = (tab: ChatTab) => [tab.task, tab.session && `row:${tab.session}`, !tab.task && !tab.session && `new:${tab.project}`].filter((k): k is string => !!k);
   const closeChat = (tab: ChatTab) => (draftKeys(tab).some(hasDraft) ? setClosing(tab) : removeChat(tab));
   const removeChat = (tab: ChatTab) => {
@@ -247,6 +300,50 @@ export default function Dashboard() {
     setClosing(null);
     setChats((all) => all.filter((t) => tabKey(t) !== tabKey(tab)));
     if (page === "cockpit" && selected === tabKey(tab)) navigate("home");
+  };
+
+  const pinnedTabs = readList(pins);
+  const openOrder = readList(tabOrder);
+  const candidates: TabItem[] = [
+    ...chats.map((t) => ({ id: tabKey(t), label: t.title, title: `${t.project}: ${t.title}`, icon: <ProjectMark project={t.project} /> })),
+    ...pageTabs.map((id) => { const p = PAGES.find((x) => x.id === id)!; return { id: p.id, label: p.label, title: p.label, icon: p.icon }; }),
+    ...(openSessionId ? [{ id: "session", label: "Session", title: "Session", icon: null }] : []),
+  ];
+  const tabIds = arrange(candidates.map((t) => t.id), openOrder, pinnedTabs);
+  const tabItems = tabIds.map((id) => candidates.find((t) => t.id === id)!);
+  useEffect(() => {
+    const fresh = tabIds.filter((id) => !openOrder.includes(id));
+    if (fresh.length) setTabOrder(JSON.stringify([...openOrder, ...fresh].slice(-60)));
+  }, [tabIds.join("\n")]);
+  renameTab.current = (from, to) => {
+    setTabOrder(JSON.stringify(readList(tabOrder).map((id) => (id === from ? to : id))));
+    setPins(JSON.stringify(readList(pins).map((id) => (id === from ? to : id))));
+  };
+  const openTab = (id: string) => {
+    const chat = chats.find((t) => tabKey(t) === id);
+    if (chat) openChat(chat);
+    else if (id !== "session") navigate(id as PageId);
+  };
+  const closeTab = (id: string) => {
+    const chat = chats.find((t) => tabKey(t) === id);
+    if (pinnedTabs.includes(id)) setPins(JSON.stringify(pinnedTabs.filter((p) => p !== id)));
+    if (chat) closeChat(chat);
+    else if (id === "session") setOpenSessionId(null);
+    else closePage(id);
+  };
+  const closeMany = (ids: string[], keep: string) => {
+    const gone = new Set(ids.filter((id) => !chats.some((t) => tabKey(t) === id && draftKeys(t).some(hasDraft))));
+    const shown = openSessionId ? "session" : page === "cockpit" ? selected : page;
+    setChats((all) => all.filter((t) => !gone.has(tabKey(t))));
+    setOpenPages(pageTabs.filter((p) => !gone.has(p)).join(","));
+    if (gone.has("session")) setOpenSessionId(null);
+    if (gone.has(shown)) openTab(keep);
+  };
+  const pinTab = (id: string) => setPins(JSON.stringify(pinnedTabs.includes(id) ? pinnedTabs.filter((p) => p !== id) : [...pinnedTabs, id]));
+  const moveTab = (id: string, target: string) => setTabOrder(JSON.stringify(moveTo(tabIds, id, target)));
+  const newTask = () => {
+    const here = page === "code" && !openSessionId ? localStorage.getItem("agentpulse.codeProject") : null;
+    openCockpit(here || voiceProject || cockpitProject, { fresh: true });
   };
 
   const phase = voice.view?.phase ?? "idle";
@@ -258,7 +355,7 @@ export default function Dashboard() {
         ? { cls: "sh-chip-busy", text: "Understanding", title: "Turning your words into a command" }
         : { cls: "", text: `${voiceSettings.mode === "toggle" ? "Press" : "Hold"} ${hotkeyLabel(voiceSettings.hotkey)}`, title: "Talk to Jharoka from anywhere in Windows" };
 
-  const fullBleed = !openSessionId && (page === "home" || page === "cockpit");
+  const fullBleed = !openSessionId && (page === "home" || page === "cockpit" || page === "code");
   const onHome = fullBleed && page === "home";
   const live = data ? Math.max(data.needs_you, data.approvals.length) || undefined : undefined;
   const badges = { live, review: data?.unchecked.length || undefined, cockpit: taskPending || undefined, setup: setupNeeded ? "dot" as const : undefined, updates: update?.available ? "dot" as const : undefined };
@@ -285,16 +382,18 @@ export default function Dashboard() {
       <div className="ide-main">
         {closing && <CloseDialog title={closing.title} onKeep={() => setClosing(null)} onClose={() => removeChat(closing)} />}
         <Tabs
-          chats={chats}
-          active={openSessionId ? "" : page === "home" ? "home" : page === "cockpit" ? selected : ""}
-          page={openSessionId ? { label: "Session", icon: null } : page === "home" || page === "cockpit" ? null : current}
+          items={tabItems}
+          pinned={pinnedTabs}
+          active={openSessionId ? "session" : page === "cockpit" ? selected : page}
           onHome={() => navigate("home")}
-          onChat={openChat}
-          onClose={closeChat}
-          onPageClose={() => navigate("home")}
+          onOpen={openTab}
+          onClose={closeTab}
+          onCloseMany={closeMany}
+          onPin={pinTab}
+          onMove={moveTab}
         >
           {onHome && <HomeSwitch view={homeView} onView={setHomeView} />}
-          <button type="button" className="ide-new" title="Start a new task" onClick={() => openCockpit(voiceProject ?? cockpitProject, { fresh: true })}><PlusIcon size={13} />New task</button>
+          <button type="button" className="ide-new" title="Start a new task" onClick={newTask}><PlusIcon size={13} />New task</button>
         </Tabs>
         <div className="ide-body">
       {fullBleed && !data && !error && <BootScreen />}
@@ -346,6 +445,7 @@ export default function Dashboard() {
           onSelected={onSelected}
         />
       )}
+      {fullBleed && page === "code" && <CodeView projects={infos.map((p) => p.name)} fallback={cockpitProject} />}
       {!fullBleed && (
         <main className="content sh-page">
           <header className="page-head">

@@ -557,3 +557,14 @@ export type AvailablePlugin = { id: string; name: string; marketplace: string; d
 export const pluginsAvailable = () => invoke<AvailablePlugin[]>("plugins_available");
 export const pluginSetEnabled = (id: string, on: boolean) => invoke<string>("plugin_set_enabled", { id, on });
 export const pluginInstall = (id: string) => invoke<string>("plugin_install", { id });
+
+export type CodeChange = { path: string; status: string };
+export type CodeGit = { repo: boolean; branch: string; changes: CodeChange[] };
+export type CodeCommit = { hash: string; short: string; author: string; at: number; subject: string };
+export type CodeBlob = { text: string; binary: boolean };
+export type CodeSearch = { hits: { path: string; line: number; text: string }[]; capped: boolean };
+export const codeGit = (project: string) => invoke<CodeGit>("code_git", { project });
+export const codeLog = (project: string, path: string | null, skip: number) => invoke<CodeCommit[]>("code_log", { project, path, skip });
+export const codeCommit = (project: string, hash: string) => invoke<CodeChange[]>("code_commit", { project, hash });
+export const codeBlob = (project: string, rev: string, path: string) => invoke<CodeBlob | null>("code_blob", { project, rev, path });
+export const codeSearch = (project: string, query: string) => invoke<CodeSearch>("code_search", { project, query });

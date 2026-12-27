@@ -1,5 +1,5 @@
 import assert from "node:assert";
-import { bars, lastActive, selected, stripStart, workingSince, worklist } from "../src/features/worklist.ts";
+import { bars, hourTicks, lastActive, selected, stripStart, workingSince, worklist } from "../src/features/worklist.ts";
 import { reviewKey } from "../src/features/workspace.ts";
 
 const NOW = new Date(2026, 5, 15, 12, 30).getTime();
@@ -54,4 +54,6 @@ assert.deepEqual(bars([{ from: at(1), to: at(2), kind: "work" }], start, NOW), [
 const [tiny] = bars([{ from: at(4), to: at(4), kind: "wait" }], start, NOW);
 assert.ok(tiny.width > 0 && tiny.left + tiny.width <= 100, "a moment at the very end stays inside the strip");
 
+assert.deepEqual(hourTicks(start, NOW).map((t) => t.left), [0, 25, 50, 75]);
+assert.equal(hourTicks(NOW - 24 * hour * 1000, NOW).length, 8);
 console.log("worklist ok");

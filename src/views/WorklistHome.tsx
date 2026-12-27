@@ -3,7 +3,8 @@ import { voiceSurface, type AgentTask, type Dashboard, type DayActivity } from "
 import { CheckIcon, ChevronIcon, CloseIcon } from "../components/Icons";
 import { Mark } from "../components/ide/Mark";
 import { providerName } from "../components/Agents";
-import { DayStrip } from "../components/worklist/DayStrip";
+import { DayStrip, spanTotal } from "../components/worklist/DayStrip";
+import { ProjectMark } from "../components/ProjectMark";
 import { DecisionPanel } from "../components/worklist/DecisionPanel";
 import { TaskBox } from "../components/worklist/TaskBox";
 import { askOf, isCommand, wants } from "../features/ask";
@@ -13,7 +14,7 @@ import { useResize } from "../features/useResize";
 import { useDayActivity } from "../features/useDayActivity";
 import { useReviewed } from "../features/reviewed";
 import type { VoiceInfo } from "../features/voice";
-import { lastActive, selected, stripStart, workingSince, worklist, type Entry, type Item, type Pick, type Section } from "../features/worklist";
+import { hourTicks, lastActive, selected, stripStart, workingSince, worklist, type Entry, type Item, type Pick, type Section } from "../features/worklist";
 import { duration } from "../format";
 import { AgentIcon } from "../components/Agents";
 
@@ -64,31 +65,49 @@ function rowTime(item: Item, section: Section, days: DayActivity, now: number) {
   return section === "earlier" ? clock(at) : duration(now - at);
 }
 
-function Timeline({ entries, days, start, now, selected, onPick, onClose }: { entries: Entry[]; days: DayActivity; start: number; now: number; selected?: string; onPick: (e: Entry) => void; onClose: () => void }) {
+function Timeline({ entries, days, start, now, selected, onPick, onOpen, onClose }: { entries: Entry[]; days: DayActivity; start: number; now: number; selected?: string; onPick: (e: Entry) => void; onOpen: (item: Item) => void; onClose: () => void }) {
   const rows = entries.filter((e) => e.item.session && days[e.item.session]?.length);
+  const spans = rows.flatMap((e) => days[e.item.session!]);
+  const ticks = hourTicks(start, now);
   return (
     <section className="wl-timeline" aria-label="Timeline">
       <header>
-        <b>Timeline</b>
+        <b>Today</b>
+        {rows.length > 0 && <span className="wl-totals">Agents worked <b>{duration(spanTotal(spans, "work"))}</b> and waited <b>{duration(spanTotal(spans, "wait"))}</b> for you</span>}
         <span className="wl-legend">
-          <span><i className="wl-bar-work" />Agent worked</span>
-          <span><i className="wl-bar-wait" />Waited for you</span>
+          <span><i className="wl-bar-work" />Agent working</span>
+          <span><i className="wl-bar-wait" />Replied, waiting for you</span>
         </span>
         <button type="button" className="ide-tool" aria-label="Hide the timeline" title="Hide the timeline" onClick={onClose}><CloseIcon size={13} /></button>
       </header>
       {rows.length === 0 ? <p className="wl-dim">No agent activity yet today.</p> : (
-        <ul>
-          {rows.map((e) => (
-            <li key={e.item.id}>
-              <button type="button" aria-pressed={e.item.id === selected} onClick={() => onPick(e)}>
-                <span>{e.item.title}</span>
-                <DayStrip spans={days[e.item.session!]} start={start} now={now} />
-              </button>
-            </li>
-          ))}
-        </ul>
+        <>
+          <div className="wl-axis" aria-hidden="true">
+            <span>Chat</span>
+            <span className="wl-hours">
+              {ticks.filter((t) => t.left < 93).map((t) => <span key={t.at} style={{ left: `${t.left}%` }}>{clock(t.at)}</span>)}
+              <span className="wl-now">Now</span>
+            </span>
+            <span>Worked</span>
+          </div>
+          <ul>
+            {rows.map((e) => {
+              const mine = days[e.item.session!];
+              const worked = duration(spanTotal(mine, "work"));
+              const waited = duration(spanTotal(mine, "wait"));
+              return (
+                <li key={e.item.id}>
+                  <button type="button" aria-pressed={e.item.id === selected} aria-label={`${e.item.title}, ${e.item.project}: worked ${worked}, waited for you ${waited}`} onClick={() => onPick(e)} onDoubleClick={() => onOpen(e.item)}>
+                    <span className="wl-tl-name" title={`${e.item.project}: ${e.item.title}`}><ProjectMark project={e.item.project} /><span>{e.item.title}</span></span>
+                    <DayStrip spans={mine} start={start} now={now} ticks={ticks} />
+                    <span className="wl-tl-total" title={`Worked ${worked}, waited for you ${waited}`}>{worked}</span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </>
       )}
-      <footer><span>{clock(start)}</span><span>Now</span></footer>
     </section>
   );
 }
@@ -130,7 +149,7 @@ export function WorklistHome({ data, tasks, projects, voice, onTask, onChat, onP
   const row = (item: Item, section: Section): ReactNode => {
     const what = activity(item, section);
     return (
-      <button key={item.id} type="button" className="wl-row" aria-pressed={item.id === currentId} onClick={() => choose({ item, section })}>
+      <button key={item.id} type="button" className="wl-row" aria-pressed={item.id === currentId} onClick={() => choose({ item, section })} onDoubleClick={() => openChat(item)} title="Double-click to open the chat">
         <Mark tone={TONE[section]} />
         <span className="wl-what"><b>{item.title}</b><span className={what.mono ? "sh-mono" : ""}>{what.text}</span></span>
         <span className="wl-project">{item.project}</span>
@@ -178,7 +197,7 @@ export function WorklistHome({ data, tasks, projects, voice, onTask, onChat, onP
           ))}
         </div>
         {timeline === "on"
-          ? <Timeline entries={entries} days={days} start={start} now={now} selected={currentId} onPick={choose} onClose={() => setTimeline("off")} />
+          ? <Timeline entries={entries} days={days} start={start} now={now} selected={currentId} onPick={choose} onOpen={openChat} onClose={() => setTimeline("off")} />
           : <button type="button" className="wl-show-timeline" onClick={() => setTimeline("on")}>Show timeline</button>}
       </main>
       {current && <DecisionPanel key={current.item.id} item={current.item} section={current.section} position={`${position + 1} of ${entries.length}`} onPrev={entries.length > 1 ? () => choose(entries[(position + entries.length - 1) % entries.length]) : undefined} onNext={entries.length > 1 ? () => choose(entries[(position + 1) % entries.length]) : undefined} wide={!!wide} onWide={() => setWide(wide ? "" : "1")} onChat={openChat} onReviewed={markReviewed} onChange={onChange} />}

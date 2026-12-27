@@ -3,8 +3,8 @@ import { claudePlugins, sessionDiff, taskChanges, type Plugin, type AgentTask, t
 import { modelName } from "../../features/models";
 import { ModelSelect } from "./ModelSelect";
 import { Diff } from "../Diff";
-import { FilesPanel } from "../FilesPanel";
-import { CheckIcon, CloseIcon, FolderIcon, GaugeIcon, InfoIcon, ListIcon, MessageIcon, PlugIcon, PrIcon } from "../Icons";
+import { openCode } from "../../features/code";
+import { CheckIcon, CloseIcon, GaugeIcon, InfoIcon, ListIcon, MessageIcon, PlugIcon, PrIcon } from "../Icons";
 import { duration, money, tokens } from "../../format";
 import { clock } from "../../features/projects";
 
@@ -321,7 +321,6 @@ export function Inspector({ chats, project, task, row, live, wide, picked, canSw
   const tabs: { id: Tab; label: string; icon: React.ReactNode; count?: number; foot?: boolean }[] = [
     { id: "chats", label: "Chats", icon: <MessageIcon size={14} /> },
     { id: "changes", label: "Changes", icon: <PrIcon size={14} />, count: changed || undefined },
-    { id: "files", label: "Files", icon: <FolderIcon size={14} /> },
     { id: "session", label: "Session", icon: <InfoIcon size={14} />, foot: true },
     { id: "plan", label: "Plan", icon: <ListIcon size={14} />, count: task?.todos.length || undefined, foot: true },
     { id: "plugins", label: "Plugins", icon: <PlugIcon size={14} />, foot: true },
@@ -353,9 +352,9 @@ export function Inspector({ chats, project, task, row, live, wide, picked, canSw
       </div>
       <div id="ck-tabpanel" className="ck-tabpanel" role="tabpanel" aria-labelledby={`ck-tab-${tab}`}>
         {tab === "chats" && chats}
+        {tab === "changes" && project && <button type="button" className="sh-link ck-to-code" onClick={() => openCode({ project, changes: true })}>Review in Code view</button>}
         {tab === "changes" && <ChangesTab data={changes} />}
         {tab === "session" && <SessionTab task={task} row={row} live={live} picked={picked} canSwitchNow={canSwitchNow} onPickModel={onPickModel} />}
-        {tab === "files" && (project ? <div className="ck-files-panel"><FilesPanel project={project} focusView /></div> : <p className="ck-insp-empty sh-s sh-t3">Pick a project.</p>)}
         {tab === "plan" && <PlanTab task={task} />}
         {tab === "plugins" && <PluginsTab task={task} row={row} />}
         {tab === "cost" && <CostTab task={task} row={row} live={live} />}

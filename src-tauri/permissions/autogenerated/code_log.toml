@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-code-log"
+description = "Enables the code_log command without any pre-configured scope."
+commands.allow = ["code_log"]
+
+[[permission]]
+identifier = "deny-code-log"
+description = "Denies the code_log command without any pre-configured scope."
+commands.deny = ["code_log"]

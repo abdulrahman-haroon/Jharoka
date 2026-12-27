@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-code-git"
+description = "Enables the code_git command without any pre-configured scope."
+commands.allow = ["code_git"]
+
+[[permission]]
+identifier = "deny-code-git"
+description = "Denies the code_git command without any pre-configured scope."
+commands.deny = ["code_git"]

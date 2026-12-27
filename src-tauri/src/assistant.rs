@@ -1084,7 +1084,7 @@ pub fn voice_follow_clear(state: TauriState<'_, AppState>) {
     }
 }
 
-fn project_root(state: &AppState, project: &str) -> Result<PathBuf, String> {
+pub(crate) fn project_root(state: &AppState, project: &str) -> Result<PathBuf, String> {
     let folder = folder_of(state, project).ok_or("This project's folder is unknown.")?;
     starter::existing_dir(&folder)?.canonicalize().map_err(|_| "This project's folder is no longer on this computer.".to_string())
 }

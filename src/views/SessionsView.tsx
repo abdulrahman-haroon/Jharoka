@@ -147,7 +147,6 @@ export function SessionsView({ initialProject = "", initialQuery = "", onOpen }:
         <label className="search">
           <SearchIcon />
           <input
-            autoFocus
             type="search"
             placeholder="Search… Enter looks inside chats"
             value={query}

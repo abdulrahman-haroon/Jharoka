@@ -176,7 +176,7 @@ export function DecisionPanel({ item, section, position, onPrev, onNext, wide, o
   const steps = task && <Steps task={task} />;
   const markReviewed = () => {
     if (task) onReviewed(reviewKey(task));
-    else if (item.session) run(markSessionChecked(item.session));
+    if (item.session) run(markSessionChecked(item.session));
   };
 
   return (

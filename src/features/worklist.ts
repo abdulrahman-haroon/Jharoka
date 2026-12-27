@@ -124,3 +124,12 @@ export function bars(spans: Span[], start: number, now: number): Bar[] {
     return { kind: s.kind, left, width: Math.max(MIN_WIDTH_PCT, pct(s.to * 1000) - left) };
   });
 }
+
+export type Tick = { at: number; left: number };
+
+export function hourTicks(start: number, now: number): Tick[] {
+  const step = Math.max(1, Math.ceil((now - start) / HOUR_MS / 10)) * HOUR_MS;
+  const out: Tick[] = [];
+  for (let at = start; at < now; at += step) out.push({ at, left: ((at - start) / (now - start)) * 100 });
+  return out;
+}

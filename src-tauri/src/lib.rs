@@ -4,6 +4,7 @@ mod alerts;
 mod assistant;
 mod audio;
 mod bakeoff;
+mod code;
 mod blueprint;
 mod browse;
 mod codex;
@@ -480,14 +481,12 @@ fn on_alert(app: &AppHandle, alert: &events::Alert) {
     if !muted {
         toast(app, alert);
     }
-    // Already looking at the dashboard? Then it's seen, no badge.
-    let looking = app.get_webview_window("main").is_some_and(|w| w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false));
     if alert.kind == AlertKind::Done && !alert.session.is_empty() {
         if let Ok(mut memory) = app.state::<AppState>().memory.lock() {
             memory.record(&alert.project, &alert.session, Timestamp::now());
         }
     }
-    if alert.kind == AlertKind::Done && !alert.session.is_empty() && !looking {
+    if alert.kind == AlertKind::Done && !alert.session.is_empty() {
         if let Ok(mut u) = app.state::<AppState>().unchecked.lock() {
             u.insert(alert.session.clone());
         }
@@ -3024,6 +3023,11 @@ pub fn run() {
             assistant::project_file,
             assistant::task_changes,
             assistant::project_branch,
+            code::code_git,
+            code::code_log,
+            code::code_commit,
+            code::code_blob,
+            code::code_search,
             workspace_folders,
             workspace_add_folder,
             workspace_clone,

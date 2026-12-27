@@ -129,6 +129,71 @@ pub fn find(root: &Path, query: &str) -> Vec<Found> {
     found
 }
 
+const MAX_MATCHES: usize = 500;
+const MAX_LINE_CHARS: usize = 200;
+
+#[derive(Serialize, Debug, PartialEq)]
+pub struct Match {
+    pub path: String,
+    pub line: usize,
+    pub text: String,
+}
+
+#[derive(Serialize, Debug, Default)]
+pub struct Search {
+    pub hits: Vec<Match>,
+    pub capped: bool,
+}
+
+pub fn search(root: &Path, query: &str) -> Search {
+    let needle = query.to_lowercase();
+    let mut out = Search::default();
+    if needle.trim().chars().count() < 2 {
+        return out;
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    let mut queue = std::collections::VecDeque::from([(PathBuf::new(), 0usize)]);
+    let mut visited = 0;
+    while let Some((rel, depth)) = queue.pop_front() {
+        let Ok(read) = std::fs::read_dir(root.join(&rel)) else { continue };
+        for entry in read.filter_map(Result::ok) {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            visited += 1;
+            if visited > MAX_VISITED || std::time::Instant::now() > deadline {
+                out.capped = true;
+                return out;
+            }
+            if hidden(&name) || entry.file_type().is_ok_and(|t| t.is_symlink()) {
+                continue;
+            }
+            let Some(real) = entry.path().canonicalize().ok().filter(|p| p.starts_with(root)) else { continue };
+            let Ok(meta) = std::fs::metadata(&real) else { continue };
+            let path = rel.join(&name);
+            if meta.is_dir() {
+                if depth < MAX_DEPTH && !SKIP_DIRS.contains(&name.to_lowercase().as_str()) {
+                    queue.push_back((path, depth + 1));
+                }
+                continue;
+            }
+            if meta.len() > MAX_FILE_BYTES {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(&real) else { continue };
+            if text.contains('\0') {
+                continue;
+            }
+            for (i, line) in text.lines().enumerate().filter(|(_, l)| l.to_lowercase().contains(&needle)) {
+                if out.hits.len() >= MAX_MATCHES {
+                    out.capped = true;
+                    return out;
+                }
+                out.hits.push(Match { path: path.to_string_lossy().replace('\\', "/"), line: i + 1, text: line.trim().chars().take(MAX_LINE_CHARS).collect() });
+            }
+        }
+    }
+    out
+}
+
 pub fn read(root: &Path, relative: &str) -> Result<FileView, String> {
     let file = resolve(root, relative)?;
     let meta = std::fs::metadata(&file).map_err(|e| e.to_string())?;
@@ -186,6 +251,15 @@ mod tests {
         assert_eq!(paths("MAIN helper"), ["src/Main_Helper.rs"]);
         assert_eq!((paths("env"), paths("dep"), paths("  ")), (vec![".env.example".to_string()], Vec::new(), Vec::new()));
         assert_eq!(paths("src"), ["src"]);
+    }
+
+    #[test]
+    fn search_finds_lines_and_never_looks_inside_secrets() {
+        let (base, root) = project("search");
+        assert_eq!(search(&root, "FN MAIN").hits, [Match { path: "src/main.rs".into(), line: 1, text: "fn main() {}".into() }]);
+        assert!(search(&root, "SECRET=1").hits.is_empty());
+        assert!(search(&root, "a").hits.is_empty());
+        std::fs::remove_dir_all(base).unwrap();
     }
 
     #[test]
