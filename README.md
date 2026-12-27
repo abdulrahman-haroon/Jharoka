@@ -28,24 +28,32 @@ Coming in the next release, for chats you start in Jharoka.
 - **Tools picked for the task:** it recommends Claude Code add-on tools for this request, with install counts and their token cost, and you can search the whole catalog. A ticked tool loads for that chat.
 - **Set once:** your rules, your team (plan, build, test, review) and your favourite tools apply without typing them again.
 - **Does it already exist?** A one-click web check before you build something.
-- **Save tokens:** on by default. The agent searches before it reads, keeps command output short, reuses before it writes and answers briefly after a change. Plans and explanations stay as long as they need to be.
-- **Cost help while you work:** long chats show how much is re-read on every message, with **Start fresh** (carries a short brief into a new chat) and **Compact**. A small task gets a suggestion to use a cheaper model and effort.
-- **Handoff:** a brief of any chat, written on your computer without using tokens, to copy to another agent or start a new chat with.
 
-### What Save tokens changed in our test
+## Lower cost per chat
+
+Coming in the next release, for chats you start in Jharoka.
+
+- **Save tokens** (on by default): the agent searches before it reads, keeps command output short, reuses before it writes and answers briefly after a change. Plans and explanations are not cut short.
+- **Start fresh:** a long chat shows how much is re-read on every message, and can carry a short brief into a new chat, or be compacted.
+- **Right size:** a small task gets a suggestion to use a cheaper model and lower effort.
+- **Handoff:** a brief of any chat, written on your computer without using tokens.
+- **Lean start** (off by default): a new chat without MCP tools and skills. In one test it began with 20K tokens of fixed text in place of 41K.
+- **Tools per chat:** add-on tools load only into the chat you pick them for, and their token cost is shown first.
+
+### Measured: Save tokens
 
 Three small coding tasks, each with one follow-up, on a made-up project with Claude Sonnet, three runs each with the switch off and on:
 
 | Per chat | Off | On | Change |
 |---|---|---|---|
-| Estimated cost, median | $0.098 | $0.089 | 10% lower |
-| Estimated cost, average | $0.107 | $0.090 | 16% lower |
-| Words in the agent's replies, median | 95 | 53 | 44% fewer |
+| Estimated cost, median | $0.098 | $0.089 | **10% lower** |
+| Estimated cost, average | $0.107 | $0.090 | **16% lower** |
+| Words in the agent's replies, median | 95 | 53 | **44% fewer** |
 | Runs that passed their checks | 9 of 9 | 9 of 9 | same |
 
 Asked for a plan instead of a change, the agent's plan was not shortened (two runs each, about 400 words off and 430 on).
 
-This is a small test. Identical runs differed by up to 40% in cost, and your projects and models will give other numbers. A rewritten prompt is a different matter: it usually asks for more and so uses more tokens than the short sentence it came from.
+This is a small test. Identical runs differed by up to 40% in cost, and your projects and models will give other numbers. Start fresh and the cheaper-model suggestion have not been measured. A rewritten prompt is a different matter: it usually asks for more, so it uses more tokens than the short sentence it came from.
 
 ## Get started
 
@@ -57,18 +65,6 @@ Windows only for now. The installer is not code-signed; in-app updates are signe
 ## Privacy
 
 Everything runs on your computer. There is no telemetry and no Jharoka server. Network use is limited to update checks and features you turn on. See [SECURITY.md](SECURITY.md).
-
-## Development
-
-Needs Node.js 20+ and Rust stable (MSVC) on Windows.
-
-```powershell
-npm install
-npm run tauri dev
-npm test
-```
-
-See [ROADMAP.md](ROADMAP.md) and [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 
