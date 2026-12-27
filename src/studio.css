@@ -46,6 +46,7 @@
 .st-plan .st-improve, .st-plan footer .sh-btn { height: 34px; padding: 0 16px; }
 .st-runs { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
 .st-runs > label, .st-runs > div { align-self: stretch; }
+.st-plan .mp-btn, .st-plan .ss-btn { height: 32px; padding: 0 11px; border: 1px solid var(--sh-hair2); border-radius: 8px; background: var(--sh-raise); font: 560 13px/20px var(--sh-font); }
 .st-plan footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 28px; border-top: 1px solid var(--sh-hair2); }
 .st-error { width: 100%; color: var(--sh-need); }
 .st-hint { padding: 10px 12px; border-radius: 10px; background: var(--sh-raise); }
