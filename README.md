@@ -6,7 +6,7 @@ A local Windows tray app for AI coding agents. See what Claude Code, GitHub Copi
   <a href="docs/demo.mp4"><img src="docs/demo.gif" alt="Jharoka tour, sped up. Click to watch the full video." width="720"></a>
 </p>
 
-<p align="center"><em>A quick preview, sped up. <a href="docs/demo.mp4">Watch the full two-minute video</a> with calm music and captions. It uses made-up demo data.</em></p>
+<p align="center"><em>A quick preview, sped up. <a href="docs/demo.mp4">Watch the full 45-second video</a>. It uses made-up demo data.</em></p>
 
 ## What it does
 

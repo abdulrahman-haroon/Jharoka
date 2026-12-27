@@ -111,7 +111,8 @@ function session({ project, title, entrypoint = "claude-vscode", end, turns }) {
   return id;
 }
 
-session({
+const ids = {};
+ids.web = session({
   project: "harbor-web",
   title: "Hide the cancel button on non-refundable rates",
   end: now - 6 * MIN,
@@ -125,7 +126,7 @@ session({
     { say: "Done. Only refundable rates show the cancel button now, on the room list and on the booking page. Both new tests pass: a refundable rate can be cancelled, a non-refundable one cannot. I did not touch the payment flow." },
   ],
 });
-session({
+ids.budget = session({
   project: "budget-planner",
   title: "Add a dark mode toggle",
   end: now - 2 * 60 * MIN,
@@ -144,17 +145,44 @@ const OLD = [
   ["motion-kit", "Document the easing presets", 12 * DAY],
 ];
 for (const [project, title, ago] of OLD) {
-  session({ project, title, end: now - ago, turns: [{ you: title }, { say: "Working on it.", tools: [["Read", { file_path: "README.md" }]] }, { say: "Finished." }] });
+  ids[project] = session({ project, title, end: now - ago, turns: [{ you: title }, { say: "Working on it.", tools: [["Read", { file_path: "README.md" }]] }, { say: "Finished." }] });
 }
 // A little history so the usage charts have shape.
 for (let d = 20; d >= 1; d--) {
   const p = PROJECTS[int(0, PROJECTS.length - 1)];
   session({ project: p.name, title: `Housekeeping ${d}`, end: now - d * DAY - int(0, 8) * 60 * MIN, turns: [{ you: "Small cleanup" }, { say: "Cleaning up.", tools: [["Read", { file_path: "README.md" }]] }, { say: "Done." }] });
 }
+const reset = (ms) => Math.floor((now + ms) / 1000);
+function codex(project, prompt, reply, ago) {
+  const id = uuid();
+  const end = now - ago;
+  const at = (s) => ts(end - s * 1000);
+  const dir = join(root, "codex", "sessions", ...at(0).slice(0, 10).split("-"));
+  mkdirSync(dir, { recursive: true });
+  const usage = { input_tokens: 42_000, cached_input_tokens: 30_000, output_tokens: 1_900, total_tokens: 43_900 };
+  const lines = [
+    { timestamp: at(90), type: "session_meta", payload: { id, cwd: dirOf(project), originator: "codex_cli_rs" } },
+    { timestamp: at(89), type: "turn_context", payload: { cwd: dirOf(project), model: "gpt-5-codex" } },
+    { timestamp: at(88), type: "event_msg", payload: { type: "user_message", message: prompt } },
+    { timestamp: at(20), type: "event_msg", payload: { type: "agent_message", message: reply } },
+    { timestamp: at(10), type: "event_msg", payload: { type: "token_count", info: { total_token_usage: usage, last_token_usage: usage }, rate_limits: { primary: { used_percent: 18, window_minutes: 300, resets_at: reset(2.4 * 60 * MIN) }, secondary: { used_percent: 31, window_minutes: 10080, resets_at: reset(5 * DAY) } } } },
+    { timestamp: at(5), type: "event_msg", payload: { type: "task_complete" } },
+  ];
+  const file = join(dir, `rollout-${at(90).slice(0, 19).replaceAll(":", "-")}-${id}.jsonl`);
+  writeFileSync(file, lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
+  utimesSync(file, new Date(end), new Date(end));
+}
+codex("harbor-api", "Add request logging to the booking endpoints", "Logging added to both endpoints, without guest details.", 25 * MIN);
+codex("motion-kit", "Add a spring easing preset", "Added the preset and an example.", 50 * MIN);
 mkdirSync(join(root, "codex"), { recursive: true });
 mkdirSync(join(root, "copilot"), { recursive: true });
 mkdirSync(join(root, "data"), { recursive: true });
 const hook = { type: "command", command: 'powershell -NoProfile -ExecutionPolicy Bypass -File "C:/Demo/hooks/notify.ps1"' };
 const events = ["SessionStart", "UserPromptSubmit", "Notification", "PermissionRequest", "Stop", "SessionEnd"];
 writeFileSync(join(claude, "settings.json"), JSON.stringify({ hooks: Object.fromEntries(events.map((e) => [e, [{ hooks: [hook] }]])) }, null, 2));
+const save = (name, value) => writeFileSync(join(root, "data", name), JSON.stringify(value));
+save("project-roots.json", [join(root, "projects")]);
+save("settings.json", { approvals: { enabled: true } });
+save("claude-limits.json", { ts: ts(now), rate_limits: { five_hour: { used_percentage: 46, resets_at: reset(2.7 * 60 * MIN) }, seven_day: { used_percentage: 22, resets_at: reset(5 * DAY) } } });
+save("demo-ids.json", ids);
 console.log(`Demo workspace written to ${root}`);
