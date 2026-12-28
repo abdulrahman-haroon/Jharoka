@@ -64,4 +64,8 @@ jobs:
         run: cargo install cargo-audit --locked --force
 
       - name: Audit Rust dependencies
-        run: cargo audit --file src-tauri/Cargo.lock
+        run: |
+          $tree = cargo tree --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc --prefix none
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ($tree -match '^zbus ') { throw 'zbus is now in the Windows build: drop the RUSTSEC-2026-0724 exception' }
+          cargo audit --file src-tauri/Cargo.lock --ignore RUSTSEC-2026-0724
