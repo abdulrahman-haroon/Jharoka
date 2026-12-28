@@ -5,8 +5,9 @@ import type { ProjectInfo, Tone } from "../../features/projects";
 import { duration } from "../../format";
 import { ChevronIcon, FolderIcon, PlusIcon, RefreshIcon } from "../Icons";
 import { Mark } from "./Mark";
+import { AgentIcon, providerName } from "../Agents";
 
-type Chat = { key: string; title: string; tone: Tone; at: number; task?: string; session?: string; sid?: string | null };
+type Chat = { key: string; title: string; tone: Tone; at: number; agent: Session["provider"]; task?: string; session?: string; sid?: string | null };
 
 export type TreeProps = {
   projects: ProjectInfo[];
@@ -37,10 +38,10 @@ function chatsOf(project: string, tasks: AgentTask[], sessions: Session[], past:
     ...own.map((t): Chat => {
       const sid = t.session_id ?? t.resumed;
       const elsewhere = t.status === "idle" && sessions.some((s) => s.id === sid && running(s));
-      return { key: t.id, task: t.id, sid, title: t.items.find((i) => i.kind === "you")?.text ?? "New chat", tone: elsewhere ? "work" : TASK_TONE[t.status], at: Date.parse(t.started) };
+      return { key: t.id, task: t.id, sid, title: t.items.find((i) => i.kind === "you")?.text ?? "New chat", agent: t.agent, tone: elsewhere ? "work" : TASK_TONE[t.status], at: Date.parse(t.started) };
     }),
-    ...sessions.filter((s) => s.project === project && !taken.has(s.id)).map((s): Chat => ({ key: s.id, session: s.id, sid: s.id, title: s.title || "Untitled", tone: toneOf(s), at: Date.parse(s.last_active) })),
-    ...past.filter((s) => s.project === project && !taken.has(s.id) && !recent.has(s.id)).map((s): Chat => ({ key: s.id, session: s.id, sid: s.id, title: s.marks.name || s.title || s.last_prompt || "Untitled", tone: "idle", at: Date.parse(s.last_active) })),
+    ...sessions.filter((s) => s.project === project && !taken.has(s.id)).map((s): Chat => ({ key: s.id, session: s.id, sid: s.id, title: s.title || "Untitled", agent: s.provider, tone: toneOf(s), at: Date.parse(s.last_active) })),
+    ...past.filter((s) => s.project === project && !taken.has(s.id) && !recent.has(s.id)).map((s): Chat => ({ key: s.id, session: s.id, sid: s.id, title: s.marks.name || s.title || s.last_prompt || "Untitled", agent: s.provider, tone: "idle", at: Date.parse(s.last_active) })),
   ].sort((a, b) => b.at - a.at);
   return all.filter((c, i) => i < PER_PROJECT || isOn(c, active));
 }
@@ -90,8 +91,9 @@ export function ProjectTree({ projects, groups, tasks, sessions, active, onProje
             {chats.map((c) => (
               <li key={c.key}>
                 <button type="button" ref={isOn(c, active) ? reveal : undefined} aria-current={isOn(c, active) || undefined} className={`ide-row ide-row-chat ${isOn(c, active) ? "ide-row-on" : ""}`} onClick={() => onChat(p.name, { task: c.task, session: c.session })}>
-                  <Mark tone={c.tone} />
+                  <span className="ide-mark" role="img" aria-label={providerName(c.agent)} title={providerName(c.agent)}><AgentIcon provider={c.agent} size={13} /></span>
                   <span className="ide-row-name">{c.title}</span>
+                  {c.tone !== "idle" && <Mark tone={c.tone} />}
                   <span className="ide-row-time">{duration(Date.now() - c.at)}</span>
                 </button>
               </li>

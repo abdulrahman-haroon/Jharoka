@@ -29,8 +29,10 @@ export function GroupsCard() {
         <span className="muted">{projects.filter((p) => !p.hidden).length} shown{projects.some((p) => p.hidden) ? ` · ${projects.filter((p) => p.hidden).length} hidden` : ""}</span>
       </div>
       <p className="muted">Projects are sorted by the GitHub account in their git remote (the SSH profile name, such as personal or work, else the owner). Rename a group or move a project if the guess is wrong. Hiding a project removes it from Home, the chat list and the floating window; nothing is deleted.</p>
-      <p className="muted">Only projects you have chatted in or added are listed. To list every repository and solution inside a folder, pick that folder.</p>
-      <button type="button" className="btn" onClick={() => workspaceAddRoot().then((added) => { if (added) { load(); window.dispatchEvent(new Event("agentpulse-groups")); } }).catch((e) => setError(String(e)))}>Look for projects in a folder</button>
+      <div className="grp-find">
+        <p className="muted">Only projects you have chatted in or added are listed. To list every repository and solution inside a folder, choose that folder.</p>
+        <button type="button" className="ghost" onClick={() => workspaceAddRoot().then((added) => { if (added) { load(); window.dispatchEvent(new Event("agentpulse-groups")); } }).catch((e) => setError(String(e)))}>Choose folder…</button>
+      </div>
       {keys.map((k) => (
         <div key={k} className="grp-block">
           <div className="grp-head">
@@ -61,7 +63,7 @@ export function GroupsCard() {
       )}
       <div className="grp-new">
         <input className="text-input" value={fresh} onChange={(e) => setFresh(e.target.value)} placeholder="New group, such as Client work" maxLength={30} aria-label="New group name" onKeyDown={(e) => { if (e.key === "Enter") addGroup(); }} />
-        <button type="button" className="btn" disabled={!slug(fresh)} onClick={addGroup}>Add group</button>
+        <button type="button" className="ghost" disabled={!slug(fresh)} onClick={addGroup}>Add group</button>
       </div>
       {error && <p className="sh-error" role="alert">{error}</p>}
     </section>

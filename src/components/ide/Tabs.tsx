@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { CloseIcon, TackIcon } from "../Icons";
+import type { Provider } from "../../api";
 
-export type ChatTab = { project: string; task: string | null; session: string | null; title: string };
+export type ChatTab = { project: string; task: string | null; session: string | null; title: string; agent?: Provider };
 
 export const tabKey = (t: { project: string; task: string | null; session: string | null }) => t.task ?? t.session ?? `new:${t.project}`;
 
@@ -16,11 +17,13 @@ type Props = {
   onCloseMany: (ids: string[], keep: string) => void;
   onPin: (id: string) => void;
   onMove: (id: string, target: string) => void;
+  keepOne?: boolean;
+  children?: ReactNode;
 };
 
 type Menu = { id: string; x: number; y: number };
 
-export function Tabs({ items, pinned, active, onOpen, onClose, onCloseMany, onPin, onMove }: Props) {
+export function Tabs({ items, pinned, active, onOpen, onClose, onCloseMany, onPin, onMove, keepOne, children }: Props) {
   const [menu, setMenu] = useState<Menu | null>(null);
   const [dragging, setDragging] = useState("");
   const dragged = useRef(false);
@@ -87,11 +90,12 @@ export function Tabs({ items, pinned, active, onOpen, onClose, onCloseMany, onPi
               <button type="button" role="tab" aria-selected={active === t.id} title={t.title} onClick={() => onOpen(t.id)}>{t.icon}<span>{t.label}</span></button>
               {pin
                 ? <button type="button" className="ide-tab-close" aria-label={`Unpin ${t.label}`} title="Unpin" onClick={() => onPin(t.id)}><TackIcon size={11} /></button>
-                : <button type="button" className="ide-tab-close" aria-label={`Close ${t.label}`} onClick={() => onClose(t.id)}><CloseIcon size={11} /></button>}
+                : (!keepOne || items.length > 1) && <button type="button" className="ide-tab-close" aria-label={`Close ${t.label}`} onClick={() => onClose(t.id)}><CloseIcon size={11} /></button>}
             </div>
           );
         })}
       </div>
+      {children}
       {menu && (
         <div className="ide-tab-menu" role="menu" style={{ left: menu.x, top: menu.y }}>
           <button type="button" role="menuitem" autoFocus onClick={act(() => onPin(menu.id))}>{pinned.includes(menu.id) ? "Unpin" : "Pin"}</button>

@@ -41,12 +41,15 @@ mod remote;
 mod scan;
 mod settings;
 mod smart;
+mod snapshot;
 mod sound;
 mod speech;
 mod starter;
 mod stats;
 mod system;
+mod timeline;
 mod transcript;
+mod turns;
 mod tts;
 mod voice;
 mod workspace;
@@ -138,6 +141,7 @@ struct AppState {
     saved_dir: PathBuf,
     /// Bake-offs the user started (one task, several agents, one git worktree each).
     bakeoff_path: PathBuf,
+    turns: Arc<snapshot::Store>,
 }
 
 /// The user's own session names win over the agent's titles, everywhere titles are shown.
@@ -3193,6 +3197,10 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             dashboard,
             hook_status,
+            timeline::timeline,
+            timeline::timeline_patch,
+            timeline::timeline_since,
+            timeline::timeline_restore,
             connect_hooks,
             disconnect_hooks,
             get_autostart,
@@ -3412,7 +3420,9 @@ pub fn run() {
             let mutes_path = data.join("mutes.json");
             let groups_path = data.join("groups.json");
             let hidden_path = data.join("hidden-projects.json");
+            let turns = Arc::new(snapshot::Store::load(&data));
             app.manage(AppState {
+                turns: turns.clone(),
                 mutes: Mutex::new(mutes::load(&mutes_path)),
                 mutes_path,
                 groups_path,
@@ -3439,6 +3449,10 @@ pub fn run() {
                         if let Ok(mut store) = exited.lock() {
                             events::mark_exited(&mut store, session, Timestamp::now());
                         }
+                    }));
+                    let (handle, store) = (app.handle().clone(), turns.clone());
+                    tasks.set_on_turn(Arc::new(move |folder, session, begin| {
+                        timeline::note_turn(&handle, &store, &folder.to_string_lossy(), session, begin);
                     }));
                     tasks
                 },
@@ -3552,7 +3566,7 @@ pub fn run() {
                 .build(app)?;
 
             let events_file = data.join("events.jsonl");
-            events::spawn_watcher(app.handle().clone(), events_file, live, approvals, on_alert);
+            events::spawn_watcher(app.handle().clone(), events_file, live, approvals, on_alert, timeline::hook_listener(app.handle().clone(), turns));
             spawn_voice_worker(app.handle().clone(), voice_keys_rx);
             if let Err(e) = apply_voice_hotkey(app.handle()) {
                 eprintln!("[agentpulse] voice hotkey: {e}");

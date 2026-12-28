@@ -3,7 +3,7 @@ fn main() {
     // them if a capability file grants `allow-<command>`.
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(tauri_build::AppManifest::new().commands(&[
         "dashboard",
-        "hook_status",
+        "hook_status", "timeline", "timeline_patch", "timeline_since", "timeline_restore",
         "connect_hooks",
         "disconnect_hooks",
         "get_autostart",

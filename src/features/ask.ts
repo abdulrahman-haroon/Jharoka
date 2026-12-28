@@ -12,6 +12,7 @@ export type Ask = {
   /** The whole tool input, when `detail` is only its main part. */
   full: string;
   destructive: boolean;
+  outside: boolean;
   questions: Question[];
   expires: number | null;
   more: number;
@@ -39,6 +40,7 @@ export function askOf(source: Source): Ask | null {
       detail: a.summary || a.detail,
       full: a.summary ? a.detail : "",
       destructive: false,
+      outside: false,
       questions,
       expires: Date.parse(a.expires_at),
       more: 0,
@@ -55,6 +57,7 @@ export function askOf(source: Source): Ask | null {
     detail: r.detail,
     full: "",
     destructive: r.destructive,
+    outside: r.outside,
     questions: r.kind === "question" ? r.questions : [],
     expires: null,
     more: pending.length - 1,

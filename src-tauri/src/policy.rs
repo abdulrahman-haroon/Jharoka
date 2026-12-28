@@ -127,6 +127,10 @@ pub fn blocks_allow_all(command: &str, root: &Path) -> bool {
     forced_push || segments(command).iter().any(|w| deleting(w)) && leaves_project(command, root)
 }
 
+pub fn deletes_outside(command: &str, root: &Path) -> bool {
+    segments(command).iter().any(|w| deleting(w)) && leaves_project(command, root)
+}
+
 fn arguments(command: &str) -> Vec<Vec<String>> {
     let (mut out, mut words, mut word, mut quote) = (Vec::new(), Vec::new(), String::new(), None::<char>);
     for c in without_heredocs(command).chars().chain(['\n']) {

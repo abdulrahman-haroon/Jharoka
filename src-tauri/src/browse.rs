@@ -1,6 +1,4 @@
 use crate::images;
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
 use serde::Serialize;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};

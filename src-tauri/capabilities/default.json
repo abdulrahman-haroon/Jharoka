@@ -10,7 +10,7 @@
     "core:window:allow-internal-toggle-maximize",
     "core:window:allow-close",
     "core:window:allow-start-dragging",
-    "allow-hook-status",
+    "allow-hook-status", "allow-timeline", "allow-timeline-patch", "allow-timeline-since", "allow-timeline-restore",
     "allow-connect-hooks",
     "allow-disconnect-hooks",
     "allow-get-autostart",

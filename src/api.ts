@@ -293,7 +293,7 @@ export type TtsStatus = { supported: boolean; engine: boolean; voices: { id: str
 export const ttsStatus = () => invoke<TtsStatus>("tts_status");
 export const ttsInstall = (voice: string) => invoke("tts_install", { voice });
 export const ttsRemove = () => invoke("tts_remove");
-export type Settings = { github: GithubSettings; alerts: AlertSettings; push: PushSettings; approvals: ApprovalSettings; sound: SoundSettings; limits: LimitSettings; history: HistorySettings; voice: VoiceSettings; speak: SpeakSettings; packs: PackSettings; remote_control: boolean };
+export type Settings = { github: GithubSettings; alerts: AlertSettings; push: PushSettings; approvals: ApprovalSettings; sound: SoundSettings; limits: LimitSettings; history: HistorySettings; voice: VoiceSettings; speak: SpeakSettings; packs: PackSettings; remote_control: boolean; undo_snapshots: boolean };
 export type PackSettings = { auto: boolean; no_comments: boolean; save_tokens: boolean };
 export type PacksView = { preamble_tokens: number; checks: { id: string; command: string; approved: boolean }[]; installed: InstalledPack[] };
 export type InstalledPack = { id: string; name: string; description: string; version: string; enabled: boolean; active: string; previous: string[] };
@@ -325,6 +325,15 @@ export const packsView = (project: string) => invoke<PacksView>("packs_view", { 
 export const packsChecks = (project: string, ids: string[]) => invoke<void>("packs_checks", { project, ids });
 export const decidePermission = (requestId: string, allow: boolean, reason: string, answers?: Record<string, string>) =>
   invoke("decide_permission", { requestId, allow, reason, answers });
+export type FileChange = { path: string; status: string; add: number; del: number };
+export type TurnRow = { id: string; session: string; provider: Provider; project: string; title: string; prompt: string; at: number; model: string; tokens: number; cost: number | null; credits: number | null; check: { label: string; passed: boolean | null; stale: boolean } | null; snapshot: number | null; files: FileChange[]; overlap: boolean; restore: boolean };
+export type TimelineJump = { provider: Provider; model: string; version: string; previous: string; ratio: number; tokens: number; previous_tokens: number; turns: number; previous_turns: number; chats: { session: string; title: string; project: string; tokens: number }[] };
+export type TimelinePage = { rows: TurnRow[]; total: number; projects: string[]; jump: TimelineJump | null };
+export type TimelineFilter = { query: string; project: string; provider: Provider | null; changed: boolean; limit: number };
+export const timeline = (filter: TimelineFilter) => invoke<TimelinePage>("timeline", { filter });
+export const timelinePatch = (at: number, path: string) => invoke<string>("timeline_patch", { at, path });
+export const timelineSince = (at: number) => invoke<string[]>("timeline_since", { at });
+export const timelineRestore = (at: number, paths: string[]) => invoke<number>("timeline_restore", { at, paths });
 export const getSettings = () => invoke<Settings>("get_settings");
 export const saveSettings = (settings: Settings) => invoke<Settings>("save_settings", { settings });
 export const testPush = (push: PushSettings) => invoke("test_push", { push });
@@ -388,7 +397,7 @@ export type TaskStatus = "working" | "waiting" | "idle" | "error" | "stopped";
 export type TaskItem = { kind: "you" | "agent" | "tool" | "note"; text: string };
 export type QuestionOption = { label: string; description: string };
 export type Question = { question: string; header: string; multi_select: boolean; options: QuestionOption[] };
-export type TaskRequest = { request_id: string; tool: string; summary: string; detail: string; destructive: boolean; voice_ok: boolean; kind: "permission" | "question"; questions: Question[] };
+export type TaskRequest = { request_id: string; tool: string; summary: string; detail: string; destructive: boolean; outside: boolean; voice_ok: boolean; kind: "permission" | "question"; questions: Question[] };
 export type Todo = { content: string; status: "pending" | "in_progress" | "completed"; active_form: string };
 export type TaskWorktree = { repo: string; branch: string; path: string; base: string; base_branch: string };
 export type AgentTask = {
@@ -420,6 +429,7 @@ export type AgentTask = {
   details: TaskDetails;
   context_tokens: number;
   context_pct: number | null;
+  cache_until: number;
 };
 export type TaskDetails = {
   version: string;

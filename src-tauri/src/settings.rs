@@ -296,6 +296,7 @@ pub struct Settings {
     pub speak: SpeakSettings,
     pub packs: PackSettings,
     pub remote_control: bool,
+    pub undo_snapshots: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

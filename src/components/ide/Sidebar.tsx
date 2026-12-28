@@ -4,8 +4,7 @@ import { PinIcon, SidebarIcon } from "../Icons";
 type Props = {
   collapsed: boolean;
   onToggle: () => void;
-  width: number;
-  onResize: (width: number) => void;
+  onFold: (folded: boolean) => void;
   pages: readonly NavPage[];
   current: string;
   badges: Record<string, number | "dot" | undefined>;
@@ -15,11 +14,12 @@ type Props = {
 };
 
 const FOOT = ["updates", "setup"];
+const FOLD_AT = 140;
 
-export function Sidebar({ collapsed, onToggle, width, onResize, pages, current, badges, version, onPage, onWidget }: Props) {
+export function Sidebar({ collapsed, onToggle, onFold, pages, current, badges, version, onPage, onWidget }: Props) {
   const drag = (e: React.PointerEvent) => {
     e.preventDefault();
-    const move = (ev: PointerEvent) => onResize(ev.clientX);
+    const move = (ev: PointerEvent) => onFold(ev.clientX < FOLD_AT);
     const stop = () => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", stop);
@@ -30,7 +30,7 @@ export function Sidebar({ collapsed, onToggle, width, onResize, pages, current, 
   const nudge = (e: React.KeyboardEvent) => {
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
     e.preventDefault();
-    onResize(collapsed ? (e.key === "ArrowRight" ? width : 0) : width + (e.key === "ArrowRight" ? 24 : -24));
+    onFold(e.key === "ArrowLeft");
   };
   const badge = (id: string) => {
     const b = badges[id];
@@ -65,7 +65,7 @@ export function Sidebar({ collapsed, onToggle, width, onResize, pages, current, 
           <kbd className="ide-nav-label">Ctrl B</kbd>
         </button>
       </div>
-      <div className="ide-resize" role="separator" aria-orientation="vertical" aria-label="Resize the sidebar" aria-valuenow={collapsed ? 48 : width} tabIndex={0} onPointerDown={drag} onKeyDown={nudge} />
+      <div className="ide-resize" role="separator" aria-orientation="vertical" aria-label="Resize the sidebar" aria-valuenow={collapsed ? 48 : 180} tabIndex={0} onPointerDown={drag} onKeyDown={nudge} />
     </aside>
   );
 }

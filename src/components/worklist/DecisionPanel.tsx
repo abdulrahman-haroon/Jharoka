@@ -83,7 +83,7 @@ function AskView({ ask, agent, busy, run, openChat, children }: { ask: Ask; agen
               {ask.full && <details className="wl-full"><summary>Full request</summary><pre className="wl-code">{ask.full}</pre></details>}
             </>
           )}
-        {ask.destructive && <p className="wl-danger"><AlertIcon size={14} />Can delete or overwrite files</p>}
+        {ask.destructive && <p className="wl-danger"><AlertIcon size={14} />{ask.outside ? "Deletes outside this project folder" : "Can delete or overwrite files"}</p>}
         {ask.more > 0 && <p className="wl-dim">{ask.more} more request{ask.more === 1 ? "" : "s"} after this one.</p>}
         {children}
       </div>

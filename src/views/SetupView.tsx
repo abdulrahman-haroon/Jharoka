@@ -31,10 +31,11 @@ const WHAT: Record<string, string> = {
   StatusLine: "plan limits (5-hour, weekly); your own status line still shows",
 };
 
-type Tab = "general" | "voice" | "agents" | "notifications" | "approvals" | "limits" | "privacy" | "groups";
+type Tab = "general" | "voice" | "agents" | "notifications" | "approvals" | "limits" | "privacy" | "groups" | "shortcuts";
 const TABS: [Tab, string, string][] = [
   ["agents", "Agents and hooks", "Connect your coding agents"],
   ["general", "General", "Appearance and startup"],
+  ["shortcuts", "Keyboard shortcuts", "Every key in one place"],
   ["voice", "Voice", "Talk to Jharoka and hear replies"],
   ["groups", "Projects", "Groups and hidden projects"],
   ["notifications", "Notifications", "Sound, alerts and your phone"],
@@ -218,7 +219,7 @@ export function SetupView({ onGuide, initialTab = "agents", status, setStatus, r
         </section>
       )}
       {tab === "general" && <AppearanceCard />}
-      {tab === "general" && <ShortcutsCard />}
+      {tab === "shortcuts" && <ShortcutsCard />}
       {settings && tab === "voice" && <VoiceCard voice={settings.voice} save={(voice) => savePart({ voice })} />}
       {settings && tab === "voice" && <SpeakCard speak={settings.speak} save={(speak) => savePart({ speak })} />}
 

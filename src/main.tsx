@@ -6,6 +6,7 @@ import "./styles.css";
 import "./shell.css";
 import "./worklist.css";
 import "./ide.css";
+import "./timeline.css";
 import { watchTheme } from "./theme";
 
 watchTheme();

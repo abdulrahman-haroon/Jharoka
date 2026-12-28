@@ -17,11 +17,16 @@
 //! logged credits feed the plan-usage estimate (`limits.rs`).
 
 use crate::logs::{self, FileData, Provider, Request, SubAgent};
+use crate::turns;
 use jiff::Timestamp;
 use serde_json::Value;
 
 /// Events we read. Everything else (other tool calls, hooks, base64 assets, model snapshots; most of
 /// the ~1 GB a heavy user has) is skipped before JSON parsing.
+const SHELL_TOOLS: [&str; 3] = ["powershell", "bash", "shell"];
+const EDIT_TOOLS: [&str; 4] = ["edit", "create", "str_replace_editor", "apply_patch"];
+const WORK_TOOLS: &[&str] = &["powershell", "bash", "shell", "edit", "create", "str_replace_editor", "apply_patch"];
+
 const HANDLED: &[&str] = &[
     "session.start",
     "session.resume",
@@ -147,8 +152,8 @@ pub fn ingest(d: &mut FileData, line: &str, session: &str) {
     if let Some(kind) = line.strip_prefix("{\"type\":\"").and_then(|r| r.split('"').next()) {
         // Tool events are many and large: parse only a question and its answer.
         let wanted = match kind {
-            "tool.execution_start" => QUESTION_TOOLS.iter().any(|t| line.contains(&format!("\"{t}\""))),
-            "tool.execution_complete" => d.question.as_deref().is_some_and(|id| line.contains(id)),
+            "tool.execution_start" => QUESTION_TOOLS.iter().chain(WORK_TOOLS).any(|t| line.contains(&format!("\"{t}\""))),
+            "tool.execution_complete" => d.question.as_deref().is_some_and(|id| line.contains(id)) || d.checking.keys().any(|id| line.contains(id.as_str())),
             _ => HANDLED.contains(&kind),
         };
         if !wanted {
@@ -181,6 +186,9 @@ pub fn ingest(d: &mut FileData, line: &str, session: &str) {
 
     match kind {
         "session.start" | "session.resume" => {
+            if let Some(v) = p["copilotVersion"].as_str() {
+                d.version = v.chars().take(40).collect();
+            }
             if let Some(cwd) = text(&p["context"], &["cwd"]).or_else(|| text(p, &["cwd", "workingDirectory"])) {
                 m.cwd = cwd.to_string();
             }
@@ -192,8 +200,14 @@ pub fn ingest(d: &mut FileData, line: &str, session: &str) {
             let t = logs::one_line(&prompt(p), logs::MAX_PROMPT_CHARS);
             if !t.is_empty() {
                 d.titles.entry(session.to_string()).or_insert_with(|| logs::title_from(&t));
-                m.last_prompt = t;
-                d.prompts.entry(session.to_string()).or_default().extend(ts);
+                m.last_prompt = t.clone();
+                m.last_stop = None;
+                m.ended = false;
+                d.question = None;
+                if let Some(at) = ts {
+                    d.start_turn(session, at, &t, "");
+                }
+                return;
             }
             m.last_stop = None;
             m.ended = false;
@@ -204,10 +218,20 @@ pub fn ingest(d: &mut FileData, line: &str, session: &str) {
                 if QUESTION_TOOLS.contains(&name) {
                     d.question = Some(id.to_string());
                     m.last_stop = Some("needs_input".into());
+                } else if SHELL_TOOLS.contains(&name) {
+                    if let Some((label, masked)) = p["arguments"]["command"].as_str().and_then(turns::check_command) {
+                        d.checking.insert(id.to_string(), (session.to_string(), label, masked));
+                    }
+                } else if EDIT_TOOLS.contains(&name) {
+                    d.edited(session);
                 }
             }
         }
         "tool.execution_complete" => {
+            if let Some((session, label, masked)) = text(p, &["toolCallId"]).and_then(|id| d.checking.remove(id)) {
+                d.finish_check(&session, label, turns::outcome(p["success"] == false, masked));
+            }
+            let m = d.meta.entry(session.to_string()).or_default();
             if d.question.is_some() && d.question.as_deref() == text(p, &["toolCallId"]) {
                 d.question = None;
                 m.last_stop = None;

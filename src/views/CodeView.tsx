@@ -5,8 +5,11 @@ import { EditorMark } from "../components/EditorMark";
 import { CodePane, type Cursor } from "../components/code/CodePane";
 import { Changes, FileMark, History, Search, Tree, type Target, type View } from "../components/code/SidePanel";
 import { GitBar } from "../components/GitBar";
-import { ChevronIcon, CloseIcon, ClockIcon, FolderIcon, PrIcon, RefreshIcon, SearchIcon } from "../components/Icons";
+import { ChevronIcon, CloseIcon, ClockIcon, FolderIcon, PlusIcon, PrIcon, RefreshIcon, SearchIcon } from "../components/Icons";
 import { SearchSelect } from "../components/SearchSelect";
+import { Tabs } from "../components/ide/Tabs";
+import { arrange, moveTo } from "../features/tabOrder";
+import type { ProjectInfo } from "../features/projects";
 import { ProjectMark } from "../components/ProjectMark";
 import { Markdown } from "../features/Markdown";
 import { CODE_EVENT, takeCode } from "../features/code";
@@ -121,7 +124,17 @@ function OpenIn({ project, onError }: { project: string; onError: (message: stri
   );
 }
 
-export function CodeView({ projects, fallback }: { projects: string[]; fallback: string }) {
+const names = (json: string): string[] => {
+  try {
+    const list = JSON.parse(json);
+    return Array.isArray(list) ? list.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+};
+
+export function CodeView({ infos, fallback, chat }: { infos: ProjectInfo[]; fallback: string; chat: (project: string) => React.ReactNode }) {
+  const projects = infos.map((p) => p.name);
   const [stored, setStored] = useStored("agentpulse.codeProject", "");
   const [first] = useState(takeCode);
   const [asked, setAsked] = useState(first?.project ?? "");
@@ -165,6 +178,21 @@ export function CodeView({ projects, fallback }: { projects: string[]; fallback:
   const recent = useRef<string[]>([]);
 
   useEffect(() => { if (project && project !== stored) setStored(project); }, [project, stored, setStored]);
+
+  const [openList, setOpenList] = useStored("agentpulse.codeOpen", "[]");
+  const [pinList, setPinList] = useStored("agentpulse.codePins", "[]");
+  const [chatOpen, setChatOpen] = useStored("agentpulse.codeChat", window.innerWidth >= 1200 ? "1" : "");
+  const [chatWidth, chatHandle] = useResize("agentpulse.codeChatWidth", 400, 320, 640, "right");
+  const pins = names(pinList);
+  const kin = names(openList).filter((p) => projects.length === 0 || projects.includes(p));
+  const opened = arrange(project && !kin.includes(project) ? [...kin, project] : kin, names(openList), pins);
+  useEffect(() => { if (projects.length && opened.join("\n") !== names(openList).join("\n")) setOpenList(JSON.stringify(opened)); });
+  const show = (name: string) => { setAsked(name); setStored(name); };
+  const drop = (gone: string[], next: string) => {
+    const left = opened.filter((p) => !gone.includes(p));
+    setOpenList(JSON.stringify(left));
+    if (gone.includes(project)) show(left.includes(next) ? next : left[0]);
+  };
 
   if (owner !== project) {
     setOwner(project);
@@ -266,7 +294,25 @@ export function CodeView({ projects, fallback }: { projects: string[]; fallback:
   if (!project) return <div className="code-page"><p className="code-empty">No projects yet. Add one from Home.</p></div>;
 
   return (
-    <div className="code-page" style={{ gridTemplateColumns: `44px ${width}px 4px minmax(0, 1fr)` }}>
+    <div className="code-wrap">
+    <Tabs
+      items={opened.map((name) => {
+        const tone = infos.find((p) => p.name === name)?.tone ?? "idle";
+        return { id: name, label: name, title: name, icon: <><ProjectMark project={name} />{(tone === "need" || tone === "work") && <span className={`sh-dot sh-${tone}`} role="img" aria-label={tone === "need" ? "needs you" : "working"} />}</> };
+      })}
+      pinned={pins}
+      active={project}
+      keepOne
+      onOpen={show}
+      onClose={(id) => { setPinList(JSON.stringify(pins.filter((p) => p !== id))); drop([id], opened[opened.indexOf(id) + 1] ?? opened[opened.indexOf(id) - 1]); }}
+      onCloseMany={drop}
+      onPin={(id) => setPinList(JSON.stringify(pins.includes(id) ? pins.filter((p) => p !== id) : [...pins, id]))}
+      onMove={(id, target) => setOpenList(JSON.stringify(moveTo(opened, id, target)))}
+    >
+      <SearchSelect label="Open another project" className="ide-tool code-tool code-open" value="" icon={<PlusIcon size={15} />} onChange={show} options={projects.filter((p) => !opened.includes(p)).map((p) => ({ value: p, label: p, icon: <ProjectMark project={p} /> }))} />
+      <button type="button" className="ide-tool code-tool code-chat-toggle" aria-pressed={chatOpen === "1"} aria-label={chatOpen === "1" ? "Hide chat" : "Show chat"} title={chatOpen === "1" ? "Hide chat" : "Show chat"} onClick={() => setChatOpen(chatOpen === "1" ? "" : "1")}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5" /><path d="M15 4v16" />{chatOpen === "1" && <path d="M15 4h3.5a2.5 2.5 0 0 1 2.5 2.5v11a2.5 2.5 0 0 1-2.5 2.5H15z" fill="currentColor" />}</svg></button>
+    </Tabs>
+    <div className="code-page" style={{ gridTemplateColumns: `44px ${width}px 4px minmax(0, 1fr)${chatOpen === "1" ? ` 4px ${chatWidth}px` : ""}` }}>
       <nav className="code-activity" aria-label="Code views">
         {VIEWS.map((v) => (
           <button key={v.id} type="button" className={view === v.id ? "code-activity-on" : ""} aria-pressed={view === v.id} title={v.label} aria-label={v.label} onClick={() => setView(v.id)}>
@@ -276,12 +322,10 @@ export function CodeView({ projects, fallback }: { projects: string[]; fallback:
         ))}
       </nav>
       <aside className="code-side" onContextMenu={pathMenu}>
-        <header>
-          <SearchSelect label="Project" className="code-project" value={project} onChange={(p) => { setAsked(p); setStored(p); }} options={(projects.includes(project) ? projects : [project, ...projects]).map((p) => ({ value: p, label: p, icon: <ProjectMark project={p} /> }))} />
-          <button type="button" className="sh-icon-btn" title="Refresh" aria-label="Refresh" onClick={() => setStamp((n) => n + 1)}><RefreshIcon size={14} /></button>
-        </header>
         <div className="code-side-head">
           <span>{VIEWS.find((v) => v.id === view)!.label}</span>
+          <span className="sh-grow" />
+          <button type="button" className="sh-icon-btn" title="Refresh" aria-label="Refresh" onClick={() => setStamp((n) => n + 1)}><RefreshIcon size={14} /></button>
           {(view === "changes" || view === "history") && (
             <span className="code-seg">
               <button type="button" aria-pressed={tree === "1"} onClick={() => setTree("1")}>Tree</button>
@@ -376,7 +420,12 @@ export function CodeView({ projects, fallback }: { projects: string[]; fallback:
           <OpenIn project={project} onError={setNote} />
         </footer>
       </section>
+      {chatOpen === "1" && <>
+        <div className="code-grip" {...chatHandle} aria-label="Resize the chat" />
+        <div className="code-chat">{chat(project)}</div>
+      </>}
       {quick && <QuickOpen project={project} recent={recent.current} onClose={() => setQuick(false)} onPick={(path) => { setQuick(false); open({ path }, true); }} />}
+    </div>
     </div>
   );
 }

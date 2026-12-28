@@ -4,6 +4,7 @@ use crate::packs;
 use crate::actions;
 use crate::images::Image;
 use crate::policy::{self, Verdict};
+use jiff::Timestamp;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -93,6 +94,7 @@ pub struct Pending {
     pub summary: String,
     pub detail: String,
     pub destructive: bool,
+    pub outside: bool,
     pub voice_ok: bool,
     pub kind: &'static str,
     pub questions: Vec<Question>,
@@ -134,6 +136,9 @@ pub struct Task {
     pub details: Details,
     pub context_tokens: u64,
     pub context_pct: Option<u8>,
+    pub cache_until: i64,
+    #[serde(skip)]
+    cache_ttl: i64,
     #[serde(skip)]
     root: PathBuf,
     #[serde(skip)]
@@ -262,7 +267,7 @@ fn parse_questions(input: &Value) -> Vec<Question> {
 fn question_for(request_id: &str, input: &Value) -> Pending {
     let questions = parse_questions(input);
     let detail = questions.first().map(|q| q.question.clone()).unwrap_or_default();
-    Pending { request_id: request_id.to_string(), tool: "AskUserQuestion".into(), summary: "Claude has a question".into(), detail, destructive: false, voice_ok: false, kind: "question", questions, input: input.clone() }
+    Pending { request_id: request_id.to_string(), tool: "AskUserQuestion".into(), summary: "Claude has a question".into(), detail, destructive: false, outside: false, voice_ok: false, kind: "question", questions, input: input.clone() }
 }
 
 fn stops_allow_all(p: &Pending, root: &Path) -> bool {
@@ -281,6 +286,7 @@ fn pending_for(request_id: &str, tool: &str, input: &Value) -> Pending {
         summary,
         detail: cap(&detail, MAX_DETAIL_CHARS),
         destructive: command.is_some_and(policy::looks_destructive),
+        outside: false,
         voice_ok: command.is_some_and(policy::safe_for_voice),
         kind: "permission",
         questions: Vec::new(),
@@ -308,6 +314,8 @@ impl Task {
             details: Details::default(),
             context_tokens: 0,
             context_pct: None,
+            cache_until: 0,
+            cache_ttl: 0,
             root,
             shown_root: folder.to_path_buf(),
             seen: HashSet::new(),
@@ -483,6 +491,16 @@ impl Task {
             self.compacted = false;
             self.context_tokens = used;
         }
+        let wrote = |k: &str| usage["cache_creation"][k].as_u64().is_some_and(|n| n > 0);
+        if wrote("ephemeral_1h_input_tokens") {
+            self.cache_ttl = 3600;
+        } else if wrote("ephemeral_5m_input_tokens") {
+            self.cache_ttl = 300;
+        }
+        let cached = ["cache_read_input_tokens", "cache_creation_input_tokens"].iter().any(|k| usage[*k].as_u64().is_some_and(|n| n > 0));
+        if cached && self.cache_ttl > 0 {
+            self.cache_until = Timestamp::now().as_millisecond() + self.cache_ttl * 1000;
+        }
     }
 
     pub fn set_model_line(&mut self, model: &str) -> Result<String, String> {
@@ -561,7 +579,8 @@ impl Task {
                 out.asked = Some(pending);
             }
             Verdict::Ask => {
-                let pending = pending_for(request_id, tool, input);
+                let mut pending = pending_for(request_id, tool, input);
+                pending.outside = pending.destructive && input["command"].as_str().is_some_and(|c| policy::deletes_outside(c, &self.root));
                 if self.allow_all && !stops_allow_all(&pending, &self.root) {
                     self.note_change(tool, input);
                     out.replies.push(allow_line(request_id, input));
@@ -681,6 +700,10 @@ impl Task {
     }
 }
 
+fn is_result(line: &str) -> bool {
+    line.contains("\"result\"") && serde_json::from_str::<Value>(line).is_ok_and(|v| v["type"] == "result")
+}
+
 fn succeeded(line: &str) -> bool {
     serde_json::from_str::<Value>(line).is_ok_and(|v| v["type"] == "result" && v["subtype"] == "success")
 }
@@ -704,7 +727,10 @@ struct Inner {
     next: u64,
     entries: HashMap<String, Entry>,
     on_exit: Option<OnExit>,
+    on_turn: Option<OnTurn>,
 }
+
+pub type OnTurn = Arc<dyn Fn(&Path, &str, bool) + Send + Sync>;
 
 pub type OnExit = Arc<dyn Fn(&str) + Send + Sync>;
 pub type OnAsk = Arc<dyn Fn(&str, &Pending) + Send + Sync>;
@@ -833,6 +859,7 @@ impl Tasks {
 
     fn run(&self, id: String, task: Task, mut child: Child, writer: Writer, lines: impl Iterator<Item = String> + Send + 'static, stderr: impl Read + Send + 'static, first: &str, on_ask: OnAsk) -> Result<String, String> {
         let pid = child.id();
+        self.turn(&task.shown_root, task.resumed.as_deref().unwrap_or_default(), true);
         if let Err(e) = write_line(&writer, first) {
             let _ = child.kill();
             return Err(e);
@@ -861,14 +888,18 @@ impl Tasks {
                 if succeeded(&line) {
                     tasks.remember(&id);
                 }
-                if succeeded(&line) && let Some(retry) = tasks.gate(&id) {
-                    let _ = write_line(&stdin, &retry);
+                let retry = if succeeded(&line) { tasks.gate(&id) } else { None };
+                if let Some(retry) = &retry {
+                    let _ = write_line(&stdin, retry);
+                } else if is_result(&line) {
+                    tasks.mark_turn(&id, false);
                 }
                 if let Some(next) = tasks.take_queued(&id) {
                     let _ = tasks.send(&id, &next.body, &next.images);
                 }
             }
             let _ = child.wait();
+            tasks.mark_turn(&id, false);
             let stderr = errors.join().unwrap_or_default();
             let _ = tasks.with(&id, |e| e.task.finish(&stderr));
             let session = tasks.with(&id, |e| e.task.session_id.clone()).ok().flatten();
@@ -877,6 +908,25 @@ impl Tasks {
                 hook(&session);
             }
         });
+    }
+
+    pub fn set_on_turn(&self, hook: OnTurn) {
+        if let Ok(mut inner) = self.0.lock() {
+            inner.on_turn = Some(hook);
+        }
+    }
+
+    fn turn(&self, folder: &Path, session: &str, begin: bool) {
+        let hook = self.0.lock().ok().and_then(|i| i.on_turn.clone());
+        if let Some(hook) = hook {
+            hook(folder, session, begin);
+        }
+    }
+
+    fn mark_turn(&self, id: &str, begin: bool) {
+        if let Ok((folder, session)) = self.with(id, |e| (e.task.shown_root.clone(), e.task.session_id.clone().or_else(|| e.task.resumed.clone()).unwrap_or_default())) {
+            self.turn(&folder, &session, begin);
+        }
     }
 
     pub fn set_on_exit(&self, hook: OnExit) {
@@ -977,6 +1027,7 @@ impl Tasks {
             }
             Ok((e.task.add_user(message, images), e.stdin.clone()))
         })??;
+        self.mark_turn(id, true);
         write_line(&stdin, &line)
     }
 

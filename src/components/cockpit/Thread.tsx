@@ -126,7 +126,7 @@ export function Approval({ taskId, agent, allowAll, r, onDone, onError }: { task
         <span className="sh-dot sh-need" aria-hidden="true" />
         <b>{r.summary}</b>
         <span className="sh-s sh-t3">· {r.tool}</span>
-        {r.destructive && <span className="ck-danger sh-s">Can delete or overwrite files</span>}
+        {r.destructive && <span className="ck-danger sh-s">{r.outside ? "Deletes outside this project folder" : "Can delete or overwrite files"}</span>}
       </header>
       <pre className="ck-card-pre">{shell && <span className="sh-t3">$ </span>}{r.detail}</pre>
       <div className="ck-card-act">

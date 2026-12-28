@@ -117,7 +117,7 @@ function NeedTask({ t, onOpen, onError, onDone }: { t: AgentTask; onOpen: () => 
               </>
             ) : (
               <>
-                <div className="sh-s sh-t2">{providerName(t.agent)} wants to {lower(r.summary)}{r.destructive && <span className="orbit-danger"> · can delete files</span>}</div>
+                <div className="sh-s sh-t2">{providerName(t.agent)} wants to {lower(r.summary)}{r.destructive && <span className="orbit-danger"> · {r.outside ? "deletes outside the project" : "can delete files"}</span>}</div>
                 <pre className="orbit-cmd sh-mono">{r.detail.split("\n").slice(0, 4).join("\n")}</pre>
                 <div className="orbit-actions">
                   <button type="button" className="sh-btn sh-pri" disabled={busy} onClick={() => decide(true)}>Allow once</button>

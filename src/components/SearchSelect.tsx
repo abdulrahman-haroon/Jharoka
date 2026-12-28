@@ -4,7 +4,7 @@ import { ChevronIcon, CheckIcon, SearchIcon } from "./Icons";
 
 export type Option = { value: string; label: string; group?: string; icon?: ReactNode };
 
-type Props = { value: string; options: Option[]; onChange: (value: string) => void; label: string; className?: string; id?: string; placeholder?: string };
+type Props = { value: string; options: Option[]; onChange: (value: string) => void; label: string; className?: string; id?: string; placeholder?: string; icon?: ReactNode };
 
 export const repoOptions = (repos: string[]): Option[] =>
   repos
@@ -14,7 +14,7 @@ export const repoOptions = (repos: string[]): Option[] =>
 const SEARCH_FROM = 7;
 const HEIGHT = 320;
 
-export function SearchSelect({ value, options, onChange, label, className = "select", id, placeholder = "Choose…" }: Props) {
+export function SearchSelect({ value, options, onChange, label, className = "select", id, placeholder = "Choose…", icon }: Props) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
@@ -87,10 +87,12 @@ export function SearchSelect({ value, options, onChange, label, className = "sel
 
   return (
     <>
-      <button ref={button} id={id} type="button" className={`ss-btn ${className}`} aria-haspopup="listbox" aria-expanded={open} aria-label={`${label}: ${current?.label ?? placeholder}`} onClick={() => (open ? close() : show())} onKeyDown={(e) => { if (!open && (e.key === "ArrowDown" || e.key === "ArrowUp")) { e.preventDefault(); show(); } }}>
-        {current?.icon}
-        <span className="ss-value">{current?.label ?? placeholder}</span>
-        <ChevronIcon size={12} />
+      <button ref={button} id={id} type="button" className={`ss-btn ${className}`} aria-haspopup="listbox" aria-expanded={open} aria-label={icon ? label : `${label}: ${current?.label ?? placeholder}`} title={icon ? label : undefined} onClick={() => (open ? close() : show())} onKeyDown={(e) => { if (!open && (e.key === "ArrowDown" || e.key === "ArrowUp")) { e.preventDefault(); show(); } }}>
+        {icon ?? <>
+          {current?.icon}
+          <span className="ss-value">{current?.label ?? placeholder}</span>
+          <ChevronIcon size={12} />
+        </>}
       </button>
       {open && createPortal(
         <div ref={pop} className="ss-pop" style={place} onKeyDown={onKey}>

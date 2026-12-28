@@ -5,6 +5,7 @@
 //! The formats are undocumented, so every field is optional and bad lines are skipped.
 
 use crate::pricing::{self, Tokens};
+use crate::turns::{self, Check, Turn};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -121,6 +122,7 @@ pub struct PlanLimit {
 
 pub const MAX_PROMPT_CHARS: usize = 300;
 const MAX_TITLE_CHARS: usize = 80;
+const MAX_TURN_CHARS: usize = 160;
 
 /// One line, whitespace collapsed (control chars go with it), capped: a preview, not a transcript.
 pub fn one_line(s: &str, max: usize) -> String {
@@ -184,8 +186,9 @@ pub struct FileData {
     pub titles: HashMap<String, String>,
     pub meta: HashMap<String, SessionMeta>,
     pub agents: HashMap<String, SubAgent>,
-    /// When the user sent a message, per session.
-    pub prompts: HashMap<String, Vec<Timestamp>>,
+    pub turns: HashMap<String, Vec<Turn>>,
+    pub(crate) version: String,
+    pub(crate) checking: HashMap<String, (String, String, bool)>,
     /// Newest plan limits seen in this file, with when they were reported.
     pub limits: Option<(Timestamp, Vec<PlanLimit>)>,
     by_key: HashMap<String, usize>,
@@ -270,6 +273,12 @@ impl FileData {
         }
         if v["type"] == "assistant" {
             for b in v["message"]["content"].as_array().into_iter().flatten() {
+                if let (Some(id), Some((label, masked)), Some("Bash" | "PowerShell")) = (b["id"].as_str(), b["input"]["command"].as_str().and_then(turns::check_command), b["name"].as_str()) {
+                    if b["input"]["run_in_background"] != true {
+                        let session = v["sessionId"].as_str().unwrap_or(fallback_session);
+                        self.checking.insert(id.to_string(), (session.to_string(), label, masked));
+                    }
+                }
                 if b["type"] != "tool_use" || !matches!(b["name"].as_str(), Some("Bash" | "PowerShell" | "Monitor")) {
                     continue;
                 }
@@ -338,9 +347,10 @@ impl FileData {
         if keys.iter().any(|k| line.contains(k)) {
             self.ingest_background(line, fallback_session);
         }
+        self.ingest_checks(line, fallback_session);
         if line.contains("\"type\":\"user\"") {
-            if let Some((session, at)) = crate::transcript::claude_prompt(line) {
-                self.prompts.entry(session.unwrap_or_else(|| fallback_session.to_string())).or_default().push(at);
+            if let Some((session, at, text, version)) = crate::transcript::claude_prompt(line) {
+                self.start_turn(session.as_deref().unwrap_or(fallback_session), at, &text, &version);
             }
         }
         // Cheap skip: most lines are large records with no usage, title or prompt summary.
@@ -434,6 +444,37 @@ impl FileData {
             model,
         };
         self.push_request(req);
+    }
+
+    fn ingest_checks(&mut self, line: &str, fallback_session: &str) {
+        if !self.checking.is_empty() && line.contains("\"tool_result\"") && self.checking.keys().any(|id| line.contains(id.as_str())) {
+            let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { return };
+            for b in v["message"]["content"].as_array().into_iter().flatten() {
+                let Some((session, label, masked)) = b["tool_use_id"].as_str().and_then(|id| self.checking.remove(id)) else { continue };
+                self.finish_check(&session, label, turns::outcome(b["is_error"] == true, masked));
+            }
+        }
+        let edit = ["\"name\":\"Edit\"", "\"name\":\"Write\"", "\"name\":\"MultiEdit\"", "\"name\":\"NotebookEdit\""];
+        if edit.iter().any(|k| line.contains(k)) && line.contains("\"type\":\"assistant\"") && !line.contains("\"isSidechain\":true") {
+            self.edited(fallback_session);
+        }
+    }
+
+    pub(crate) fn start_turn(&mut self, session: &str, at: Timestamp, text: &str, version: &str) {
+        let version = if version.is_empty() { self.version.clone() } else { version.to_string() };
+        self.turns.entry(session.to_string()).or_default().push(Turn { at, text: one_line(text, MAX_TURN_CHARS), version, check: None });
+    }
+
+    pub(crate) fn finish_check(&mut self, session: &str, label: String, passed: Option<bool>) {
+        if let Some(turn) = self.turns.get_mut(session).and_then(|t| t.last_mut()) {
+            turn.check = Some(Check { label, passed, stale: false });
+        }
+    }
+
+    pub(crate) fn edited(&mut self, session: &str) {
+        if let Some(check) = self.turns.get_mut(session).and_then(|t| t.last_mut()).and_then(|t| t.check.as_mut()) {
+            check.stale = true;
+        }
     }
 
     /// Adds a request; streamed copies (same key) keep the most complete one.
@@ -607,7 +648,11 @@ impl LogCache {
 
     /// When the user sent a message, per session. A resumed session can list one twice.
     pub fn prompts(&self) -> impl Iterator<Item = (&str, Timestamp)> {
-        self.files.values().flat_map(|f| f.data.prompts.iter()).flat_map(|(id, times)| times.iter().map(move |t| (id.as_str(), *t)))
+        self.turns().map(|(id, t)| (id, t.at))
+    }
+
+    pub fn turns(&self) -> impl Iterator<Item = (&str, &Turn)> {
+        self.files.values().flat_map(|f| f.data.turns.iter()).flat_map(|(id, turns)| turns.iter().map(move |t| (id.as_str(), t)))
     }
 
     pub fn titles(&self) -> HashMap<&str, &str> {
@@ -877,7 +922,23 @@ pub mod tests {
         d.ingest(&user(serde_json::json!("Fix the totals")), "f");
         d.ingest(&user(serde_json::json!("<system-reminder>ignore</system-reminder>")), "f");
         d.ingest(&user(serde_json::json!([{"type":"tool_result","content":"ok"}])), "f");
-        assert_eq!(d.prompts["s1"], ["2026-06-15T12:00:00Z".parse::<Timestamp>().unwrap()]);
+        assert_eq!(d.turns["s1"].len(), 1);
+        assert_eq!(d.turns["s1"][0].at, "2026-06-15T12:00:00Z".parse::<Timestamp>().unwrap());
+        assert_eq!(d.turns["s1"][0].text, "Fix the totals");
+    }
+
+    #[test]
+    fn a_turn_records_what_its_last_check_said() {
+        let mut d = FileData::default();
+        let line = |kind: &str, content: serde_json::Value| serde_json::json!({"type":kind,"sessionId":"s1","version":"2.1.0","timestamp":"2026-06-15T12:00:00Z","message":{"content":content}}).to_string();
+        d.ingest(&line("user", serde_json::json!("Fix it")), "s1");
+        d.ingest(&line("assistant", serde_json::json!([{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"npm run build"}}])), "s1");
+        d.ingest(&line("user", serde_json::json!([{"type":"tool_result","tool_use_id":"toolu_1","is_error":true,"content":"boom"}])), "s1");
+        let check = d.turns["s1"][0].check.clone().unwrap();
+        assert_eq!((check.label.as_str(), check.passed, check.stale), ("npm run build", Some(false), false));
+        assert_eq!(d.turns["s1"][0].version, "2.1.0");
+        d.ingest(&line("assistant", serde_json::json!([{"type":"tool_use","id":"toolu_2","name":"Edit","input":{}}])), "s1");
+        assert!(d.turns["s1"][0].check.as_ref().unwrap().stale);
     }
 
     #[test]

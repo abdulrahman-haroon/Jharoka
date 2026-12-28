@@ -8,6 +8,7 @@
 
 use crate::logs::{self, FileData, PlanLimit, Provider, Request};
 use crate::pricing;
+use crate::turns;
 use jiff::Timestamp;
 use serde_json::Value;
 
@@ -24,6 +25,7 @@ pub fn ingest(d: &mut FileData, line: &str, fallback: &str) {
         if let Some(id) = p["id"].as_str().filter(|id| !id.is_empty()) {
             d.session = Some(id.to_string());
         }
+        d.version = p["cli_version"].as_str().unwrap_or_default().chars().take(40).collect();
     }
     let session = d.session.clone().unwrap_or_else(|| session_from_file(fallback));
     let m = d.meta.entry(session.clone()).or_default();
@@ -49,11 +51,18 @@ pub fn ingest(d: &mut FileData, line: &str, fallback: &str) {
             let text = logs::one_line(&said(p).map(|(_, text)| text).unwrap_or_default(), logs::MAX_PROMPT_CHARS);
             if !text.is_empty() {
                 d.titles.entry(session.clone()).or_insert_with(|| logs::title_from(&text));
-                m.last_prompt = text;
-                d.prompts.entry(session.clone()).or_default().extend(ts);
+                m.last_prompt = text.clone();
+                m.last_stop = None;
+                if let Some(at) = ts {
+                    d.start_turn(&session, at, &text, "");
+                }
+                return;
             }
             m.last_stop = None;
         }
+        ("event_msg", "item_completed") if p["item"]["type"] == "CommandExecution" => command_done(d, &session, &p["item"]),
+        ("event_msg", "exec_command_end") => command_done(d, &session, p),
+        ("event_msg", "item_completed") if p["item"]["type"] == "FileChange" => d.edited(&session),
         ("event_msg", "task_started" | "turn_started") => m.last_stop = None,
         // Finished or interrupted: either way it's the user's turn.
         ("event_msg", "task_complete" | "turn_complete" | "turn_aborted") => m.last_stop = Some("end_turn".into()),
@@ -92,6 +101,11 @@ pub fn ingest(d: &mut FileData, line: &str, fallback: &str) {
         }
         _ => {}
     }
+}
+
+fn command_done(d: &mut FileData, session: &str, item: &Value) {
+    let (Some((label, masked)), Some(code)) = (turns::shell_command(&item["command"]).as_deref().and_then(turns::check_command), item["exit_code"].as_i64()) else { return };
+    d.finish_check(session, label, turns::outcome(code != 0, masked));
 }
 
 pub fn said(payload: &Value) -> Option<(&'static str, String)> {

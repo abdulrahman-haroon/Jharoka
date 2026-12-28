@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-timeline-patch"
+description = "Enables the timeline_patch command without any pre-configured scope."
+commands.allow = ["timeline_patch"]
+
+[[permission]]
+identifier = "deny-timeline-patch"
+description = "Denies the timeline_patch command without any pre-configured scope."
+commands.deny = ["timeline_patch"]

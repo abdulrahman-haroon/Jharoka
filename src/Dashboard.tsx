@@ -1,3 +1,4 @@
+import { TimelineView } from "./views/TimelineView";
 import { StudioView } from "./views/StudioView";
 import { STUDIO_EVENT } from "./features/studio";
 import "./studio.css";
@@ -33,7 +34,8 @@ import { OrbitHome } from "./views/OrbitHome";
 import { WorklistHome } from "./views/WorklistHome";
 import { CockpitView, type CockpitTarget } from "./views/CockpitView";
 import { CodeView } from "./views/CodeView";
-import { CODE_EVENT } from "./features/code";
+import { CodeChat } from "./components/code/CodeChat";
+import { CODE_EVENT, openCode } from "./features/code";
 import { Palette } from "./components/Palette";
 import { TitleBar } from "./components/ide/TitleBar";
 import { Sidebar } from "./components/ide/Sidebar";
@@ -50,15 +52,12 @@ import { buildGroups, useGroupPick } from "./features/groups";
 import { claudeFiveHour, claudeWeek, projectInfos } from "./features/projects";
 import { hotkeyLabel, useVoiceView, type VoiceInfo } from "./features/voice";
 import { money } from "./format";
-import { AgentIcon } from "./components/Agents";
+import { AgentIcon, providerName } from "./components/Agents";
 import { ProjectGroupLabel } from "./features/projectOptions";
 
 const MAX_TABS = 8;
 
 const NARROW = "(max-width: 900px)";
-const SIDE_MIN = 180;
-const SIDE_MAX = 420;
-const SIDE_HIDE = 140;
 const CHATS_KEY = "agentpulse.chatTabs";
 
 function readList(json: string): string[] {
@@ -106,6 +105,10 @@ export default function Dashboard() {
     setMenu(false);
     setCockpit((c) => ({ project: name, task: target.task ?? null, session: target.session ?? null, fresh: target.fresh, seq: c.seq + 1 }));
     setPage("cockpit");
+  }, []);
+  const showInCode = useCallback((name: string, target: { task?: string | null; session?: string | null; fresh?: boolean } = {}) => {
+    setCockpit((c) => ({ project: name, task: target.task ?? null, session: target.session ?? null, fresh: target.fresh, seq: c.seq + 1 }));
+    if (localStorage.getItem("agentpulse.codeProject") !== name) openCode({ project: name });
   }, []);
 
   useEffect(() => {
@@ -183,12 +186,7 @@ export default function Dashboard() {
     return () => media.removeEventListener("change", update);
   }, []);
   const collapsed = sideOff || narrow;
-  const [sideWidth, setSideWidth] = useStored("agentpulse.sideWidth", "240");
-  const resizeSide = useCallback((width: number) => {
-    const hide = width < SIDE_HIDE;
-    setSideOff((off) => { if (off !== hide) localStorage.setItem("agentpulse.sideOff", hide ? "1" : "0"); return hide; });
-    if (!hide) setSideWidth(String(Math.round(Math.min(SIDE_MAX, Math.max(SIDE_MIN, width)))));
-  }, [setSideWidth]);
+  const foldSide = useCallback((folded: boolean) => { localStorage.setItem("agentpulse.sideOff", folded ? "1" : "0"); setSideOff(folded); }, []);
 
   const setup = useSetup(hooks, data?.sources ?? []);
   const [wizard, setWizard] = useState<number | null>(null);
@@ -218,8 +216,8 @@ export default function Dashboard() {
     return groups.find((x) => x.key === key)?.label ?? "";
   }, [infos, groups]);
   const groupPick = groups.some((x) => x.key === group) ? group : "";
-  const voiceProject = (page === "cockpit" ? cockpit.project : "") || [...agentTasks].reverse().find((x) => x.status === "idle")?.project || infos[0]?.name || null;
-  const ownsMic = (page === "home" || page === "cockpit") && !openSessionId;
+  const voiceProject = (page === "cockpit" || page === "code" ? cockpit.project : "") || [...agentTasks].reverse().find((x) => x.status === "idle")?.project || infos[0]?.name || null;
+  const ownsMic = (page === "home" || page === "cockpit" || page === "code") && !openSessionId;
   useEffect(() => {
     voiceContext(voiceProject, ownsMic).catch(() => {});
   }, [voiceProject, ownsMic]);
@@ -274,8 +272,9 @@ export default function Dashboard() {
       const blank = previous === `new:${tab.project}` ? all.findIndex((t) => tabKey(t) === previous) : -1;
       if (at < 0 && blank >= 0) return all.map((t, i) => (i === blank ? tab : t));
       if (at < 0) return [...all, tab].slice(-MAX_TABS);
-      if (all[at].title === tab.title && tabKey(all[at]) === tabKey(tab)) return all;
-      return all.map((t, i) => (i === at ? tab : t));
+      const agent = tab.agent ?? all[at].agent;
+      if (all[at].title === tab.title && all[at].agent === agent && tabKey(all[at]) === tabKey(tab)) return all;
+      return all.map((t, i) => (i === at ? { ...tab, agent } : t));
     };
     const known = chatsRef.current.find((t) => tabKey(t) === tabKey(tab) || (!!tab.session && t.session === tab.session)) ?? chatsRef.current.find((t) => previous === `new:${tab.project}` && tabKey(t) === previous);
     if (known && tabKey(known) !== tabKey(tab)) renameTab.current(tabKey(known), tabKey(tab));
@@ -293,7 +292,7 @@ export default function Dashboard() {
     else if (to.chat) openChat(chats.find((t) => tabKey(t) === tabKey(to.chat!) || (!!to.chat!.session && t.session === to.chat!.session)) ?? to.chat);
     else navigate(to.page);
   });
-  const shownTab = page === "cockpit" && !openSessionId ? chats.find((t) => tabKey(t) === selected) : undefined;
+  const shownTab = (page === "cockpit" || page === "code") && !openSessionId ? chats.find((t) => tabKey(t) === selected) : undefined;
   const shownChat = shownTab?.session ?? agentTasks.find((t) => t.id === shownTab?.task)?.session_id;
   useEffect(() => {
     if (shownChat && document.hasFocus() && data?.unchecked.includes(shownChat)) markSessionChecked(shownChat).then(reload).catch(() => {});
@@ -310,7 +309,7 @@ export default function Dashboard() {
   const pinnedTabs = readList(pins);
   const openOrder = readList(tabOrder);
   const candidates: TabItem[] = [
-    ...chats.map((t) => ({ id: tabKey(t), label: t.title, title: `${t.project}: ${t.title}`, icon: <ProjectMark project={t.project} /> })),
+    ...chats.map((t) => ({ id: tabKey(t), label: t.title, title: `${t.project}: ${t.title}`, icon: <><ProjectMark project={t.project} />{t.agent && <span className="tab-agent" role="img" aria-label={providerName(t.agent)}><AgentIcon provider={t.agent} /></span>}</> })),
     ...(openSessionId ? [{ id: "session", label: "Session", title: "Session", icon: null }] : []),
   ];
   const tabIds = arrange(candidates.map((t) => t.id), openOrder, pinnedTabs);
@@ -364,16 +363,15 @@ export default function Dashboard() {
 
   return (
     <ProjectGroupLabel.Provider value={groupLabelOf}><ModelCatalog.Provider value={seenModels}><ClaudeCatalog.Provider value={catalog}>
-    <div className={`shell ${collapsed ? "side-off" : ""}`} style={{ "--side": `${Number(sideWidth) || 240}px` } as React.CSSProperties}>
-      <TitleBar sideOff={collapsed} onSide={toggleSide} onSearch={() => setMenu(true)}>
+    <div className={`shell ${collapsed ? "side-off" : ""}`}>
+      <TitleBar onSearch={() => setMenu(true)}>
         {onHome && <HomeSwitch view={homeView} onView={setHomeView} />}
         <button type="button" className="ide-new" title="Start a new task" onClick={newTask}><PlusIcon size={13} />New task</button>
       </TitleBar>
       <Sidebar
         collapsed={collapsed}
         onToggle={toggleSide}
-        width={Number(sideWidth) || 240}
-        onResize={resizeSide}
+        onFold={foldSide}
         pages={PAGES}
         current={openSessionId ? "" : page}
         badges={badges}
@@ -385,7 +383,7 @@ export default function Dashboard() {
 
       <div className="ide-main">
         {closing && <CloseDialog title={closing.title} onKeep={() => setClosing(null)} onClose={() => removeChat(closing)} />}
-        {tabItems.length > 0 && <Tabs
+        {tabItems.length > 0 && (page !== "code" || !!openSessionId) && <Tabs
           items={tabItems}
           pinned={pinnedTabs}
           active={openSessionId ? "session" : page === "cockpit" ? selected : page}
@@ -444,7 +442,24 @@ export default function Dashboard() {
           onSelected={onSelected}
         />
       )}
-      {fullBleed && page === "code" && <CodeView projects={infos.map((p) => p.name)} fallback={cockpitProject} />}
+      {fullBleed && page === "code" && <CodeView infos={infos} fallback={cockpitProject} chat={(name) => (
+        <CodeChat
+          project={name}
+          target={cockpit}
+          data={data}
+          tasks={agentTasks}
+          projects={infos}
+          rawProjects={projects}
+          groups={groups}
+          onChat={showInCode}
+          voice={voice}
+          onAdd={(mode) => setAdding(mode)}
+          onChange={loadAgentTasks}
+          onRefresh={() => { reload(); loadAgentTasks(); loadProjects(); }}
+          onProjectsChange={loadProjects}
+          onSelected={onSelected}
+        />
+      )} />}
       {!fullBleed && (
         <main className="content sh-page">
           <header className="page-head">
@@ -466,6 +481,8 @@ export default function Dashboard() {
             <GraphView data={data} onProject={(name) => { setOpenProject(name); setPage("projects"); }} onSession={setOpenSessionId} />
           ) : page === "start" ? (
             <StartView />
+          ) : page === "timeline" ? (
+            <TimelineView onOpenSession={setOpenSessionId} onSearchChats={(q) => { setProject(""); setQuery(q); setPage("sessions"); }} />
           ) : page === "studio" ? (
             <StudioView />
           ) : page === "github" ? (

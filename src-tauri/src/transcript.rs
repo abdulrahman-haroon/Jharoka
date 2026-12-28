@@ -132,11 +132,11 @@ fn parse(line: &str, provider: Provider) -> Option<(&'static str, String, String
 }
 
 /// The session and time of a message the user typed in Claude Code, if this log line is one.
-pub fn claude_prompt(line: &str) -> Option<(Option<String>, Timestamp)> {
+pub fn claude_prompt(line: &str) -> Option<(Option<String>, Timestamp, String, String)> {
     let v = json(line, Provider::Claude)?;
-    let (role, _, at) = message_of(&v, Provider::Claude)?;
+    let (role, text, at) = message_of(&v, Provider::Claude)?;
     (role == "you").then_some(())?;
-    Some((v["sessionId"].as_str().map(String::from), at.parse().ok()?))
+    Some((v["sessionId"].as_str().map(String::from), at.parse().ok()?, text, v["version"].as_str().unwrap_or_default().chars().take(40).collect()))
 }
 
 fn json(line: &str, provider: Provider) -> Option<Value> {

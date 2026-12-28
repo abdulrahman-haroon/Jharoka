@@ -34,6 +34,32 @@ New in 0.14.0. How this was measured, and its limits, is [below](#lower-cost-per
 - **Plugins:** see, turn on or off, and add Claude Code plugins.
 - **Extras:** project graph, GitHub pull requests and issues (opt in).
 
+## Common worries with coding agents, and what Jharoka does
+
+| The worry | What Jharoka does |
+|---|---|
+| **"It deleted or rewrote my work."** | **Undo** on the Timeline page puts back one file or a whole turn, including work you had not committed. A restore can itself be undone. |
+| **"It said it was done, but was it?"** | Each turn shows whether the build or tests the agent ran passed or failed, and whether it edited again afterwards. |
+| **"My limit ran out and I don't know why."** | A warning when turns start using far more tokens after an agent update, with the chats that used the most. |
+| **"My chat disappeared."** | Search what you asked across Claude Code, Codex and Copilot, even if the agent's own list no longer shows the chat. Turn on Keep history to keep a copy after the agent deletes its own. |
+| **"It might delete something outside my project."** | In chats you start in Jharoka, the approval says when a command deletes outside the project folder, and it still asks when you chose Allow all. |
+| **"Replying late costs more."** | A countdown under Claude chats shows how long the chat stays cached at the low price. |
+| **"Which agent is waiting for me?"** | One list, notifications and a floating widget for all your agents. |
+
+The **Timeline** page lists every turn from all three agents: what you asked, the files changed, the tokens and cost, and the result of the checks. The Timeline, the usage warning, the countdown and the outside-project warning arrive in the next release.
+
+### Before you turn on Undo
+
+Undo is **off until you turn it on**, because it writes into your repository.
+
+- **What it saves:** a hidden snapshot inside the git project, before each turn. Your branch, commits and staged files are not touched, and your files change only when you click Restore.
+- **What it does not save:** ignored files, key and `.env` files, files over 10 MB, and anything outside the project. Projects without git are not covered.
+- **Which chats:** chats started in Jharoka, and Claude Code and Codex chats once their hooks are connected. Copilot chats started outside Jharoka are not covered.
+- **Timing:** for chats started outside Jharoka, the snapshot is taken just after you send the prompt.
+- **Sharing:** snapshots are stored under `refs/jharoka`, which a normal push does not send. `git push --mirror` would send them.
+
+Undo is a safety net, not a backup. Keep committing your work.
+
 ## A simple sentence in, a clear task out
 
 For chats you start in Jharoka.

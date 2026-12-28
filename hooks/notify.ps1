@@ -131,6 +131,7 @@ try {
         event = [string]$evt.hook_event_name; session_id = [string]$evt.session_id; project = $project
         message = [string]$evt.message; notification_type = [string]$evt.notification_type
     }
+    if ($evt.cwd) { $fields['cwd'] = [string]$evt.cwd }
     # Once per session: walking the process tree costs a few hundred ms.
     if ($evt.hook_event_name -eq 'SessionStart' -and -not $codex) {
         try {

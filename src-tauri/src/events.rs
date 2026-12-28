@@ -69,6 +69,7 @@ pub struct HookEvent {
     pub notification_type: String,
     pub ts: String,
     pub agent: String,
+    pub cwd: String,
     // SessionStart only
     pub term_window: i64,
     pub term_pid: u32,
@@ -275,6 +276,7 @@ pub fn spawn_watcher(
     store: LiveStore,
     approvals: Approvals,
     on_alert: impl Fn(&AppHandle, &Alert) + Send + 'static,
+    on_event: impl Fn(&HookEvent) + Send + 'static,
 ) {
     std::thread::spawn(move || {
         if let Some(dir) = path.parent() {
@@ -322,6 +324,7 @@ pub fn spawn_watcher(
                     let Ok(e) = serde_json::from_str::<HookEvent>(line) else { continue };
                     alerts.extend(apply(&mut s, &e, Timestamp::now()));
                     apply_approval(&mut ap, &e, Timestamp::now());
+                    on_event(&e);
                 }
             }
             for a in &alerts {

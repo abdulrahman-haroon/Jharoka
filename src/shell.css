@@ -1120,3 +1120,6 @@ b.sh-lvl-ok { color: var(--sh-done); }
 .orbit-voice > .live-words { flex-basis: 100%; max-height: 96px; overflow-y: auto; white-space: normal; text-align: left; overflow-wrap: anywhere; font-size: 13px; line-height: 16px; }
 .ck-ask { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 16px; border-bottom: 1px solid var(--sh-hair); }
 .ck-ask > span { flex: 1; min-width: 0; }
+.grp-find { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 16px; padding: 12px 14px; border: 1px solid var(--sh-hair2); border-radius: 8px; }
+.grp-find p { margin: 0; }
+.grp-find button, .grp-new button { flex: none; white-space: nowrap; }

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Timeline:** every turn from all three agents with files changed, cost and the result of the checks the agent ran, plus search across them.
+- **Undo** (off by default): per-file or whole-turn restore from hidden git snapshots.
+- **Usage jump warning** after an agent version update, and a **prompt cache countdown** under in-app Claude chats.
+- **Approvals** say when a command deletes outside the project folder.
+- **Code page:** several projects in tabs with a chat panel on the right.
+- **Keyboard shortcuts** have their own Settings section; the sidebar is either full or icons only.
+
 ## 0.15.0
 
 - **Git from the app:** commit, pull, fetch, push, switch and create branches, and open pull requests under the account that matches the repository. Commits leave out files that may hold secrets.

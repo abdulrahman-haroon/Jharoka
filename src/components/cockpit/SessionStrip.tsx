@@ -1,8 +1,22 @@
 import { ListIcon, PlugIcon } from "../Icons";
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { ContextBadge } from "./ContextBadge";
 import { tokens } from "../../format";
 import { ModelSelect } from "./ModelSelect";
+
+function CacheClock({ until }: { until: number }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  const left = Math.ceil((until - now) / 1000);
+  return (
+    <span className="ck-strip-item sh-t3" title="Claude keeps this chat's prompt cached for a short while. Reply before it runs out and the history is read at the low cached price.">
+      {left > 0 ? `Cache ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}` : "Cache expired: the next message costs more"}
+    </span>
+  );
+}
 
 const MODES: Record<string, string> = { default: "Asks before commands", acceptEdits: "Edits allowed", plan: "Plan only", bypassPermissions: "No prompts" };
 
@@ -11,6 +25,7 @@ type Props = {
   picked: string;
   context: number | null;
   contextTokens: number | null;
+  cacheUntil?: number;
   mode: string;
   applies: "now" | "next";
   effort?: string;
@@ -23,7 +38,7 @@ type Props = {
   permission?: ReactNode;
 };
 
-export function SessionStrip({ model, picked, context, contextTokens, mode, applies, effort, pickedEffort, effortLocked, onPick, onEffort, onPlugins, onHandoff, permission }: Props) {
+export function SessionStrip({ model, picked, context, contextTokens, cacheUntil, mode, applies, effort, pickedEffort, effortLocked, onPick, onEffort, onPlugins, onHandoff, permission }: Props) {
   return (
     <div className="ck-strip sh-s" aria-label="Session">
       <span className="ck-strip-item" title={applies === "now" ? "Applies from your next message" : "Used when you continue this conversation"}>
@@ -37,6 +52,7 @@ export function SessionStrip({ model, picked, context, contextTokens, mode, appl
         </span>
       )}
       {context == null && !!contextTokens && <span className="ck-strip-item sh-t3" title="What this chat holds now. Claude Code compacts it by itself when it needs to.">{tokens(contextTokens)} in context</span>}
+      {!!cacheUntil && <CacheClock until={cacheUntil} />}
       {permission ?? (mode && <span className="ck-strip-item" title="Permission mode of this conversation">{MODES[mode] ?? mode}</span>)}
       {(onHandoff || onPlugins) && (
         <span className="ck-strip-actions">
