@@ -1,13 +1,17 @@
 # Changelog
 
-## Unreleased
+## 0.16.0
 
-- **Timeline:** every turn from all three agents with files changed, cost and the result of the checks the agent ran, plus search across them.
+- **Timeline:** every turn from all three agents with files changed, cost and the result of the checks the agent ran, plus search across them. **Chat** opens the chat itself.
 - **Undo** (off by default): per-file or whole-turn restore from hidden git snapshots.
 - **Usage jump warning** after an agent version update, and a **prompt cache countdown** under in-app Claude chats.
 - **Approvals** say when a command deletes outside the project folder.
-- **Code page:** several projects in tabs with a chat panel on the right.
+- **Simpler sidebar:** seven places instead of twenty. Home has Worklist, Orbit, Live and Review; related pages are tabs under Projects, Timeline, Usage and Settings; Ctrl+K finds every page.
+- **One Workspace:** a Chat and Code switch, with your open chats as tabs in both. On Code, the project is picked (and pinned) from a list above the files, with the chat on the right.
+- **Shorter first run:** four steps, with voice and spoken replies offered at the end. Empty Home, Code and Timeline pages say what to do next.
 - **Keyboard shortcuts** have their own Settings section; the sidebar is either full or icons only.
+- **Chat details** tabs are named after their chat.
+- **Fixed:** the selected row in the sidebar and on Home had no highlight.
 
 ## 0.15.0
 
