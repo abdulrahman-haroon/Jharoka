@@ -31,7 +31,14 @@ const CHECKS: &[&str] = &[
     "swift test", "swift build", "flutter test", "rspec", "phpunit",
 ];
 
-pub fn check_command(command: &str) -> Option<(String, bool)> {
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum After {
+    Nothing,
+    Chained,
+    Hidden,
+}
+
+pub fn check_command(command: &str) -> Option<(String, After)> {
     let mut found = None;
     for segment in command.split(['\n', ';']).flat_map(|s| s.split("&&")) {
         let mut words = segment.split_whitespace().skip_while(|w| w.contains('=') && !w.starts_with('-'));
@@ -47,16 +54,23 @@ pub fn check_command(command: &str) -> Option<(String, bool)> {
         }
     }
     let label = found?;
-    let after = &command[command.rfind(label.as_str()).unwrap_or(0)..];
-    let masked = after.contains('|') || after.contains(';') || after.trim_end().ends_with('&');
-    Some((label, masked))
+    let after = command[command.rfind(label.as_str()).unwrap_or(0)..].trim_end();
+    let hidden = after.contains(['|', ';', '\n']) || (after.ends_with('&') && !after.ends_with("&&"));
+    let after = if hidden {
+        After::Hidden
+    } else if after.contains("&&") {
+        After::Chained
+    } else {
+        After::Nothing
+    };
+    Some((label, after))
 }
 
-pub fn outcome(failed: bool, masked: bool) -> Option<bool> {
-    match (failed, masked) {
-        (true, _) => Some(false),
-        (false, false) => Some(true),
-        (false, true) => None,
+pub fn outcome(failed: bool, after: After) -> Option<bool> {
+    match (failed, after) {
+        (true, After::Nothing) => Some(false),
+        (false, After::Nothing | After::Chained) => Some(true),
+        _ => None,
     }
 }
 
@@ -78,7 +92,7 @@ mod tests {
 
     #[test]
     fn finds_the_last_check_and_knows_when_its_result_is_hidden() {
-        let found = |c: &str| check_command(c).map(|(l, m)| format!("{l}{}", if m { " ?" } else { "" }));
+        let found = |c: &str| check_command(c).map(|(l, a)| format!("{l}{}", match a { After::Nothing => "", After::Chained => " +", After::Hidden => " ?" }));
         assert_eq!(found("cd app && npm run build"), Some("npm run build".into()));
         assert_eq!(found("cargo build && cargo test --quiet"), Some("cargo test".into()));
         assert_eq!(found("CI=1 npx playwright test e2e"), Some("npx playwright test".into()));
@@ -86,8 +100,13 @@ mod tests {
         assert_eq!(found("pytest -q; echo done"), Some("pytest ?".into()));
         assert_eq!(found("git status"), None);
         assert_eq!(found("echo run npm test later"), None);
-        assert_eq!(outcome(false, true), None);
-        assert_eq!(outcome(true, true), Some(false));
+        assert_eq!(found("npx tsc && echo ok"), Some("npx tsc +".into()));
+        assert_eq!(found("npm run build\nnode e2e.mjs"), Some("npm run build ?".into()));
+        assert_eq!(outcome(false, After::Hidden), None);
+        assert_eq!(outcome(false, After::Chained), Some(true));
+        assert_eq!(outcome(true, After::Chained), None);
+        assert_eq!(outcome(true, After::Hidden), None);
+        assert_eq!(outcome(true, After::Nothing), Some(false));
         assert_eq!(shell_command(&serde_json::json!(["bash", "-lc", "cargo test"])), Some("cargo test".into()));
         assert_eq!(shell_command(&serde_json::json!(["git", "status"])), Some("git status".into()));
     }

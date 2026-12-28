@@ -1,4 +1,4 @@
-import { GROUPS, type NavPage } from "../../features/pages";
+import { HUBS, type NavPage } from "../../features/pages";
 import { PinIcon, SidebarIcon } from "../Icons";
 
 type Props = {
@@ -8,15 +8,13 @@ type Props = {
   pages: readonly NavPage[];
   current: string;
   badges: Record<string, number | "dot" | undefined>;
-  version: string;
   onPage: (id: string) => void;
   onWidget: () => void;
 };
 
-const FOOT = ["updates", "setup"];
 const FOLD_AT = 140;
 
-export function Sidebar({ collapsed, onToggle, onFold, pages, current, badges, version, onPage, onWidget }: Props) {
+export function Sidebar({ collapsed, onToggle, onFold, pages, current, badges, onPage, onWidget }: Props) {
   const drag = (e: React.PointerEvent) => {
     e.preventDefault();
     const move = (ev: PointerEvent) => onFold(ev.clientX < FOLD_AT);
@@ -32,33 +30,36 @@ export function Sidebar({ collapsed, onToggle, onFold, pages, current, badges, v
     e.preventDefault();
     onFold(e.key === "ArrowLeft");
   };
-  const badge = (id: string) => {
-    const b = badges[id];
-    if (!b) return null;
-    return b === "dot" ? <span className="ide-dot" role="img" aria-label="needs attention" /> : <span className="ide-badge">{b}</span>;
+  const badge = (ids: readonly string[]) => {
+    const found = ids.map((id) => badges[id]).filter(Boolean);
+    const count = found.find((b) => typeof b === "number");
+    if (count) return <span className="ide-badge">{count}</span>;
+    return found.length ? <span className="ide-dot" role="img" aria-label="needs attention" /> : null;
   };
-  const item = (p: NavPage) => (
-    <button key={p.id} type="button" className="ide-nav" aria-label={p.label} title={p.id === "updates" && version ? `${p.label}, v${version}` : p.subtitle} aria-current={current === p.id ? "page" : undefined} onClick={() => onPage(p.id)}>
-      {p.icon}
-      <span className="ide-nav-label">{p.label}</span>
-      {badge(p.id)}
-    </button>
-  );
+  const item = (hub: (typeof HUBS)[number]) => {
+    const p = pages.find((x) => x.id === hub.pages[0])!;
+    const here = (hub.pages as readonly string[]).includes(current);
+    return (
+      <button key={hub.label} type="button" className="ide-nav" aria-label={hub.label} title={hub.pages.length > 1 ? hub.pages.map((id) => pages.find((x) => x.id === id)!.label).join(", ") : p.subtitle} aria-current={here ? "page" : undefined} onClick={() => onPage(p.id)}>
+        {p.icon}
+        <span className="ide-nav-label">{hub.label}</span>
+        {badge(hub.pages)}
+      </button>
+    );
+  };
   return (
     <aside className="ide-side">
       <nav className="ide-side-scroll" aria-label="Pages">
-        {GROUPS.filter((g) => g !== "System").map((g) => (
-          <div key={g} className="ide-nav-group">
-            {pages.filter((p) => p.group === g).map(item)}
-          </div>
-        ))}
+        <div className="ide-nav-group">
+          {HUBS.slice(0, -1).map(item)}
+        </div>
       </nav>
       <div className="ide-side-foot">
         <button type="button" className="ide-nav" aria-label="Floating widget" title="Floating widget" onClick={onWidget}>
           <PinIcon size={16} />
           <span className="ide-nav-label">Floating widget</span>
         </button>
-        {FOOT.flatMap((id) => pages.find((p) => p.id === id) ?? []).map(item)}
+        {item(HUBS[HUBS.length - 1])}
         <button type="button" className="ide-nav" aria-expanded={!collapsed} aria-label={collapsed ? "Expand the sidebar" : "Collapse the sidebar"} title={collapsed ? "Expand the sidebar (Ctrl+B)" : "Collapse the sidebar (Ctrl+B)"} onClick={onToggle}>
           <SidebarIcon size={16} />
           <span className="ide-nav-label">Collapse</span>

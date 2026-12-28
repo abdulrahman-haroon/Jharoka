@@ -19,8 +19,6 @@ import { PermissionSelect } from "../components/cockpit/PermissionSelect";
 import { SessionStrip } from "../components/cockpit/SessionStrip";
 import { InfoTip } from "../components/InfoTip";
 import { ContextBadge } from "../components/cockpit/ContextBadge";
-import { openCode } from "../features/code";
-import { CodeIcon } from "../components/Icons";
 import { PhoneChip } from "../components/cockpit/PhoneChip";
 import { useRemote } from "../features/useRemote";
 import { useResize } from "../features/useResize";
@@ -429,7 +427,6 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
           {task && <span className="sh-s ck-meta ck-meta-bright">{task.agent === "copilot" ? `Copilot · ${copilotRowModel ?? "model shown after the first reply"}` : task.agent === "codex" ? `Codex · ${task.model || "model shown after the first reply"}` : modelName(task.model)}{task.context_pct != null && <ContextBadge pct={task.context_pct} />}{task.compacted && task.context_pct == null && <span className="sh-t2">Compacted · size shows after your next message</span>}{(task.status === "working" || task.status === "waiting") && <span>{duration(Date.now() - Date.parse(task.started))}</span>}</span>}
           {sel.kind === "session" && sessionProvider && <span className="sh-s sh-t3 ck-meta"><AgentIcon provider={sessionProvider} size={12} /> {providerName(sessionProvider)}{(row?.model ?? liveSession?.model) ? ` · ${modelName(row?.model ?? liveSession?.model ?? "")}` : ""}</span>}
           {task && !live && <button type="button" className="sh-btn sh-ghost" title="Closes this live chat window. The conversation is kept: find it under Earlier and continue it any time." onClick={() => run(taskDismiss(task.id).then(() => setSel({ kind: "new" })))}>Close chat</button>}
-          {project && !side && <button type="button" className="sh-chip-btn ck-open-code" onClick={() => openCode({ project })} title={`See ${project}'s files and changes in the Code page`}><CodeIcon size={13} />Code</button>}
           {side}
           <button type="button" className={`sh-icon-btn ck-insp-toggle ${inspector ? "ck-insp-toggle-on" : ""}`} onClick={toggleInspector} aria-pressed={inspector} aria-label={side ? "Past chats and details" : inspector ? "Hide inspector" : "Show inspector"} title={side ? "Past chats and details" : inspector ? "Hide inspector" : "Show inspector"}>
             {side ? <ClockIcon size={16} /> : <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5" /><path d="M15 4v16" /></svg>}
@@ -447,7 +444,10 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
                   <span className="sh-cap">Project</span>
                   <SearchSelect className="sh-input" label="Project" value={newProject} onChange={setNewProject} options={projectOptions} />
                 </label>
+                {projects.length === 0 && <button type="button" className="sh-btn sh-pri ck-new-add" onClick={() => onAdd("add")}>Add a project</button>}
                 {runFields}
+                <details className="ck-more">
+                  <summary>More options{newIsolate || newLean ? ` (${Number(newIsolate) + Number(newLean && newAgent === "claude")} on)` : ""}</summary>
                 <div className="ck-new-field ck-new-check">
                   <label>
                     <input type="checkbox" checked={newIsolate} onChange={(e) => setNewIsolate(e.target.checked)} />
@@ -468,6 +468,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
                     </InfoTip>
                   </div>
                 )}
+                </details>
               </div>
             </div>
           </div>

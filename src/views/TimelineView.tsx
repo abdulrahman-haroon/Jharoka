@@ -14,9 +14,10 @@ const PAGE = 50;
 const REFRESH_MS = 10_000;
 const AGENTS: Provider[] = ["claude", "codex", "copilot"];
 
-type Props = { onOpenSession: (id: string) => void; onSearchChats: (query: string) => void };
+type OpenChat = (project: string, session: string) => void;
+type Props = { onOpenChat: OpenChat; onSearchChats: (query: string) => void };
 
-export function TimelineView({ onOpenSession, onSearchChats }: Props) {
+export function TimelineView({ onOpenChat, onSearchChats }: Props) {
   const [filter, setFilter] = useState<TimelineFilter>({ query: "", project: "", provider: null, changed: false, limit: PAGE });
   const [page, setPage] = useState<TimelinePage | null>(null);
   const [open, setOpen] = useState("");
@@ -72,7 +73,7 @@ export function TimelineView({ onOpenSession, onSearchChats }: Props) {
             {showChats && (
               <ul>
                 {jump.chats.map((c) => (
-                  <li key={c.session}><button type="button" className="tl-link" onClick={() => onOpenSession(c.session)}>{c.title}</button> · {c.project} · {tokens(c.tokens)} tokens</li>
+                  <li key={c.session}><button type="button" className="tl-link" onClick={() => onOpenChat(c.project, c.session)}>{c.title}</button> · {c.project} · {tokens(c.tokens)} tokens</li>
                 ))}
               </ul>
             )}
@@ -82,12 +83,12 @@ export function TimelineView({ onOpenSession, onSearchChats }: Props) {
       )}
 
       {error && <p className="reply-error" role="alert">{error}</p>}
-      {page && page.rows.length === 0 && <p className="muted tl-empty">No turns match. Turns appear here as soon as an agent logs them.</p>}
+      {page && page.rows.length === 0 && <p className="muted tl-empty">{filter.query || filter.project || filter.provider || filter.changed ? "No turns match these filters." : "Nothing here yet. Use Claude Code, Codex or Copilot as you normally do, and each turn shows up here."}</p>}
       {byDay(page?.rows ?? []).map((group) => (
         <section key={group.day} aria-label={group.day}>
           <h2 className="tl-day">{group.day}</h2>
           {group.rows.map((row) => (
-            <Turn key={row.id} row={row} open={open === row.id} onToggle={() => setOpen(open === row.id ? "" : row.id)} onOpenSession={onOpenSession} onDone={load} />
+            <Turn key={row.id} row={row} open={open === row.id} onToggle={() => setOpen(open === row.id ? "" : row.id)} onOpenChat={onOpenChat} onDone={load} />
           ))}
         </section>
       ))}
@@ -98,7 +99,7 @@ export function TimelineView({ onOpenSession, onSearchChats }: Props) {
   );
 }
 
-function Turn({ row, open, onToggle, onOpenSession, onDone }: { row: TurnRow; open: boolean; onToggle: () => void; onOpenSession: (id: string) => void; onDone: () => void }) {
+function Turn({ row, open, onToggle, onOpenChat, onDone }: { row: TurnRow; open: boolean; onToggle: () => void; onOpenChat: OpenChat; onDone: () => void }) {
   const totals = changeTotals(row.files);
   const state = proof(row);
   const what = row.restore ? "You restored files" : row.prompt || "A turn without a saved message";
@@ -122,15 +123,15 @@ function Turn({ row, open, onToggle, onOpenSession, onDone }: { row: TurnRow; op
         <span className="tl-actions">
           {row.files.length > 0
             ? <button type="button" className="ghost" aria-expanded={open} onClick={onToggle}>{open ? "Hide" : "Undo"}</button>
-            : row.session && <button type="button" className="ghost" onClick={() => onOpenSession(row.session)}>Chat</button>}
+            : row.session && <button type="button" className="ghost" onClick={() => onOpenChat(row.project, row.session)}>Chat</button>}
         </span>
       </div>
-      {open && row.snapshot != null && <Restore row={row} at={row.snapshot} onOpenSession={onOpenSession} onDone={onDone} />}
+      {open && row.snapshot != null && <Restore row={row} at={row.snapshot} onOpenChat={onOpenChat} onDone={onDone} />}
     </article>
   );
 }
 
-function Restore({ row, at, onOpenSession, onDone }: { row: TurnRow; at: number; onOpenSession: (id: string) => void; onDone: () => void }) {
+function Restore({ row, at, onOpenChat, onDone }: { row: TurnRow; at: number; onOpenChat: OpenChat; onDone: () => void }) {
   const [later, setLater] = useState<string[]>([]);
   const [confirm, setConfirm] = useState<string[] | null>(null);
   const [diff, setDiff] = useState<{ path: string; patch: string } | null>(null);
@@ -180,7 +181,7 @@ function Restore({ row, at, onOpenSession, onDone }: { row: TurnRow; at: number;
       ) : (
         <div className="tl-acts">
           <button type="button" className="primary" disabled={busy} onClick={() => setConfirm([])}>Restore all {row.files.length}</button>
-          {row.session && <button type="button" className="ghost" onClick={() => onOpenSession(row.session)}>Open chat</button>}
+          {row.session && <button type="button" className="ghost" onClick={() => onOpenChat(row.project, row.session)}>Open chat</button>}
         </div>
       )}
       {message && <p className="tl-note" role="status">{message}</p>}

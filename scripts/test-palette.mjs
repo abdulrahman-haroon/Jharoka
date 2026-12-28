@@ -16,6 +16,8 @@ assert.deepEqual(ids("shop"), ["p2", "c1"]);
 assert.deepEqual(ids("invoice rounding"), ["c1"]);
 assert.deepEqual(ids("pull"), ["g1"]);
 assert.deepEqual(ids("zzz"), []);
+assert.deepEqual(ids("github"), ["g1"]);
+assert.equal(search([...all, e("c2", "Chats", "github login")], "GitHub", groups)[0].id, "g1");
 assert.equal(ids("note").length, 6);
 assert.equal(ids("").filter((i) => i.startsWith("x") || i === "c1").length, 6);
 console.log("palette ok");

@@ -63,7 +63,7 @@ try {
     await cdp.detach();
     console.log("shot", name);
   };
-  const go = async (label) => { await main.keyboard.press("Escape"); await main.locator(`.ide-nav[aria-label="${label}"]`).click(); await wait(2500); };
+  const go = async (label) => { await main.keyboard.press("Escape"); const nav = main.locator(`.ide-nav[aria-label="${label}"]`); if (await nav.count()) await nav.click(); else { await main.keyboard.press("Control+k"); await main.keyboard.type(label); await main.keyboard.press("Enter"); } await wait(2500); };
   const theme = async (mode) => { for (const p of open()) await p.evaluate((m) => localStorage.setItem("agentpulse.mode", m), mode); for (const p of open()) await p.reload(); await wait(6000); };
 
   await main.evaluate(() => localStorage.setItem("agentpulse.setup", JSON.stringify({ seen: true, notifications: "no", voice: "no", speak: "no" })));

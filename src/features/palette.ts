@@ -18,8 +18,10 @@ function score(entry: Entry, terms: string[]) {
 
 export function search<T extends Entry>(entries: T[], query: string, groups: readonly string[]): T[] {
   const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
-  return groups.flatMap((group) => {
-    const own = entries.filter((e) => e.group === group);
+  const asked = terms.join(" ");
+  const page = entries.find((e) => e.group === "Pages" && e.title.toLowerCase() === asked);
+  const hits = groups.flatMap((group) => {
+    const own = entries.filter((e) => e.group === group && e !== page);
     if (!terms.length) return own.slice(0, PER_GROUP);
     return own
       .map((entry) => ({ entry, rank: score(entry, terms) }))
@@ -28,4 +30,5 @@ export function search<T extends Entry>(entries: T[], query: string, groups: rea
       .slice(0, PER_GROUP)
       .map((x) => x.entry);
   });
+  return page ? [page, ...hits] : hits;
 }

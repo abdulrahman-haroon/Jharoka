@@ -32,18 +32,6 @@ function Mark({ x, y, s = 1 }: { x: number; y: number; s?: number }) {
   );
 }
 
-function Card({ x, y, w = 96, h = 54, title, tone = "var(--sh-accent)" }: { x: number; y: number; w?: number; h?: number; title: string; tone?: string }) {
-  return (
-    <g>
-      <rect x={x} y={y} width={w} height={h} rx="10" fill="url(#ob-card)" stroke="var(--sh-hair2)" />
-      <circle cx={x + 14} cy={y + 15} r="4" fill={tone} />
-      <text x={x + 24} y={y + 19} fontSize="11" fontWeight="600" fill="var(--sh-t1)">{title}</text>
-      <rect x={x + 12} y={y + 30} width={w - 24} height="5" rx="2.5" fill="var(--sh-hair2)" />
-      <rect x={x + 12} y={y + 40} width={(w - 24) * 0.6} height="5" rx="2.5" fill="var(--sh-hair)" />
-    </g>
-  );
-}
-
 export function WelcomeArt() {
   return (
     <Scene label="Jharoka watches your coding agents">
@@ -54,19 +42,6 @@ export function WelcomeArt() {
       <circle cx="214" cy="170" r="5" fill="var(--sh-done)" />
       <circle cx="122" cy="50" r="4" fill="var(--sh-accent)" />
       <Mark x={180} y={100} s={1.5} />
-    </Scene>
-  );
-}
-
-export function AgentsArt() {
-  return (
-    <Scene label="Claude Code, Codex and GitHub Copilot connected to Jharoka">
-      <path d="M96 62 L156 92 M264 62 L204 92 M180 150 L180 126" {...line} strokeDasharray="1 7" />
-      <Card x={34} y={34} title="Claude" tone="#d97757" />
-      <Card x={230} y={34} title="Codex" tone="var(--sh-t2)" />
-      <Card x={132} y={140} w={96} title="Copilot" tone="#8b7bff" />
-      <circle cx="180" cy="100" r="30" fill="var(--sh-pane)" stroke="var(--sh-accent)" strokeWidth="2" />
-      <Mark x={180} y={100} s={0.62} />
     </Scene>
   );
 }
@@ -145,25 +120,6 @@ export function SpeakArt() {
         <path d="M0 -10 h8 l12 -10 v40 l-12 -10 h-8 Z" fill="var(--sh-accent)" />
         <path d="M28 -8 q9 8 0 16 M36 -16 q16 16 0 32 M44 -24 q22 24 0 48" {...line} />
       </g>
-    </Scene>
-  );
-}
-
-export function PluginsArt() {
-  return (
-    <Scene label="Plugins from Claude Code load in Jharoka chats">
-      {[[54, 62, "var(--sh-accent)"], [150, 40, "var(--sh-work)"], [246, 62, "var(--sh-need)"]].map(([x, y, c], i) => (
-        <g key={i} transform={`translate(${x} ${y})`}>
-          <rect width="64" height="64" rx="14" fill="url(#ob-card)" stroke={String(c)} strokeWidth="2" />
-          <circle cx="32" cy="-2" r="7" fill="var(--sh-pane)" stroke={String(c)} strokeWidth="2" />
-          <rect x="14" y="22" width="36" height="6" rx="3" fill={String(c)} opacity="0.8" />
-          <rect x="14" y="36" width="24" height="6" rx="3" fill="var(--sh-hair2)" />
-        </g>
-      ))}
-      <path d="M118 94 h32 M214 72 h32" {...line} strokeDasharray="1 6" />
-      <rect x="86" y="144" width="188" height="28" rx="14" fill="url(#ob-card)" stroke="var(--sh-hair2)" />
-      <circle cx="104" cy="158" r="5" fill="var(--sh-done)" />
-      <text x="118" y="162" fontSize="11" fill="var(--sh-t1)">Same settings as Claude Code</text>
     </Scene>
   );
 }

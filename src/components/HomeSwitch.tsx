@@ -8,10 +8,10 @@ export function useHomeView(): [HomeView, (view: HomeView) => void] {
   return [view === "orbit" ? "orbit" : "worklist", setView];
 }
 
-export function HomeSwitch({ view, onView }: { view: HomeView; onView: (view: HomeView) => void }) {
+export function ViewSwitch<T extends string>({ label, options, value, onPick }: { label: string; options: readonly (readonly [T, string, number?])[]; value: string; onPick: (id: T) => void }) {
   return (
-    <div className="sh-switch" role="group" aria-label="Home view">
-      {VIEWS.map(([id, label]) => <button key={id} type="button" aria-pressed={view === id} onClick={() => onView(id)}>{label}</button>)}
+    <div className="sh-switch" role="group" aria-label={label}>
+      {options.map(([id, text, count]) => <button key={id} type="button" aria-pressed={value === id} onClick={() => onPick(id)}>{text}{!!count && <span className="ide-badge">{count}</span>}</button>)}
     </div>
   );
 }

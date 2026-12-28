@@ -22,7 +22,7 @@ function load(): { onboarded: boolean; decided: Decisions } {
   }
 }
 
-export const STEPS = ["welcome", "agents", "connect", "notify", "voice", "spoken", "plugins", "done"] as const;
+export const STEPS = ["welcome", "connect", "notify", "voice", "spoken", "done"] as const;
 
 export function useSetup(hooks: HookStatus | null, sources: Source[]) {
   const [saved, setSaved] = useState(load);
@@ -53,11 +53,11 @@ export function useSetup(hooks: HookStatus | null, sources: Source[]) {
   const ready = settings !== null && voice !== null && clis.length > 0;
 
   const items: SetupItem[] = ready ? [
-    { id: "agent", required: true, step: 1, title: "Install a coding agent", detail: "Jharoka watches Claude Code, Codex and GitHub Copilot. None was found on this computer yet.", state: agentHere ? "done" : "todo" },
-    ...(claudeHere ? [{ id: "hooks" as const, required: true, step: 2, title: "Connect Claude Code", detail: "Without the hooks Jharoka can't tell the moment Claude finishes or needs you.", state: eventHooks ? "done" as const : "todo" as const }] : []),
-    { id: "notify", required: false, step: 3, title: "Choose notifications", detail: "Say whether you want a sound and an alert when an agent finishes or needs you.", state: saved.decided.notify === "yes" ? "done" : saved.decided.notify === "no" ? "declined" : "todo" },
-    { id: "voice", required: false, step: 4, title: "Set up voice", detail: "Talk to your agents from anywhere in Windows. Needs a one-time speech download.", state: settings.voice.enabled && modelReady ? "done" : saved.decided.voice === "no" ? "declined" : "todo" },
-    { id: "spoken", required: false, step: 5, title: "Hear replies out loud", detail: "Jharoka can say when an agent finishes, or asks you something.", state: settings.speak.enabled ? "done" : saved.decided.spoken === "no" ? "declined" : "todo" },
+    { id: "agent", required: true, step: 0, title: "Install a coding agent", detail: "Jharoka watches Claude Code, Codex and GitHub Copilot. None was found on this computer yet.", state: agentHere ? "done" : "todo" },
+    ...(claudeHere ? [{ id: "hooks" as const, required: true, step: 1, title: "Connect Claude Code", detail: "Without the hooks Jharoka can't tell the moment Claude finishes or needs you.", state: eventHooks ? "done" as const : "todo" as const }] : []),
+    { id: "notify", required: false, step: 2, title: "Choose notifications", detail: "Say whether you want a sound and an alert when an agent finishes or needs you.", state: saved.decided.notify === "yes" ? "done" : saved.decided.notify === "no" ? "declined" : "todo" },
+    { id: "voice", required: false, step: 3, title: "Set up voice", detail: "Talk to your agents from anywhere in Windows. Needs a one-time speech download.", state: settings.voice.enabled && modelReady ? "done" : saved.decided.voice === "no" ? "declined" : "todo" },
+    { id: "spoken", required: false, step: 4, title: "Hear replies out loud", detail: "Jharoka can say when an agent finishes, or asks you something.", state: settings.speak.enabled ? "done" : saved.decided.spoken === "no" ? "declined" : "todo" },
   ] : [];
 
   const required = items.filter((i) => i.required && i.state === "todo");

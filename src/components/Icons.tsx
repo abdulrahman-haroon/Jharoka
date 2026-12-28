@@ -29,6 +29,7 @@ export const ClockIcon = ({ size = 14 }: P) => svg(size, <><circle cx="12" cy="1
 export const GraphIcon = ({ size = 18 }: P) => svg(size, <><circle cx="6" cy="6" r="2.5" /><circle cx="18" cy="8" r="2.5" /><circle cx="10" cy="18" r="2.5" /><path d="M8.4 6.4l7.2 1.2M7 8.3l2.2 7.4M16.4 10l-4.8 6.2" /></>);
 export const SearchIcon = ({ size = 16 }: P) => svg(size, <><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></>);
 export const PlugIcon = ({ size = 18 }: P) => svg(size, <><path d="M9 7V3" /><path d="M15 7V3" /><path d="M6 7h12v4a6 6 0 0 1-12 0z" /><path d="M12 17v4" /></>);
+export const PushPinIcon = ({ size = 18 }: P) => svg(size, <><path d="M9 4h6l-1 6 3 3v2H7v-2l3-3z" /><path d="M12 15v6" /></>);
 export const PinIcon = ({ size = 18 }: P) => svg(size, <><rect x="3" y="5" width="18" height="12" rx="3" /><path d="M8 21h8" /></>);
 export const CloseIcon = ({ size = 14 }: P) => svg(size, <><path d="M6 6l12 12" /><path d="M18 6L6 18" /></>);
 export const CheckIcon = ({ size = 14 }: P) => svg(size, <path d="M5 12.5l4.5 4.5L19 7" />);

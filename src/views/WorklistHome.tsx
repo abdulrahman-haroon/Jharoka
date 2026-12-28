@@ -27,7 +27,7 @@ type Props = {
   onChat: (project: string, session: string) => void;
   onProject: (name: string) => void;
   onAdd: () => void;
-  onAllSessions: () => void;
+  onAllSessions: () => void; onTimeline: () => void;
   onChange: () => void;
 };
 
@@ -112,7 +112,7 @@ function Timeline({ entries, days, start, now, selected, onPick, onOpen, onClose
   );
 }
 
-export function WorklistHome({ data, tasks, projects, voice, onTask, onChat, onProject, onAdd, onAllSessions, onChange }: Props) {
+export function WorklistHome({ data, tasks, projects, voice, onTask, onChat, onProject, onAdd, onAllSessions, onTimeline, onChange }: Props) {
   const [reviewed, markReviewed] = useReviewed();
   const [pick, setPick] = useState<Pick | null>(null);
   const [timeline, setTimeline] = useStored("agentpulse.timeline", "on");
@@ -166,7 +166,14 @@ export function WorklistHome({ data, tasks, projects, voice, onTask, onChat, onP
         <h1 className="sr-only">Home</h1>
         <div className="wl-scroll">
           <TaskBox projects={projects} voice={voice} onStarted={(id) => { setPick({ id: `task:${id}`, section: "work" }); onChange(); }} onAdd={onAdd} />
-          {lists.need.length === 0 && (
+          {projects.length === 0 && tasks.length === 0 && (
+            <ol className="wl-start" aria-label="Get started">
+              <li><div><b>Add a project folder</b><span>Or just use your agent once in any folder and it appears by itself.</span></div><button type="button" className="sh-btn sh-pri" onClick={onAdd}>Add a project</button></li>
+              <li><div><b>Give an agent a task</b><span>Type it above, or keep working in your terminal or VS Code. Both show up here.</span></div></li>
+              <li><div><b>See what changed, and undo it</b><span>Every turn lands on the Timeline with its files, cost and checks.</span></div><button type="button" className="sh-btn" onClick={onTimeline}>Open Timeline</button></li>
+            </ol>
+          )}
+          {lists.need.length === 0 && (projects.length > 0 || tasks.length > 0) && (
             <p className="wl-calm">
               <CheckIcon size={15} />
               <span><b>Nothing needs you.</b> {lists.work.length === 0 ? "No agent is working right now." : `${plural(lists.work.length, "agent")} working.`}</span>

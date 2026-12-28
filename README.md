@@ -20,7 +20,7 @@ A local Windows tray app for AI coding agents. See what Claude Code, GitHub Copi
 - **One sentence in, a clear task out.** Type "add a signup page". Jharoka writes the full prompt, asks what is missing and picks the tools.
 - **Your own accounts.** Claude, Codex or Copilot can write the better prompt. No extra subscription, no Jharoka server.
 
-New in 0.14.0. How this was measured, and its limits, is [below](#lower-cost-per-chat).
+How this was measured, and its limits, is [below](#lower-cost-per-chat).
 
 ## What it does
 
@@ -46,7 +46,7 @@ New in 0.14.0. How this was measured, and its limits, is [below](#lower-cost-per
 | **"Replying late costs more."** | A countdown under Claude chats shows how long the chat stays cached at the low price. |
 | **"Which agent is waiting for me?"** | One list, notifications and a floating widget for all your agents. |
 
-The **Timeline** page lists every turn from all three agents: what you asked, the files changed, the tokens and cost, and the result of the checks. The Timeline, the usage warning, the countdown and the outside-project warning arrive in the next release.
+The **Timeline** page lists every turn from all three agents: what you asked, the files changed, the tokens and cost, and the result of the checks.
 
 ### Before you turn on Undo
 

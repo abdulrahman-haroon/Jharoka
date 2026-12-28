@@ -23,6 +23,12 @@
 .wl-select { max-width: 240px; height: 32px; padding: 0 10px 0 11px; border: 0; border-radius: 8px; background: var(--sh-raise); color: var(--sh-t1); font: 560 13px/20px var(--sh-font); }
 .wl-select:hover { background: var(--sh-hover); }
 
+.wl-start { display: grid; gap: 8px; margin: 0; padding: 4px 20px 16px; list-style: none; counter-reset: step; }
+.wl-start li { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--sh-hair); border-radius: 10px; counter-increment: step; }
+.wl-start li::before { content: counter(step); flex: none; width: 22px; height: 22px; border: 1px solid var(--sh-hair2); border-radius: 50%; color: var(--sh-t2); font: 600 12px/20px var(--sh-font); text-align: center; }
+.wl-start div { display: grid; flex: 1; gap: 2px; min-width: 0; }
+.wl-start b { font-weight: 620; color: var(--sh-t1); }
+.wl-start span { color: var(--sh-t2); }
 .wl-calm { display: flex; align-items: center; gap: 8px; padding: 0 20px 10px; color: var(--sh-t2); }
 .wl-calm svg { flex: none; color: var(--sh-done); }
 .wl-calm b { font-weight: 620; color: var(--sh-t1); }
@@ -42,7 +48,7 @@
 
 .wl-row { display: grid; grid-template-columns: 16px minmax(0, 1fr) minmax(0, 140px) 64px 64px; align-items: center; gap: 12px; width: 100%; height: 30px; padding: 0 18px 0 32px; border: 0; background: transparent; color: var(--sh-t1); text-align: left; cursor: pointer; }
 .wl-row:hover { background: var(--sh-hover); }
-.wl-row[aria-pressed="true"] { background: var(--sh-sel); }
+.wl-row[aria-pressed="true"] { background: var(--sh-raise); }
 .wl-what { display: flex; gap: 10px; min-width: 0; white-space: nowrap; }
 .wl-what b { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
 .wl-what span { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--sh-t2); }

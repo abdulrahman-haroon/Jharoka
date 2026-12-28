@@ -1,13 +1,14 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { claudePlugins, connectHooks, ttsTest, voiceInstall, voiceStatus, type HookStatus, type Plugin, type VoiceStatus } from "../../api";
+import { connectHooks, ttsTest, voiceInstall, voiceStatus, type HookStatus, type VoiceStatus } from "../../api";
 import { hotkeyLabel } from "../../features/voice";
-import { AgentsArt, ConnectArt, DoneArt, NotifyArt, PluginsArt, SpeakArt, VoiceArt, WelcomeArt } from "./Art";
+import { ConnectArt, DoneArt, NotifyArt, SpeakArt, VoiceArt, WelcomeArt } from "./Art";
 import { STEPS, type Setup } from "./useSetup";
 
 type Props = { setup: Setup; hooks: HookStatus | null; setHooks: (s: HookStatus) => void; start: number; onClose: () => void; onSettings: (tab: "voice" | "agents" | "notifications") => void };
 
-const ART = [WelcomeArt, AgentsArt, ConnectArt, NotifyArt, VoiceArt, SpeakArt, PluginsArt, DoneArt];
-const TITLES = ["Welcome to Jharoka", "Your coding agents", "Connect Claude Code", "Notifications", "Talk to your agents", "Hear replies out loud", "Your Claude Code plugins", "You're all set"];
+const ART = [WelcomeArt, ConnectArt, NotifyArt, VoiceArt, SpeakArt, DoneArt];
+const TITLES = ["Welcome to Jharoka", "Connect Claude Code", "Notifications", "Talk to your agents", "Hear replies out loud", "You're all set"];
+const DONE = STEPS.length - 1;
 
 function Pill({ tone, children }: { tone: "ok" | "todo" | "off"; children: ReactNode }) {
   return <span className={`ob-pill ob-pill-${tone}`}>{children}</span>;
@@ -39,15 +40,13 @@ export function Wizard({ setup, hooks, setHooks, start, onClose, onSettings }: P
   const [step, setStep] = useState(Math.min(Math.max(start, 0), STEPS.length - 1));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [plugins, setPlugins] = useState<Plugin[] | null>(null);
   const [voice, setVoice] = useState<VoiceStatus | null>(setup.voice);
   const Art = ART[step];
   const s = setup.settings;
   const state = (id: string) => setup.items.find((i) => i.id === id)?.state;
 
-  useEffect(() => { if (step === 6) claudePlugins().then(setPlugins).catch(() => setPlugins([])); }, [step]);
   useEffect(() => {
-    if (step !== 4) return;
+    if (step !== 3) return;
     const tick = () => voiceStatus().then(setVoice).catch(() => {});
     tick();
     const t = setInterval(tick, 800);
@@ -60,7 +59,7 @@ export function Wizard({ setup, hooks, setHooks, start, onClose, onSettings }: P
     setError("");
     try { await f(); } catch (e) { setError(String(e)); } finally { setBusy(false); }
   };
-  const go = (to: number) => { setError(""); setStep(Math.min(Math.max(to, 0), STEPS.length - 1)); };
+  const go = (to: number) => { setError(""); setStep(to); };
   const finish = () => { setup.finish(); onClose(); };
 
   const clis = setup.clis;
@@ -70,45 +69,35 @@ export function Wizard({ setup, hooks, setHooks, start, onClose, onSettings }: P
   const downloading = !!voice?.installing;
   const voiceReady = !!voice?.engine && !!fast?.installed;
   const firstAgent = (clis.find((c) => c.installed)?.id ?? "claude") as "claude" | "copilot" | "codex";
-  const last = step === STEPS.length - 1;
+  const path = step === 3 || step === 4 ? [3, 4, DONE] : setup.claudeHere ? [0, 1, 2, DONE] : [0, 2, DONE];
+  const at = path.indexOf(step);
+  const last = step === DONE;
 
   return (
     <div className="ob-scrim" role="dialog" aria-modal="true" aria-label="Set up Jharoka">
       <div className="ob-panel sh-glass">
         <div className="ob-art-wrap"><Art /></div>
         <div className="ob-body">
-          <p className="ob-step">Step {step + 1} of {STEPS.length}</p>
-          <h2 className="ob-title">{last && setup.items.some((i) => i.state === "todo") ? "Almost there" : TITLES[step]}</h2>
+          <p className="ob-step">Step {at + 1} of {path.length}</p>
+          <h2 className="ob-title">{last && setup.required.length > 0 ? "Almost there" : TITLES[step]}</h2>
 
           {step === 0 && (
             <>
-              <p className="ob-lead">Jharoka sits in your tray and tells you the moment a coding agent finishes, needs your answer, or goes quiet. You can also talk to your agents from anywhere in Windows.</p>
-              <ul className="ob-points">
-                <li>Everything stays on this computer unless you turn something on.</li>
-                <li>It takes about two minutes, and every choice can be changed later.</li>
+              <p className="ob-lead">See what your AI agents did, and undo it. Jharoka also tells you the moment one finishes or needs your answer.</p>
+              <ul className="ob-rows">
+                {clis.map((c) => (
+                  <Row key={c.id} title={c.label} pill={<Pill tone={c.installed ? "ok" : "off"}>{c.installed ? "Found" : "Not installed"}</Pill>}
+                    action={!c.installed ? <a className="ob-link" href={c.install_url} target="_blank" rel="noreferrer">How to install</a> : undefined} />
+                ))}
               </ul>
+              {!clis.some((c) => c.installed) && <p className="ob-warn">No agent was found. Install one, use it once, then check again.</p>}
+              {!clis.some((c) => c.installed) && <div className="ob-actions"><button type="button" className="sh-btn" onClick={setup.refresh}>Check again</button></div>}
+              <p className="ob-note">It only reads their session logs. Everything stays on this computer unless you turn something on.</p>
             </>
           )}
 
           {step === 1 && (
             <>
-              <p className="ob-lead">Jharoka works with the agents you already use. It only reads their session logs.</p>
-              <ul className="ob-rows">
-                {clis.map((c) => (
-                  <Row key={c.id} title={c.label} hint={c.installed ? "Found on this computer" : "Not found on this computer"} pill={<Pill tone={c.installed ? "ok" : "off"}>{c.installed ? "Installed" : "Not installed"}</Pill>}
-                    action={!c.installed ? <a className="ob-link" href={c.install_url} target="_blank" rel="noreferrer">How to install</a> : undefined} />
-                ))}
-              </ul>
-              {!clis.some((c) => c.installed) && <p className="ob-warn">No agent was found. Install one, use it once, then check again.</p>}
-              <div className="ob-actions"><button type="button" className="sh-btn" onClick={setup.refresh}>Check again</button></div>
-            </>
-          )}
-
-          {step === 2 && (
-            <>
-              {!setup.claudeHere ? (
-                <p className="ob-lead">Claude Code wasn't found on this computer, so there is nothing to connect. You can skip this step.</p>
-              ) : (
                 <>
                   <p className="ob-lead">Claude Code can tell Jharoka the moment something changes, through small “hooks”. That is what makes Working, Needs you and Done instant.</p>
                   <ul className="ob-points">
@@ -120,11 +109,10 @@ export function Wizard({ setup, hooks, setHooks, start, onClose, onSettings }: P
                       action={!eventHooks ? <button type="button" className="sh-btn sh-pri" disabled={busy} onClick={() => run(async () => setHooks(await connectHooks()))}>Connect</button> : undefined} />
                   </ul>
                 </>
-              )}
             </>
           )}
 
-          {step === 3 && s && (
+          {step === 2 && s && (
             <>
               <p className="ob-lead">Do you want a sound and a desktop alert when an agent finishes or needs your answer?</p>
               <div className="ob-choices" role="radiogroup" aria-label="Notifications">
@@ -135,7 +123,7 @@ export function Wizard({ setup, hooks, setHooks, start, onClose, onSettings }: P
             </>
           )}
 
-          {step === 4 && s && (
+          {step === 3 && s && (
             <>
               <p className="ob-lead">Press <kbd>{hotkeyLabel(s.voice.hotkey)}</kbd> anywhere, say what you want, then click <b>Done</b>. Speech is turned into text on this computer.</p>
               <ul className="ob-rows">
@@ -154,7 +142,7 @@ export function Wizard({ setup, hooks, setHooks, start, onClose, onSettings }: P
             </>
           )}
 
-          {step === 5 && s && (
+          {step === 4 && s && (
             <>
               <p className="ob-lead">Jharoka can say a short line out loud when an agent finishes, or when it needs your OK. Code is never read aloud.</p>
               <div className="ob-choices" role="radiogroup" aria-label="Spoken replies">
@@ -165,28 +153,15 @@ export function Wizard({ setup, hooks, setHooks, start, onClose, onSettings }: P
             </>
           )}
 
-          {step === 6 && (
-            <>
-              <p className="ob-lead">Chats you start from Jharoka run the same Claude Code with your own settings, so the plugins you turned on in VS Code or the terminal load here too.</p>
-              {plugins === null && <p className="ob-note">Reading your plugins…</p>}
-              {plugins && plugins.length === 0 && <p className="ob-lead">No plugins are installed in Claude Code on this computer.</p>}
-              {plugins && plugins.length > 0 && (
-                <div className="ob-chips">
-                  {plugins.map((p) => <span key={p.id} className={`ob-chip ${p.enabled ? "" : "ob-chip-off"}`} title={p.description}>{p.name}{p.enabled ? "" : " (off)"}</span>)}
-                </div>
-              )}
-              <p className="ob-note">Click “plugins” in the top bar any time to see what each one adds.</p>
-            </>
-          )}
-
-          {step === 7 && (
+          {step === DONE && (
             <>
               <ul className="ob-rows">
                 {setup.items.map((i) => (
-                  <Row key={i.id} title={i.title} pill={<Pill tone={i.state === "done" ? "ok" : i.state === "declined" ? "off" : "todo"}>{i.state === "done" ? "Done" : i.state === "declined" ? "Skipped" : "Not done yet"}</Pill>} />
+                  <Row key={i.id} title={i.title} pill={<Pill tone={i.state === "done" ? "ok" : i.state === "declined" || !i.required ? "off" : "todo"}>{i.state === "done" ? "Done" : i.state === "declined" ? "Skipped" : i.required ? "Not done yet" : "Optional"}</Pill>}
+                    action={i.state === "todo" ? <button type="button" className="sh-btn" onClick={() => go(i.step)}>Set up</button> : undefined} />
                 ))}
               </ul>
-              <p className="ob-note">Anything not done stays pinned at the top until you finish or skip it. Reopen this guide from Settings any time.</p>
+              <p className="ob-note">Next: use your agent as you normally do, then open Timeline to see what it changed. This guide is also in Settings.</p>
             </>
           )}
 
@@ -194,9 +169,9 @@ export function Wizard({ setup, hooks, setHooks, start, onClose, onSettings }: P
         </div>
         <footer className="ob-foot">
           <button type="button" className="sh-btn sh-ghost" onClick={onClose}>{last ? "Close" : "Not now"}</button>
-          <span className="ob-dots" aria-hidden="true">{STEPS.map((_, i) => <i key={i} className={i === step ? "ob-dot-on" : ""} />)}</span>
-          {step > 0 && <button type="button" className="sh-btn" onClick={() => go(step - 1)}>Back</button>}
-          {!last ? <button type="button" className="sh-btn sh-pri" disabled={busy} onClick={() => go(step + 1)}>{step === 0 ? "Get started" : "Next"}</button> : <button type="button" className="sh-btn sh-pri" onClick={finish}>Finish</button>}
+          <span className="ob-dots" aria-hidden="true">{path.map((i) => <i key={i} className={i === step ? "ob-dot-on" : ""} />)}</span>
+          {at > 0 && <button type="button" className="sh-btn" onClick={() => go(path[at - 1])}>Back</button>}
+          {!last ? <button type="button" className="sh-btn sh-pri" disabled={busy} onClick={() => go(path[at + 1])}>{step === 0 ? "Get started" : "Next"}</button> : <button type="button" className="sh-btn sh-pri" onClick={finish}>Finish</button>}
         </footer>
       </div>
     </div>

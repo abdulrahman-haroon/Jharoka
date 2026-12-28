@@ -188,7 +188,7 @@ pub struct FileData {
     pub agents: HashMap<String, SubAgent>,
     pub turns: HashMap<String, Vec<Turn>>,
     pub(crate) version: String,
-    pub(crate) checking: HashMap<String, (String, String, bool)>,
+    pub(crate) checking: HashMap<String, (String, String, turns::After)>,
     /// Newest plan limits seen in this file, with when they were reported.
     pub limits: Option<(Timestamp, Vec<PlanLimit>)>,
     by_key: HashMap<String, usize>,

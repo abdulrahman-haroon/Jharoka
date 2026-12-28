@@ -23,7 +23,7 @@ export const Avatar = ({ name, size = 34 }: { name: string; size?: number }) => 
   );
 };
 
-export function ProjectsView({ data, selected, onSelect, onOpenSession }: { data: Dashboard | null; selected: string | null; onSelect: (project: string | null) => void; onOpenSession: (id: string) => void }) {
+export function ProjectsView({ onAdd, data, selected, onSelect, onOpenSession }: { onAdd: () => void; data: Dashboard | null; selected: string | null; onSelect: (project: string | null) => void; onOpenSession: (id: string) => void }) {
   const [rows, setRows] = useState<SessionRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -39,7 +39,7 @@ export function ProjectsView({ data, selected, onSelect, onOpenSession }: { data
   if (selected) return <ProjectPage project={selected} data={data} list={projects.find(([n]) => n === selected)?.[1] ?? []} onBack={() => onSelect(null)} onOpenSession={onOpenSession} />;
   if (error) return <p className="callout callout-error" role="alert">Couldn't load projects: {error}</p>;
   if (!rows) return <div className="loading"><span className="loading-bar" /></div>;
-  if (projects.length === 0) return <div className="empty"><h3>No projects yet</h3><p className="muted">They appear once an agent has worked in a folder.</p></div>;
+  if (projects.length === 0) return <div className="empty"><h3>No projects yet</h3><p className="muted">Add a folder, or use your agent in one and it appears by itself.</p><button type="button" className="sh-btn sh-pri" onClick={onAdd}>Add a project</button></div>;
 
   const cost = (l: SessionRow[]) => l.reduce((s, r) => s + r.cost, 0);
   const shown = projects

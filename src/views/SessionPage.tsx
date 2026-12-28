@@ -16,7 +16,7 @@ const LONG_SESSION = 150;
 
 type Notice = { ok: boolean; text: string } | null;
 
-export function SessionPage({ id, data, onBack }: { id: string; data: Dashboard | null; onBack: () => void }) {
+export function SessionPage({ id, data, onBack, onTitle }: { id: string; data: Dashboard | null; onBack: () => void; onTitle: (id: string, title: string) => void }) {
   const [row, setRow] = useState<SessionRow | null | undefined>(undefined);
   const [tab, setTab] = useState<Tab>("history");
   const [summary, setSummary] = useState<string | null>(null);
@@ -33,6 +33,8 @@ export function SessionPage({ id, data, onBack }: { id: string; data: Dashboard 
 
   const load = useCallback(() => sessionHistory().then((rows) => setRow(rows.find((r) => r.id === id) ?? null)).catch((e) => setNotice({ ok: false, text: String(e) })), [id]);
   useEffect(() => { load(); }, [load]);
+  const name = row ? row.marks.name || row.title || row.last_prompt : "";
+  useEffect(() => { if (name) onTitle(id, name); }, [id, name, onTitle]);
   const writeSummary = useCallback(() => handoff(id).then(setSummary).catch((e) => setNotice({ ok: false, text: String(e) })), [id]);
   useEffect(() => { writeSummary(); }, [writeSummary]);
   useEffect(() => { if (row && (row.provider === "claude" || row.provider === "codex" || row.provider === "copilot")) setAgent(row.provider); }, [row?.provider]);

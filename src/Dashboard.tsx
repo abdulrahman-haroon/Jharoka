@@ -4,9 +4,9 @@ import { STUDIO_EVENT } from "./features/studio";
 import "./studio.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { gigabytes, useMachine } from "./features/machine";
-import { PAGES, type PageId } from "./features/pages";
+import { hubOf, PAGES, TAB_LABELS, type PageId } from "./features/pages";
 import { useStored } from "./features/useStored";
-import { claudeCatalog, claudeModels, type ClaudeModelInfo, refreshUsage as refreshUsageNow, autoCheckEnabled, backgroundTasks, appVersion, checkUpdate, claudePlugins, getSettings, hookStatus, markSessionChecked, takeNav, taskList, toggleWidget, useDashboard, voiceContext, workspaceProjects, projectGroups, type Groups, type AgentTask, type BackgroundTask, type HookStatus, type Nav, type Project, type UpdateInfo, type VoiceSettings } from "./api";
+import { claudeCatalog, claudeModels, type ClaudeModelInfo, refreshUsage as refreshUsageNow, autoCheckEnabled, backgroundTasks, checkUpdate, claudePlugins, getSettings, hookStatus, markSessionChecked, takeNav, taskList, toggleWidget, useDashboard, voiceContext, workspaceProjects, projectGroups, type Groups, type AgentTask, type BackgroundTask, type HookStatus, type Nav, type Project, type UpdateInfo, type VoiceSettings } from "./api";
 import { RefreshIcon, PlugIcon, PlusIcon, SpinIcon } from "./components/Icons";
 import { SessionsView } from "./views/SessionsView";
 import { ProjectsView } from "./views/ProjectsView";
@@ -46,7 +46,7 @@ import { useBackForward } from "./features/useBackForward";
 import { CloseDialog } from "./components/ide/CloseDialog";
 import { dropDraft, hasDraft } from "./features/drafts";
 import { Meter, usageTitle } from "./components/ide/Meter";
-import { HomeSwitch, useHomeView } from "./components/HomeSwitch";
+import { ViewSwitch, useHomeView } from "./components/HomeSwitch";
 import { AddProjectDialog } from "./components/AddProjectDialog";
 import { buildGroups, useGroupPick } from "./features/groups";
 import { claudeFiveHour, claudeWeek, projectInfos } from "./features/projects";
@@ -86,6 +86,8 @@ export default function Dashboard() {
   const [query, setQuery] = useState("");
   const [setupTab, setSetupTab] = useState<"general" | "voice" | "agents">("agents");
   const [openSessionId, setOpenSessionId] = useState<string | null>(null);
+  const [details, setDetails] = useState({ id: "", title: "" });
+  const onDetails = useCallback((id: string, title: string) => setDetails({ id, title }), []);
   const [openProject, setOpenProject] = useState<string | null>(null);
   const [cockpit, setCockpit] = useState<CockpitTarget>({ project: "", task: null, session: null, seq: 0 });
   const [menu, setMenu] = useState(false);
@@ -160,8 +162,6 @@ export default function Dashboard() {
   const recheck = useCallback(() => { hookStatus().then(setHooks).catch(() => {}); }, []);
   useEffect(recheck, [recheck]);
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
-  const [version, setVersion] = useState("");
-  useEffect(() => { appVersion().then(setVersion).catch(() => {}); }, []);
   useEffect(() => { if (autoCheckEnabled()) checkUpdate().then(setUpdate).catch(() => {}); }, []);
 
   const [sideOff, setSideOff] = useState(() => localStorage.getItem("agentpulse.sideOff") === "1");
@@ -249,7 +249,22 @@ export default function Dashboard() {
     setPage(id as PageId);
   };
 
+  const [workMode, setWorkMode] = useStored("agentpulse.workMode", "cockpit");
+  useEffect(() => { if (page === "cockpit" || page === "code") setWorkMode(page); }, [page, setWorkMode]);
+  const showCode = () => {
+    const name = cockpit.project || infos[0]?.name;
+    setMenu(false);
+    setOpenSessionId(null);
+    if (name && localStorage.getItem("agentpulse.codeProject") !== name) openCode({ project: name });
+    else setPage("code");
+  };
+  const showChat = () => {
+    const name = localStorage.getItem("agentpulse.codeProject");
+    if (name && name !== cockpit.project && infos.some((p) => p.name === name)) openCockpit(name);
+    else navigate("cockpit");
+  };
   const current = PAGES.find((p) => p.id === page)!;
+  const hub = hubOf(page)!;
   const cockpitProject = cockpit.project || infos[0]?.name || "";
   const [chats, setChats] = useState<ChatTab[]>(savedChats);
   useEffect(() => { try { localStorage.setItem(CHATS_KEY, JSON.stringify(chats)); } catch { return; } }, [chats]);
@@ -268,13 +283,15 @@ export default function Dashboard() {
     if (!tab) { setChats((all) => all.filter(used)); return; }
     setCockpit((c) => ({ ...c, project: tab.project, task: tab.task, session: tab.task ? null : tab.session, fresh: !tab.task && !tab.session }));
     const place = (all: ChatTab[]) => {
+      let shown = tab;
       const at = all.findIndex((t) => tabKey(t) === tabKey(tab) || (!!tab.session && t.session === tab.session));
       const blank = previous === `new:${tab.project}` ? all.findIndex((t) => tabKey(t) === previous) : -1;
       if (at < 0 && blank >= 0) return all.map((t, i) => (i === blank ? tab : t));
       if (at < 0) return [...all, tab].slice(-MAX_TABS);
       const agent = tab.agent ?? all[at].agent;
-      if (all[at].title === tab.title && all[at].agent === agent && tabKey(all[at]) === tabKey(tab)) return all;
-      return all.map((t, i) => (i === at ? { ...tab, agent } : t));
+      if (shown.title === "Conversation") shown = { ...shown, title: all[at].title };
+      if (all[at].title === shown.title && all[at].agent === agent && tabKey(all[at]) === tabKey(shown)) return all;
+      return all.map((t, i) => (i === at ? { ...shown, agent } : t));
     };
     const known = chatsRef.current.find((t) => tabKey(t) === tabKey(tab) || (!!tab.session && t.session === tab.session)) ?? chatsRef.current.find((t) => previous === `new:${tab.project}` && tabKey(t) === previous);
     if (known && tabKey(known) !== tabKey(tab)) renameTab.current(tabKey(known), tabKey(tab));
@@ -298,19 +315,29 @@ export default function Dashboard() {
     if (shownChat && document.hasFocus() && data?.unchecked.includes(shownChat)) markSessionChecked(shownChat).then(reload).catch(() => {});
   }, [shownChat, data]);
   const draftKeys = (tab: ChatTab) => [tab.task, tab.session && `row:${tab.session}`, !tab.task && !tab.session && `new:${tab.project}`].filter((k): k is string => !!k);
+  const chatInCode = (tab: ChatTab) => {
+    const task = agentTasks.some((t) => t.id === tab.task) ? tab.task : null;
+    setCockpit((c) => ({ project: tab.project, task, session: tab.session, fresh: !task && !tab.session, seq: c.seq + 1 }));
+    openCode({ project: tab.project, chat: true });
+  };
+  const inCode = page === "code" && !openSessionId;
   const closeChat = (tab: ChatTab) => (draftKeys(tab).some(hasDraft) ? setClosing(tab) : removeChat(tab));
   const removeChat = (tab: ChatTab) => {
     draftKeys(tab).forEach(dropDraft);
     setClosing(null);
     setChats((all) => all.filter((t) => tabKey(t) !== tabKey(tab)));
-    if (page === "cockpit" && selected === tabKey(tab)) navigate("home");
+    if (selected !== tabKey(tab)) return;
+    const next = chats.find((t) => tabKey(t) !== tabKey(tab));
+    if (inCode && next) chatInCode(next);
+    else if (inCode || page === "cockpit") navigate("home");
   };
 
+  const detailsTab = (name: string) => ({ id: "session", label: name ? `Details · ${name}` : "Chat details", title: name ? `Details of the chat: ${name}` : "Chat details", icon: null });
   const pinnedTabs = readList(pins);
   const openOrder = readList(tabOrder);
   const candidates: TabItem[] = [
     ...chats.map((t) => ({ id: tabKey(t), label: t.title, title: `${t.project}: ${t.title}`, icon: <><ProjectMark project={t.project} />{t.agent && <span className="tab-agent" role="img" aria-label={providerName(t.agent)}><AgentIcon provider={t.agent} /></span>}</> })),
-    ...(openSessionId ? [{ id: "session", label: "Session", title: "Session", icon: null }] : []),
+    ...(openSessionId ? [detailsTab(details.id === openSessionId ? details.title : "")] : []),
   ];
   const tabIds = arrange(candidates.map((t) => t.id), openOrder, pinnedTabs);
   const tabItems = tabIds.map((id) => candidates.find((t) => t.id === id)!);
@@ -324,7 +351,7 @@ export default function Dashboard() {
   };
   const openTab = (id: string) => {
     const chat = chats.find((t) => tabKey(t) === id);
-    if (chat) openChat(chat);
+    if (chat) (inCode ? chatInCode : openChat)(chat);
   };
   const closeTab = (id: string) => {
     const chat = chats.find((t) => tabKey(t) === id);
@@ -334,7 +361,7 @@ export default function Dashboard() {
   };
   const closeMany = (ids: string[], keep: string) => {
     const gone = new Set(ids.filter((id) => !chats.some((t) => tabKey(t) === id && draftKeys(t).some(hasDraft))));
-    const shown = openSessionId ? "session" : page === "cockpit" ? selected : page;
+    const shown = openSessionId ? "session" : page === "cockpit" || page === "code" ? selected : page;
     setChats((all) => all.filter((t) => !gone.has(tabKey(t))));
     if (gone.has("session")) setOpenSessionId(null);
     if (gone.has(shown)) openTab(keep);
@@ -342,8 +369,10 @@ export default function Dashboard() {
   const pinTab = (id: string) => setPins(JSON.stringify(pinnedTabs.includes(id) ? pinnedTabs.filter((p) => p !== id) : [...pinnedTabs, id]));
   const moveTab = (id: string, target: string) => setTabOrder(JSON.stringify(moveTo(tabIds, id, target)));
   const newTask = () => {
-    const here = page === "code" && !openSessionId ? localStorage.getItem("agentpulse.codeProject") : null;
-    openCockpit(here || voiceProject || cockpitProject, { fresh: true });
+    if (!inCode) return openCockpit(voiceProject || cockpitProject, { fresh: true });
+    const name = localStorage.getItem("agentpulse.codeProject") || voiceProject || cockpitProject;
+    setCockpit((c) => ({ project: name, task: null, session: null, fresh: true, seq: c.seq + 1 }));
+    openCode({ project: name, chat: true });
   };
 
   const phase = voice.view?.phase ?? "idle";
@@ -358,14 +387,19 @@ export default function Dashboard() {
   const fullBleed = !openSessionId && (page === "home" || page === "cockpit" || page === "code");
   const onHome = fullBleed && page === "home";
   const live = data ? Math.max(data.needs_you, data.approvals.length) || undefined : undefined;
-  const badges = { live, review: data?.unchecked.length || undefined, cockpit: taskPending || undefined, setup: setupNeeded ? "dot" as const : undefined, updates: update?.available ? "dot" as const : undefined };
+  const badges: Record<string, number | "dot" | undefined> = { home: live, live, review: data?.unchecked.length || undefined, cockpit: taskPending || undefined, setup: setupNeeded ? "dot" as const : undefined, updates: update?.available ? "dot" as const : undefined };
   const refreshAll = () => { reload(); loadAgentTasks(); };
 
   return (
     <ProjectGroupLabel.Provider value={groupLabelOf}><ModelCatalog.Provider value={seenModels}><ClaudeCatalog.Provider value={catalog}>
     <div className={`shell ${collapsed ? "side-off" : ""}`}>
       <TitleBar onSearch={() => setMenu(true)}>
-        {onHome && <HomeSwitch view={homeView} onView={setHomeView} />}
+        {!openSessionId && hub.label === "Home" && (
+          <ViewSwitch label="Home view" value={page === "home" ? homeView : page} options={[["worklist", "Worklist"], ["orbit", "Orbit"], ["live", "Live", live], ["review", "Review", data?.unchecked.length]] as const} onPick={(id) => { if (id === "live" || id === "review") navigate(id); else { setHomeView(id); navigate("home"); } }} />
+        )}
+        {!openSessionId && hub.label === "Workspace" && (
+          <ViewSwitch label="Workspace view" value={page} options={[["cockpit", "Chat"], ["code", "Code"]] as const} onPick={(id) => (id === "code" ? showCode() : showChat())} />
+        )}
         <button type="button" className="ide-new" title="Start a new task" onClick={newTask}><PlusIcon size={13} />New task</button>
       </TitleBar>
       <Sidebar
@@ -375,18 +409,17 @@ export default function Dashboard() {
         pages={PAGES}
         current={openSessionId ? "" : page}
         badges={badges}
-        version={version}
-        onPage={navigate}
+        onPage={(id) => (id === "cockpit" && workMode === "code" ? showCode() : navigate(id))}
         onWidget={() => toggleWidget()}
       />
       <div className="sh-slot"><SetupBar setup={setup} onOpen={setWizard} /></div>
 
       <div className="ide-main">
         {closing && <CloseDialog title={closing.title} onKeep={() => setClosing(null)} onClose={() => removeChat(closing)} />}
-        {tabItems.length > 0 && (page !== "code" || !!openSessionId) && <Tabs
+        {tabItems.length > 0 && <Tabs
           items={tabItems}
           pinned={pinnedTabs}
-          active={openSessionId ? "session" : page === "cockpit" ? selected : page}
+          active={openSessionId ? "session" : page === "cockpit" || page === "code" ? selected : page}
           onOpen={openTab}
           onClose={closeTab}
           onCloseMany={closeMany}
@@ -406,6 +439,7 @@ export default function Dashboard() {
           onProject={(name) => openCockpit(name)}
           onAdd={() => setAdding("add")}
           onAllSessions={() => navigate("sessions")}
+          onTimeline={() => navigate("timeline")}
           onChange={refreshAll}
         />
       )}
@@ -442,7 +476,7 @@ export default function Dashboard() {
           onSelected={onSelected}
         />
       )}
-      {fullBleed && page === "code" && <CodeView infos={infos} fallback={cockpitProject} chat={(name) => (
+      {fullBleed && page === "code" && <CodeView onAdd={() => setAdding("add")} infos={infos} fallback={cockpitProject} chat={(name) => (
         <CodeChat
           project={name}
           target={cockpit}
@@ -464,13 +498,24 @@ export default function Dashboard() {
         <main className="content sh-page">
           <header className="page-head">
             <div>
-              <h1>{openSessionId ? "Session" : current.label}</h1>
+              <h1>{openSessionId ? "Chat details" : hub.label === "Home" ? current.label : hub.label}</h1>
               {!openSessionId && <p className="muted">{current.subtitle}</p>}
             </div>
           </header>
+          {!openSessionId && hub.label !== "Home" && hub.pages.length > 1 && (
+            <nav className="hub-tabs" aria-label={hub.label}>
+              {hub.pages.map((id) => (
+                <button key={id} type="button" aria-current={page === id ? "page" : undefined} onClick={() => navigate(id)}>
+                  {TAB_LABELS[id] ?? PAGES.find((p) => p.id === id)!.label}
+                  {typeof badges[id] === "number" && <span className="ide-badge">{badges[id]}</span>}
+                  {badges[id] === "dot" && <span className="ide-dot" role="img" aria-label="needs attention" />}
+                </button>
+              ))}
+            </nav>
+          )}
           {error && <p className="callout callout-error" role="alert">Couldn't read usage: {error}</p>}
           {openSessionId ? (
-            <SessionPage id={openSessionId} data={data} onBack={() => setOpenSessionId(null)} />
+            <SessionPage onTitle={onDetails} id={openSessionId} data={data} onBack={() => setOpenSessionId(null)} />
           ) : page === "setup" ? (
             <SetupView onGuide={() => setWizard(0)} initialTab={setupTab} status={hooks} setStatus={setHooks} recheck={recheck} sources={data?.sources ?? []} />
           ) : page === "updates" ? (
@@ -482,7 +527,7 @@ export default function Dashboard() {
           ) : page === "start" ? (
             <StartView />
           ) : page === "timeline" ? (
-            <TimelineView onOpenSession={setOpenSessionId} onSearchChats={(q) => { setProject(""); setQuery(q); setPage("sessions"); }} />
+            <TimelineView onOpenChat={(project, session) => openCockpit(project, { session })} onSearchChats={(q) => { setProject(""); setQuery(q); setPage("sessions"); }} />
           ) : page === "studio" ? (
             <StudioView />
           ) : page === "github" ? (
@@ -494,7 +539,7 @@ export default function Dashboard() {
           ) : page === "report" ? (
             <ReportView />
           ) : page === "projects" ? (
-            <ProjectsView data={data} selected={openProject} onSelect={setOpenProject} onOpenSession={setOpenSessionId} />
+            <ProjectsView onAdd={() => setAdding("add")} data={data} selected={openProject} onSelect={setOpenProject} onOpenSession={setOpenSessionId} />
           ) : !data ? (
             <PageSkeleton />
           ) : page === "review" ? (
@@ -571,7 +616,7 @@ export default function Dashboard() {
       )}
       {pluginsOpen && <PluginsModal onClose={() => setPluginsOpen(false)} onSettings={() => { navigate("setup"); setSetupTab("agents"); }} />}
       {wizard !== null && setup.ready && (
-        <Wizard setup={setup} hooks={hooks} setHooks={setHooks} start={wizard} onClose={() => { setup.finish(); setWizard(null); setup.refresh(); }} onSettings={(tab) => { navigate("setup"); setSetupTab(tab === "notifications" ? "general" : tab); }} />
+        <Wizard setup={setup} hooks={hooks} setHooks={setHooks} start={wizard} onClose={() => { setup.finish(); setup.postpone(); setWizard(null); setup.refresh(); }} onSettings={(tab) => { navigate("setup"); setSetupTab(tab === "notifications" ? "general" : tab); }} />
       )}
     </div>
     </ClaudeCatalog.Provider></ModelCatalog.Provider></ProjectGroupLabel.Provider>

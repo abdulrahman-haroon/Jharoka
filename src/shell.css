@@ -559,6 +559,12 @@ select.sh-input { padding-right: 6px; }
 :root[data-motion="reduced"] :is(.orbit-sweep-a, .orbit-sweep-b, .orbit-ring-work .orbit-ring-arc, .orbit-moon-need .orbit-moon-core, .ck-pulse, .sh-chip-live .sh-mic-dot, .ck-todo-in_progress .ck-todo-mark) { animation: none !important; }
 
 .ck-new-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 16px; }
+.ck-new-add { align-self: flex-end; }
+.ck-more { flex-basis: 100%; display: flex; flex-direction: column; align-items: center; }
+.ck-more > summary { cursor: pointer; color: var(--sh-t3); font-size: 13px; }
+.ck-more > summary:hover { color: var(--sh-t1); }
+.ck-more > .ck-new-check { margin-inline: auto; }
+.sh-switch .ide-badge { margin-left: 6px; }
 .ck-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; max-width: 820px; margin: 12px auto 0; padding: 0 4px; color: var(--sh-t3); }
 .ck-strip-item { display: inline-flex; align-items: center; gap: 8px; }
 .ck-strip-meter { width: 56px; }
@@ -1102,7 +1108,6 @@ b.sh-lvl-ok { color: var(--sh-done); }
 .ck-workflow-group { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; border: 0; }
 .ck-workflow-group label { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
 .ck-workflow-results { margin: 6px 0 0; padding-left: 18px; overflow-wrap: anywhere; }
-.ck-open-code { display: inline-flex; align-items: center; gap: 6px; }
 .ck-pack, .ck-pack-offer { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
 .ck-pack-offer { padding: 12px; border: 1px solid var(--sh-hair2); border-radius: 8px; overflow-wrap: anywhere; }
 .ck-pack-actions { display: flex; gap: 8px; }
