@@ -59,7 +59,8 @@
     "publisher": "AgentPulse contributors",
     "windows": {
       "nsis": {
-        "installMode": "currentUser"
+        "installMode": "currentUser",
+        "installerHooks": "installer-hooks.nsh"
       }
     },
     "icon": [

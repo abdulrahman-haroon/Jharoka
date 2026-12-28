@@ -60,7 +60,8 @@ jobs:
         with:
           tagName: ${{ github.ref_name }}
           releaseName: Jharoka ${{ github.ref_name }}
-          releaseBody: "Download and run `AgentPulse_*_x64-setup.exe` (installs for your user, no admin needed). Existing installs update from inside the app."
+          releaseAssetNamePattern: "Jharoka_[version]_[arch][setup][ext]"
+          releaseBody: "Download and run `Jharoka_*_x64-setup.exe` (installs for your user, no admin needed). Existing installs update from inside the app."
           releaseDraft: true
           uploadUpdaterJson: true
           updaterJsonPreferNsis: true
