@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.15.0
+
+- **Git from the app:** commit, pull, fetch, push, switch and create branches, and open pull requests under the account that matches the repository. Commits leave out files that may hold secrets.
+- **Cherry-pick:** in History, show another branch, tick the commits and copy them into yours. A conflict changes nothing.
+- **Back and forward:** mouse side buttons, or Alt+Left and Alt+Right, move between pages and chats.
+- **Code page** opens on the file tree, and plays videos, sounds and PDFs. File paths and pictures named in a chat are clickable.
+- **Tabs:** the row holds open chats only; Worklist, Orbit and New task sit in the title bar.
+- **Task setup** also opens for follow-ups and continued chats.
+- **Fixed:** agents stopped reporting if Jharoka's data folder was recreated; the hook script is now written at every start.
+- **Allow all** now also covers deleting inside the project. It still asks for deletes outside the project, forced pushes and questions.
+
 ## 0.14.1
 
 - **Permissions:** choose Ask each time or Allow all under the message box; your choice applies to new chats you start on screen. Deleting, forced pushes and questions still wait for you.
