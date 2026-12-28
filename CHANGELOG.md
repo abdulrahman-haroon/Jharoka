@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.14.1
+
+- **Permissions:** choose Ask each time or Allow all under the message box; your choice applies to new chats you start on screen. Deleting, forced pushes and questions still wait for you.
+- **Fixed:** "Allow all in this chat" no longer greys out the buttons on a request it cannot cover, and says why that one still needs your click.
+- **Fixed:** Stop no longer reports an error when the chat had already ended.
+- **Images:** changed and new pictures now show in the Changes view of the Code page.
+- **Voice typing:** talking while a chat's message box is open only types your words there; the floating voice card stays away.
+- **Right-click a file or folder** on the Code page to show it in File Explorer or copy its path.
+- **Fixed:** opening a project folder in File Explorer passes a plain path.
+- **Tidier chat:** a centred error card, clearer Handoff and Plugins buttons, and the large-chat notice appears only after the agent has finished.
+
 ## 0.14.0
 
 - **Task setup:** before a new chat, a page can turn a short request into a clear prompt (using Claude, Codex or Copilot), recommend add-on tools with their token cost, check whether the idea already exists, and apply your saved rules and team.
