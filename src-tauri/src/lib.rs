@@ -526,6 +526,17 @@ fn on_alert(app: &AppHandle, alert: &events::Alert) {
 }
 
 const USAGE_EVERY: Duration = Duration::from_secs(15 * 60);
+const USAGE_EVERY_BUSY: Duration = Duration::from_secs(3 * 60);
+const USAGE_AFTER_WORK: Duration = Duration::from_secs(60);
+const USAGE_TICK: Duration = Duration::from_secs(10);
+
+fn usage_due(since: Duration, busy: bool, finished: bool) -> bool {
+    since >= USAGE_EVERY || (busy && since >= USAGE_EVERY_BUSY) || (finished && since >= USAGE_AFTER_WORK)
+}
+
+fn chat_working(state: &AppState) -> bool {
+    state.tasks.list().iter().any(|t| t.status == workspace::Status::Working) || state.states.lock().is_ok_and(|s| s.values().any(|v| *v == "working"))
+}
 
 fn probe_usage(state: &AppState) -> Result<(), String> {
     let text = actions::claude_usage(Duration::from_secs(40))?;
@@ -571,7 +582,17 @@ fn spawn_usage_probe(app: AppHandle) {
             if wanted {
                 probe_codex_usage(&state);
             }
-            std::thread::sleep(USAGE_EVERY);
+            let probed = std::time::Instant::now();
+            let (mut was_busy, mut finished) = (false, false);
+            loop {
+                std::thread::sleep(USAGE_TICK);
+                let busy = chat_working(&state);
+                finished |= was_busy && !busy;
+                was_busy = busy;
+                if usage_due(probed.elapsed(), busy, finished) {
+                    break;
+                }
+            }
         }
     });
 }
@@ -3516,6 +3537,14 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn usage_is_asked_more_often_while_a_chat_works_and_once_after() {
+        let m = |n: u64| std::time::Duration::from_secs(n * 60);
+        assert!(!super::usage_due(m(14), false, false) && super::usage_due(m(15), false, false));
+        assert!(!super::usage_due(m(2), true, false) && super::usage_due(m(3), true, false));
+        assert!(!super::usage_due(std::time::Duration::from_secs(59), false, true) && super::usage_due(m(1), false, true));
+    }
+
     use super::*;
 
     #[test]

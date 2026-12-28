@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { claudePlugins, sessionDiff, taskChanges, type Plugin, type AgentTask, type Changes, type Session, type SessionRow } from "../../api";
+import { claudePlugins, sessionDiff, taskChanges, type Plugin, type AgentTask, type Changes, type SessionRow } from "../../api";
 import { modelName } from "../../features/models";
 import { ModelSelect } from "./ModelSelect";
 import { Diff } from "../Diff";
@@ -210,10 +210,10 @@ function List({ items, empty }: { items: string[]; empty: string }) {
   return <ul className="ck-sess-list">{items.map((i) => <li key={i} title={i}>{i}</li>)}</ul>;
 }
 
-function SessionTab({ task, row, live, picked, canSwitchNow, onPickModel }: { task: AgentTask | null; row: SessionRow | null; live: Session | null; picked: string; canSwitchNow: boolean; onPickModel: (id: string) => void }) {
+function SessionTab({ task, row, picked, canSwitchNow, onPickModel }: { task: AgentTask | null; row: SessionRow | null; picked: string; canSwitchNow: boolean; onPickModel: (id: string) => void }) {
   if (!task && !row) return <p className="ck-insp-empty sh-s sh-t3">Pick a task or conversation to see its session details.</p>;
   const model = task?.model ?? row?.model ?? "";
-  const pct = task?.context_pct ?? live?.context_pct ?? null;
+  const pct = task?.context_pct ?? null;
   const d = task?.details;
   return (
     <div className="ck-session">
@@ -295,7 +295,7 @@ function TurnTable({ task }: { task: AgentTask }) {
   );
 }
 
-function CostTab({ task, row, live }: { task: AgentTask | null; row: SessionRow | null; live: Session | null }) {
+function CostTab({ task, row }: { task: AgentTask | null; row: SessionRow | null }) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     if (task?.status !== "working" && task?.status !== "waiting") return;
@@ -307,7 +307,6 @@ function CostTab({ task, row, live }: { task: AgentTask | null; row: SessionRow 
     const started = Date.parse(task.started);
     rows.push(["Model", task.model || "Claude"]);
     rows.push(["Cost at API prices", task.cost_usd != null ? money(task.cost_usd) : "Not reported yet"]);
-    if (live?.context_pct != null) rows.push(["Context used", `${Math.round(live.context_pct)}%`]);
     if (Number.isFinite(started)) {
       rows.push(["Started", clock(started)]);
       rows.push([task.status === "working" || task.status === "waiting" ? "Running for" : "Since start", duration(now - started)]);
@@ -331,7 +330,7 @@ function CostTab({ task, row, live }: { task: AgentTask | null; row: SessionRow 
   );
 }
 
-export function Inspector({ chats, project, task, row, live, wide, picked, canSwitchNow, onPickModel, onWide, onClose }: { chats: React.ReactNode; project: string; task: AgentTask | null; row: SessionRow | null; live: Session | null; wide: boolean; picked: string; canSwitchNow: boolean; onPickModel: (id: string) => void; onWide: () => void; onClose: () => void }) {
+export function Inspector({ chats, project, task, row, wide, picked, canSwitchNow, onPickModel, onWide, onClose }: { chats: React.ReactNode; project: string; task: AgentTask | null; row: SessionRow | null; wide: boolean; picked: string; canSwitchNow: boolean; onPickModel: (id: string) => void; onWide: () => void; onClose: () => void }) {
   const [tab, setTab] = useState<Tab>("chats");
   const changes = useChanges(task, row);
   const changed = changes.files.length + (changes.changes?.untracked.length ?? 0);
@@ -371,10 +370,10 @@ export function Inspector({ chats, project, task, row, live, wide, picked, canSw
         {tab === "chats" && chats}
         {tab === "changes" && project && <button type="button" className="sh-link ck-to-code" onClick={() => openCode({ project, changes: true })}>Review in Code view</button>}
         {tab === "changes" && <ChangesTab data={changes} />}
-        {tab === "session" && <SessionTab task={task} row={row} live={live} picked={picked} canSwitchNow={canSwitchNow} onPickModel={onPickModel} />}
+        {tab === "session" && <SessionTab task={task} row={row} picked={picked} canSwitchNow={canSwitchNow} onPickModel={onPickModel} />}
         {tab === "plan" && <PlanTab task={task} />}
         {tab === "plugins" && <PluginsTab task={task} row={row} />}
-        {tab === "cost" && <CostTab task={task} row={row} live={live} />}
+        {tab === "cost" && <CostTab task={task} row={row} />}
       </div>
       <div className="ck-tabs ck-tabs-foot" role="tablist" aria-label="Chat details" onKeyDown={onTabKey}>
         {tabs.filter((t) => t.foot).map(tabButton)}

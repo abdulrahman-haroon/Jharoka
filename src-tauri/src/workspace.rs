@@ -470,7 +470,6 @@ impl Task {
         if used > 0 {
             self.compacted = false;
             self.context_tokens = used;
-            self.context_pct = crate::stats::context_pct_for(used, &self.model);
         }
     }
 
@@ -1333,7 +1332,7 @@ mod tests {
         let tasks = Tasks::default();
         let mut t = task(&dir);
         t.apply_line(&json!({ "type": "assistant", "message": { "id": "m", "content": [], "usage": { "input_tokens": 90_000 } } }).to_string());
-        assert_eq!(t.context_pct, Some(45));
+        assert_eq!((t.context_tokens, t.context_pct), (90_000, None));
         t.add_user("/compact", &[]);
         t.apply_line(r#"{"type":"result","subtype":"success","is_error":false,"result":"","session_id":"s"}"#);
         assert_eq!((t.context_tokens, t.context_pct), (0, None));
@@ -1411,7 +1410,7 @@ mod tests {
         assert!(t.compacted && t.context_pct.is_none());
         t.add_user("carry on", &[]);
         t.apply_line(&json!({ "type": "assistant", "message": { "id": "m", "content": [], "usage": { "input_tokens": 20_000 } } }).to_string());
-        assert!(!t.compacted && t.context_pct == Some(10));
+        assert!(!t.compacted && t.context_tokens == 20_000);
         let mut short = task(&dir);
         short.add_user("/compact", &[]);
         short.apply_line(r#"{"type":"result","subtype":"error_during_execution","is_error":true,"session_id":"s"}"#);
@@ -1439,11 +1438,11 @@ mod tests {
         let mut t = task(&dir);
         let line = |parent: Value, input: u64, cached: u64| json!({ "type": "assistant", "parent_tool_use_id": parent, "message": { "id": format!("m{input}"), "content": [], "usage": { "input_tokens": input, "cache_read_input_tokens": cached, "cache_creation_input_tokens": 10 } } }).to_string();
         t.apply_line(&line(Value::Null, 2, 99_990));
-        assert_eq!((t.context_tokens, t.context_pct), (100_002, Some(50)));
+        assert_eq!((t.context_tokens, t.context_pct), (100_002, None));
         t.apply_line(&line(json!("toolu_sub"), 9, 900_000));
         assert_eq!(t.context_tokens, 100_002);
         t.apply_line(&line(Value::Null, 2, 149_990));
-        assert_eq!((t.context_tokens, t.context_pct), (150_002, Some(75)));
+        assert_eq!((t.context_tokens, t.context_pct), (150_002, None));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

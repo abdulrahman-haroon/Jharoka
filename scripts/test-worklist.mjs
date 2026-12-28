@@ -6,7 +6,7 @@ const NOW = new Date(2026, 5, 15, 12, 30).getTime();
 const ago = (min) => new Date(NOW - min * 60000).toISOString();
 const said = [{ kind: "you", text: "Fix totals" }, { kind: "agent", text: "Done." }];
 const task = (o) => ({ id: "t", project: "shop-api", status: "working", session_id: null, items: said, pending: [], files: [], cost_usd: 0.5, started: ago(5), context_pct: 30, worktree: null, ...o });
-const session = (o) => ({ id: "s", title: "A chat", project: "billing-core", state: "idle", last_active: ago(60), state_since: null, cost: 1, provider: "claude", agents_running: 0, context_pct: null, ...o });
+const session = (o) => ({ id: "s", title: "A chat", project: "billing-core", state: "idle", last_active: ago(60), state_since: null, cost: 1, provider: "claude", agents_running: 0, ...o });
 const approval = (o) => ({ request_id: "r", session_title: "A chat", project: "billing-core", ...o });
 const list = (input, reviewed = new Set()) => worklist({ tasks: [], sessions: [], approvals: [], unchecked: [], days: {}, ...input }, reviewed, NOW);
 const ids = (items) => items.map((i) => i.id);

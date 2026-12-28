@@ -36,6 +36,7 @@ export function SessionStrip({ model, picked, context, contextTokens, mode, appl
           <span>{Math.max(0, 100 - context)}% left{contextTokens ? ` · ${tokens(contextTokens)}` : ""}</span>
         </span>
       )}
+      {context == null && !!contextTokens && <span className="ck-strip-item sh-t3" title="What this chat holds now. Claude Code compacts it by itself when it needs to.">{tokens(contextTokens)} in context</span>}
       {permission ?? (mode && <span className="ck-strip-item" title="Permission mode of this conversation">{MODES[mode] ?? mode}</span>)}
       {(onHandoff || onPlugins) && (
         <span className="ck-strip-actions">

@@ -214,7 +214,6 @@ mod tests {
             id: "s".into(), title: String::new(), project: "web".into(), state: "needs_you", message: String::new(), started: "x".into(), last_active: "x".into(),
             state_since: None, cost: 0.0, requests: 1, ai_credits: None, model: String::new(), entrypoint: String::new(), provider: Provider::Claude, agents: vec![], agents_running: 0, agents_total: 0, background: vec![], has_terminal: false, muted: None, closed: None, can_stop: false,
             limit: Some(crate::stats::LimitView { kind: "five_hour".into(), resets_at: Some(reset.into()), reset: done }),
-            context_pct: None,
         };
         let fresh = [v("2026-06-16T11:00:00Z", true)];
         let got = run(&AlertSettings::default(), &[], &fresh, &[], &HashSet::new());
@@ -231,7 +230,6 @@ mod tests {
         let view = |id: &str, state: &'static str, last: &str| SessionView {
             id: id.into(), title: String::new(), project: "web".into(), state, message: String::new(), started: last.into(), last_active: last.into(),
             state_since: None, cost: 0.0, requests: 1, ai_credits: None, model: String::new(), entrypoint: String::new(), provider: Provider::Claude, agents: vec![], agents_running: 0, agents_total: 0, background: vec![], has_terminal: false, muted: None, closed: None, can_stop: false, limit: None,
-            context_pct: None,
         };
         let sessions = [
             view("silent", "working", "2026-06-16T11:30:00Z"),

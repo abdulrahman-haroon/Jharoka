@@ -116,19 +116,12 @@ export function SessionPage({ id, data, onBack }: { id: string; data: Dashboard 
           <div><dt>Active time</dt><dd>{duration(row.active_secs * 1000)}</dd></div>
           {row.model && <div><dt>Model</dt><dd>{row.model.replace(/^claude-/, "")}</dd></div>}
           <div><dt>Requests</dt><dd>{row.requests}</dd></div>
-          {live?.context_pct != null && (
-            <div title="How much of the model's context window this session fills. The window size is an estimate (200k, or 1M once a session is larger).">
-              <dt>Context</dt>
-              <dd className={live.context_pct >= 90 ? "ctx-high" : live.context_pct >= 70 ? "ctx-mid" : ""}>~{live.context_pct}%</dd>
-            </div>
-          )}
           <div><dt>Tokens</dt><dd>{tokens(row.tokens)}</dd></div>
           <div title={row.provider === "copilot" ? creditsHint(row.ai_credits) : undefined}>
             <dt>{row.provider === "copilot" ? "Credits" : "Cost"}</dt>
             <dd>{row.provider === "copilot" ? credits(row.ai_credits) : money(row.cost)}{row.provider === "copilot" && row.ai_credits && <small> ≈ {creditValue(row.ai_credits)}{row.ai_credits.partial ? " · partial" : ""}</small>}</dd>
           </div>
         </dl>
-        {live?.context_pct != null && live.context_pct >= 70 && <p className="sp-ctx-tip">The context is {live.context_pct}% full, so answers get slower and the agent forgets earlier details. Starting fresh from a summary (below) keeps the goal and drops the weight.</p>}
         <p className="sp-action-note">
           {row.saved ? (claude ? "Resume and branch are unavailable for saved-only sessions." : "Opening is unavailable for saved-only sessions.") : claude ? "Resume keeps the same conversation. Branch creates a copy with its full history." : `Opens the project in ${row.entrypoint === "visual-studio" ? "Visual Studio" : "VS Code"}.`}
           {row.provider === "copilot" && " Credit value is a USD equivalent, not necessarily an extra charge. 1 credit = $0.01."}

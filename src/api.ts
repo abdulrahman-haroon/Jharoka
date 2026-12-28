@@ -55,8 +55,6 @@ export type Session = {
   can_stop: boolean;
   /** The agent stopped because a usage limit ran out. `reset`: the window is over, so it can go on. */
   limit: { kind: string; resets_at: string | null; reset: boolean } | null;
-  /** How full the context window is (Claude), in percent; the window size is an estimate. */
-  context_pct: number | null;
 };
 export type Reply = {
   session_id: string;

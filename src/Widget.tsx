@@ -432,7 +432,6 @@ ${s.title}`) && <span className="wv-meta"><span>started {CLOCK.format(new Date(s
                               </span>
                               <span className="wv-trail">
                                 {s.closed && <ClosedChip closed={s.closed} />}
-                                {s.context_pct != null && s.context_pct >= 50 && <span className={`wv-ctx ${s.context_pct >= 90 ? "wv-ctx-high" : s.context_pct >= 70 ? "wv-ctx-mid" : ""}`} title={`Context about ${s.context_pct}% full. Past ~70% an agent gets slower and forgets more: consider starting fresh from a summary.`}>ctx {s.context_pct}%</span>}
                                 {(s.state === "done" || s.state_since) && <span className={`wv-meta wv-when wv-when-${s.state}`}><span>{when(s, now)}</span></span>}
                               </span>
                             </span>

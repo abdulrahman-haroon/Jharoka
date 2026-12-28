@@ -4,7 +4,7 @@ import { BIG_CONTEXT_PCT, baseProject, buckets, layout, bigChats, lastReply, moo
 const NOW = Date.parse("2026-06-15T12:00:00Z");
 const ago = (min) => new Date(NOW - min * 60000).toISOString();
 const task = (o) => ({ id: "t", project: "shop-api", status: "working", session_id: null, items: [{ kind: "you", text: "Fix totals\nmore" }], pending: [], files: [], cost_usd: 0.5, started: ago(5), context_pct: 30, ...o });
-const session = (o) => ({ id: "s", title: "A chat", project: "shop-api", state: "idle", last_active: ago(60), state_since: null, cost: 1, provider: "claude", agents_running: 0, context_pct: null, ...o });
+const session = (o) => ({ id: "s", title: "A chat", project: "shop-api", state: "idle", last_active: ago(60), state_since: null, cost: 1, provider: "claude", agents_running: 0, ...o });
 const project = (name, group, last = 0) => ({ name, path: "", source: "found", group, last });
 
 const t = moonsOf([task({ id: "a", status: "waiting" }), task({ id: "b", status: "idle", files: ["x", "y"] }), task({ id: "c", pending: [{}] }), task({ id: "d", status: "error" })], [], NOW);

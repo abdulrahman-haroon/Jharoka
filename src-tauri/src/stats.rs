@@ -69,23 +69,6 @@ pub struct SessionView {
     pub can_stop: bool,
     /// The agent stopped because a usage limit ran out: what, and when it resets.
     pub limit: Option<LimitView>,
-    /// How full the model's context window is, in percent (Claude only; an estimate of the window size).
-    pub context_pct: Option<u8>,
-}
-
-/// 200k tokens, or 1M for the long-context models. The log doesn't say which a session has, so a
-/// session that already holds more than 200k must be on the larger window.
-pub fn context_pct(tokens: u64) -> Option<u8> {
-    context_pct_for(tokens, "")
-}
-
-/// A model name that says "[1m]" is on the 1M window whatever it holds so far.
-pub fn context_pct_for(tokens: u64, model: &str) -> Option<u8> {
-    if tokens == 0 {
-        return None;
-    }
-    let window = if tokens > 200_000 || model.to_ascii_lowercase().contains("[1m]") { 1_000_000.0 } else { 200_000.0 };
-    Some(((tokens as f64 / window) * 100.0).round().min(100.0) as u8)
 }
 
 /// "You've hit your 5-hour limit": `reset` turns true once the window is over and work can resume.
@@ -628,7 +611,6 @@ pub fn build<'a>(
             closed: None,
             can_stop: false,
             limit,
-            context_pct: m.filter(|m| m.provider == Provider::Claude).and_then(|m| context_pct_for(m.context_tokens, m.model.as_deref().unwrap_or(""))),
         });
     }
     let rank = |s: &str| match s {
@@ -876,7 +858,6 @@ mod tests {
             closed: None,
             can_stop: false,
             limit: None,
-            context_pct: None,
         };
         let mut all = vec![
             view("new", "needs_you", "2026-06-15T11:00:00Z", None),
@@ -905,16 +886,6 @@ mod tests {
         assert_eq!(d.sessions[0].state, "needs_you");
         assert_eq!(d.sessions[0].model, "claude-opus-5-5"); // not the sub-agent's haiku
         assert_eq!(history(reqs.iter(), &HashMap::new(), &meta, &now)[0].model, "claude-opus-5-5");
-    }
-
-    #[test]
-    fn context_fill_assumes_200k_until_a_session_outgrows_it() {
-        assert_eq!(context_pct(0), None);
-        assert_eq!(context_pct(150_000), Some(75));
-        assert_eq!(context_pct(300_000), Some(30)); // must be on the 1M window
-        assert_eq!(context_pct(5_000_000), Some(100));
-        assert_eq!(context_pct_for(150_000, "claude-opus-4-8[1m]"), Some(15));
-        assert_eq!(context_pct_for(150_000, "claude-opus-4-8"), Some(75));
     }
 
     #[test]
