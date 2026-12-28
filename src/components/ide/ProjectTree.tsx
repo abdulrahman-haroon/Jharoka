@@ -49,9 +49,9 @@ export function ProjectTree({ projects, groups, tasks, sessions, active, onProje
   const [toggled, setToggled] = useState(kept.toggled);
   const [past, setPast] = useState(kept.past);
   const loadPast = () => { sessionHistory().then((rows) => setPast((kept.past = rows))).catch(() => setPast([])); };
+  useEffect(loadPast, [tasks.length, sessions.length]);
   const isOpen = (key: string, byDefault: boolean) => toggled[key] ?? byDefault;
   const toggle = (key: string, byDefault: boolean) => {
-    if (!past && key.startsWith("p:") && !isOpen(key, byDefault)) loadPast();
     setToggled((t) => (kept.toggled = { ...t, [key]: !(t[key] ?? byDefault) }));
   };
   const shown = groups.length ? groups : buildGroups(projects, { labels: {}, moves: {} });

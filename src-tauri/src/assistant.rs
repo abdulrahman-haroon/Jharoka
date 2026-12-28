@@ -232,7 +232,11 @@ fn start_in(app: &AppHandle, state: &AppState, project: &str, dir: &Path, prompt
             run.add_tools(chosen, &packs::studio::catalog(&state.claude_dir));
         }
     }
-    state.tasks.start(project, dir, resume, model, effort, lean, prompt, images, &extra, run, on_ask)
+    let id = state.tasks.start(project, dir, resume, model, effort, lean, prompt, images, &extra, run, on_ask)?;
+    if state.settings.lock().is_ok_and(|s| s.remote_control) {
+        let _ = state.tasks.set_remote(&id, true);
+    }
+    Ok(id)
 }
 
 fn pack_run(state: &AppState, agent: &str, prompt: &str, with_skills: bool) -> Option<packs::Run> {

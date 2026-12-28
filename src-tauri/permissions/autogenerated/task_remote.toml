@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-task-remote"
+description = "Enables the task_remote command without any pre-configured scope."
+commands.allow = ["task_remote"]
+
+[[permission]]
+identifier = "deny-task-remote"
+description = "Denies the task_remote command without any pre-configured scope."
+commands.deny = ["task_remote"]

@@ -119,6 +119,7 @@ fn main() {
         "task_send",
         "task_decide",
         "task_allow_all",
+        "task_remote",
         "claude_plugins",
         "plugins_available",
         "plugin_set_enabled",

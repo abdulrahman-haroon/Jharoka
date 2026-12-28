@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { sessionToPhone, agentClis, taskInterrupt, taskQueue, taskSteer, taskUnqueue, getSettings, projectBranch, saveSettings, sessionHistory, taskDismiss, taskReadAloud, taskSend, taskSetModel, taskStart, type TaskAgent, taskStop, workspaceForgetFolder, type Agent, type AgentCli, type AgentTask, type Dashboard, type Project, type Session, type SessionRow  } from "../api";
+import { sessionToPhone, taskRemote, agentClis, taskInterrupt, taskQueue, taskSteer, taskUnqueue, getSettings, projectBranch, saveSettings, sessionHistory, taskDismiss, taskReadAloud, taskSend, taskSetModel, taskStart, type TaskAgent, taskStop, workspaceForgetFolder, type Agent, type AgentCli, type AgentTask, type Dashboard, type Project, type Session, type SessionRow  } from "../api";
 import { AgentIcon, AgentName, providerName } from "../components/Agents";
 import { ChevronIcon, RefreshIcon, SearchIcon, EditorIcon, InfoIcon } from "../components/Icons";
 import { ProjectTree } from "../components/ide/ProjectTree";
@@ -417,10 +417,10 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
           {row && !runningElsewhere && <span className="ck-state sh-s sh-t3">Read only{resumable ? " · reply to continue it" : ""}</span>}
           <span className="sh-grow" />
           {sel.kind === "task" && task && task.agent === "claude" && (
-            <PhoneChip remote={!!task.session_id && remote.has(task.session_id)} inApp canMove={task.status === "idle" && !!task.session_id} busy={phoneBusy} onMove={() => { setPhoneBusy(true); setError(""); taskDismiss(task.id).then(() => sessionToPhone(task.session_id as string)).then(() => setSel({ kind: "new" })).then(onChange).catch((e) => setError(String(e))).finally(() => setPhoneBusy(false)); }} />
+            <PhoneChip remote={task.remote} canMove={false} busy={phoneBusy || task.status === "stopped" || task.status === "error"} onMove={() => {}} onToggle={(on) => { setError(""); run(taskRemote(task.id, on)); }} />
           )}
           {sel.kind === "session" && row && row.provider === "claude" && (
-            <PhoneChip remote={remote.has(row.id)} inApp={false} canMove={!runningElsewhere && !row.saved && row.entrypoint !== "visual-studio"} busy={phoneBusy} onMove={() => { setPhoneBusy(true); setError(""); sessionToPhone(row.id).catch((e) => setError(String(e))).finally(() => setPhoneBusy(false)); }} />
+            <PhoneChip remote={remote.has(row.id)} canMove={!runningElsewhere && !row.saved && row.entrypoint !== "visual-studio"} busy={phoneBusy} onMove={() => { setPhoneBusy(true); setError(""); sessionToPhone(row.id).catch((e) => setError(String(e))).finally(() => setPhoneBusy(false)); }} />
           )}
           {task && <span className="sh-s ck-meta ck-meta-bright">{task.agent === "copilot" ? `Copilot · ${copilotRowModel ?? "model shown after the first reply"}` : task.agent === "codex" ? `Codex · ${task.model || "model shown after the first reply"}` : modelName(task.model)}{task.context_pct != null && <ContextBadge pct={task.context_pct} />}{task.compacted && task.context_pct == null && <span className="sh-t2">Compacted · size shows after your next message</span>}{(task.status === "working" || task.status === "waiting") && <span>{duration(Date.now() - Date.parse(task.started))}</span>}</span>}
           {sel.kind === "session" && sessionProvider && <span className="sh-s sh-t3 ck-meta"><AgentIcon provider={sessionProvider} size={12} /> {providerName(sessionProvider)}{(row?.model ?? liveSession?.model) ? ` · ${modelName(row?.model ?? liveSession?.model ?? "")}` : ""}</span>}

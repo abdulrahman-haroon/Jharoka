@@ -145,6 +145,7 @@ pub struct Task {
     #[serde(skip)]
     interrupting: bool,
     pub allow_all: bool,
+    pub remote: bool,
     pub effort: String,
     pub worktree: Option<crate::isolation::Worktree>,
     pub lean: bool,
@@ -201,6 +202,7 @@ fn shown_text(text: &str, images: &[Image]) -> String {
     }
 }
 
+const REMOTE_REQUEST: &str = "jharoka-remote";
 pub const FILE_OPEN: &str = "<attached_file name=\"";
 pub const FILE_CLOSE: &str = "</attached_file>";
 
@@ -312,6 +314,7 @@ impl Task {
             stopped_by_user: false,
             interrupting: false,
             allow_all: false,
+            remote: false,
             effort: String::new(),
             worktree: None,
             lean: false,
@@ -403,11 +406,16 @@ impl Task {
         match v["type"].as_str() {
             Some("system") if v["subtype"] == "init" => self.apply_init(&v),
             Some("system") if v["subtype"] == "context" => self.apply_context(&v),
+            Some("system") if v["subtype"] == "bridge_state" => self.remote = v["state"] == "connected",
             Some("assistant") => {
                 self.apply_usage(&v);
                 self.apply_assistant(&v);
             }
             Some("control_response") => {
+                if v["response"]["request_id"] == REMOTE_REQUEST && v["response"]["subtype"] == "error" {
+                    let why = cap(v["response"]["error"].as_str().unwrap_or("Claude Code refused."), MAX_ERROR_CHARS);
+                    self.push("note", format!("Remote Control could not start: {why}"));
+                }
                 if let Some(model) = v["response"]["response"]["model"].as_str() {
                     self.model = cap(model, 80);
                 }
@@ -433,6 +441,10 @@ impl Task {
     }
 
     fn apply_init(&mut self, v: &Value) {
+        if self.remote && self.status == Status::Idle {
+            self.status = Status::Working;
+            self.push("note", "Sent from your phone.".into());
+        }
         if let Some(id) = v["session_id"].as_str() {
             self.session_id = Some(id.to_string());
         }
@@ -983,6 +995,21 @@ impl Tasks {
         lines.iter().try_for_each(|line| write_line(&stdin, line))
     }
 
+    pub fn set_remote(&self, id: &str, on: bool) -> Result<(), String> {
+        let (line, stdin) = self.with(id, |e| {
+            if e.task.agent != "claude" || matches!(e.task.status, Status::Error | Status::Stopped) {
+                return Err("Remote Control works on a running Claude chat.".to_string());
+            }
+            if !on {
+                e.task.remote = false;
+            }
+            let first = e.task.items.iter().find(|i| i.kind == "you").map_or("", |i| first_line(&i.text));
+            let name = crate::remote::phone_name(&format!("{} {first}", e.task.project));
+            Ok((json!({ "type": "control_request", "request_id": REMOTE_REQUEST, "request": { "subtype": "remote_control", "enabled": on, "name": name } }).to_string(), e.stdin.clone()))
+        })??;
+        write_line(&stdin, &line)
+    }
+
     pub fn ask_again(&self, id: &str) -> Result<(), String> {
         self.with(id, |e| e.task.allow_all = false)
     }
@@ -1078,6 +1105,22 @@ mod tests {
     fn behavior(line: &str) -> String {
         let v: Value = serde_json::from_str(line).unwrap();
         v["response"]["response"]["behavior"].as_str().unwrap_or("").to_string()
+    }
+
+    #[test]
+    fn remote_control_state_and_phone_turns_are_tracked() {
+        let dir = sandbox("remote");
+        let mut t = task(&dir);
+        t.apply_line(r#"{"type":"system","subtype":"bridge_state","state":"connected"}"#);
+        assert!(t.remote);
+        t.status = Status::Idle;
+        t.apply_line(r#"{"type":"system","subtype":"init","session_id":"s"}"#);
+        assert_eq!(t.status, Status::Working);
+        t.apply_line(r#"{"type":"system","subtype":"bridge_state","state":"disconnected"}"#);
+        assert!(!t.remote);
+        t.apply_line(r#"{"type":"control_response","response":{"subtype":"error","request_id":"jharoka-remote","error":"Not signed in"}}"#);
+        assert!(t.items.last().unwrap().text.ends_with("Not signed in"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

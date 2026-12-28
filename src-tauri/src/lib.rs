@@ -1916,6 +1916,17 @@ async fn agent_clis(app: AppHandle) -> Result<Vec<actions::AgentCli>, String> {
 }
 
 #[tauri::command]
+async fn task_remote(app: AppHandle, id: String, on: bool) -> Result<(), String> {
+    blocking(app, move |s| {
+        s.tasks.set_remote(&id, on)?;
+        let mut current = s.settings.lock().map_err(|e| e.to_string())?;
+        current.remote_control = on;
+        settings::save(&s.settings_path, &current)
+    })
+    .await
+}
+
+#[tauri::command]
 async fn task_allow_all(app: AppHandle, id: String, on: Option<bool>) -> Result<(), String> {
     blocking(app, move |s| {
         if on == Some(false) {
@@ -3274,6 +3285,7 @@ pub fn run() {
             task_send,
             task_decide,
             task_allow_all,
+            task_remote,
             claude_plugins,
             plugins_available,
             plugin_set_enabled,

@@ -293,7 +293,7 @@ export type TtsStatus = { supported: boolean; engine: boolean; voices: { id: str
 export const ttsStatus = () => invoke<TtsStatus>("tts_status");
 export const ttsInstall = (voice: string) => invoke("tts_install", { voice });
 export const ttsRemove = () => invoke("tts_remove");
-export type Settings = { github: GithubSettings; alerts: AlertSettings; push: PushSettings; approvals: ApprovalSettings; sound: SoundSettings; limits: LimitSettings; history: HistorySettings; voice: VoiceSettings; speak: SpeakSettings; packs: PackSettings };
+export type Settings = { github: GithubSettings; alerts: AlertSettings; push: PushSettings; approvals: ApprovalSettings; sound: SoundSettings; limits: LimitSettings; history: HistorySettings; voice: VoiceSettings; speak: SpeakSettings; packs: PackSettings; remote_control: boolean };
 export type PackSettings = { auto: boolean; no_comments: boolean; save_tokens: boolean };
 export type PacksView = { preamble_tokens: number; checks: { id: string; command: string; approved: boolean }[]; installed: InstalledPack[] };
 export type InstalledPack = { id: string; name: string; description: string; version: string; enabled: boolean; active: string; previous: string[] };
@@ -393,6 +393,7 @@ export type Todo = { content: string; status: "pending" | "in_progress" | "compl
 export type TaskWorktree = { repo: string; branch: string; path: string; base: string; base_branch: string };
 export type AgentTask = {
   allow_all: boolean;
+  remote: boolean;
   workflow: WorkflowView | null;
   turns: TurnUsage[];
   advice: string[];
@@ -475,6 +476,7 @@ export const taskList = () => invoke<AgentTask[]>("task_list");
 export const taskSend = (id: string, message: string, images: Attachment[] = []) => invoke("task_send", { id, message, images });
 export const taskAnswer = (id: string, requestId: string, answers: Record<string, string>) => invoke("task_answer", { id, requestId, answers });
 export const taskAllowAll = (id: string, on = true) => invoke("task_allow_all", { id, on });
+export const taskRemote = (id: string, on: boolean) => invoke<void>("task_remote", { id, on });
 export const PERMISSIONS_KEY = "agentpulse.permissions";
 export const allowAllByDefault = () => localStorage.getItem(PERMISSIONS_KEY) === "all";
 const withPermissions = async (started: Promise<string>) => {
