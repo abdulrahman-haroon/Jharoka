@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { handoff, sessionToPhone, agentClis, taskInterrupt, taskQueue, taskSteer, taskUnqueue, getSettings, projectBranch, saveSettings, sessionHistory, taskDismiss, taskReadAloud, taskSend, taskSetModel, taskStart, type TaskAgent, taskStop, workspaceForgetFolder, type Agent, type AgentCli, type AgentTask, type Dashboard, type Project, type Session, type SessionRow  } from "../api";
 import { AgentIcon, AgentName, providerName } from "../components/Agents";
-import { ChevronIcon, RefreshIcon, SearchIcon, EditorIcon } from "../components/Icons";
+import { ChevronIcon, RefreshIcon, SearchIcon, EditorIcon, InfoIcon } from "../components/Icons";
 import { ProjectTree } from "../components/ide/ProjectTree";
 import type { ChatTab } from "../components/ide/Tabs";
 import type { GroupInfo } from "../features/groups";
@@ -483,7 +483,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
         {sel.kind === "session" && !sessionProvider && <div className="ck-feed"><p className="sh-s sh-t3 ck-center">Loading…</p></div>}
         {sel.kind === "task" && !task && <div className="ck-feed"><p className="sh-s sh-t3 ck-center">Opening the task…</p></div>}
 
-        {error && <p className="sh-error ck-err" role="alert">{error}<button type="button" className="sh-link" onClick={() => setError("")}>Dismiss</button></p>}
+        {error && <div className="ck-err" role="alert"><InfoIcon size={16} /><span>{error}</span><button type="button" className="sh-btn sh-ghost" onClick={() => setError("")}>Dismiss</button></div>}
 
         <div className="ck-compose-wrap">
           {studio.card(sel.kind === "new" ? runFields : <p className="sh-s sh-t2">This chat keeps {task?.model ? modelName(task.model) : "its model"}. Change it under the message box.</p>, sel.kind === "new" ? newAgent : task?.agent ?? "claude", sel.kind === "new" ? () => setNewModel("sonnet") : undefined)}
@@ -491,7 +491,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
             <Composer key={`new-${project}`} imageKey={`new:${project}`} label="The task" placeholder={newProject ? `Ask ${providerName(newAgent)} in ${newProject} to …` : "Add a project first"} canSend={!!newProject} working={false} commands={commands} voice={voice} sendLabel="Start" autoFocus onError={setError}
               onSend={startNew} />
           )}
-          {task && <ContextWarning onFresh={task.agent === "claude" && task.session_id ? () => run(handoff(task.session_id!).then((brief) => startFresh(task.project, brief))) : undefined} used={task.context_tokens} pct={task.context_pct} busy={!(task.status === "idle" || ((task.status === "error" || task.status === "stopped") && !!task.session_id))} hint={live ? "Available when Claude has finished" : undefined} onCompact={() => (task.status === "idle" ? run(taskSend(task.id, "/compact", []).then(onChange)) : run(startTask(task.project, "/compact", task.session_id, [])))} />}
+          {task && <ContextWarning onFresh={task.agent === "claude" && task.session_id ? () => run(handoff(task.session_id!).then((brief) => startFresh(task.project, brief))) : undefined} used={task.context_tokens} pct={task.context_pct} busy={!(task.status === "idle" || ((task.status === "error" || task.status === "stopped") && !!task.session_id))} onCompact={() => (task.status === "idle" ? run(taskSend(task.id, "/compact", []).then(onChange)) : run(startTask(task.project, "/compact", task.session_id, [])))} />}
           {row && resumable && row.provider === "claude" && !runningElsewhere && liveSession?.context_pct != null && <ContextWarning used={Math.round((liveSession.context_pct / 100) * CONTEXT_WINDOW_TOKENS)} busy={false} onCompact={() => run(startTask(project, "/compact", row.id, []))} />}
           {task && task.agent === "copilot" && task.status === "idle" && !!task.session_id && <div className="ck-strip sh-s" aria-label="Session"><span className="ck-strip-item" title="Copilot fixes the model when a chat starts, so a new choice restarts this chat on the same conversation when you send your next message"><CopilotModelSelect was={copilotRowModel ?? ""} value={modelPick} seen={copilotSeen} effort={effortPick} onEffort={setEffortPick} onPick={setModelPick} /><span className="sh-t3">{modelPick ? "restarts the chat on your next message" : copilotRowModel ?? "Copilot's default"}</span></span></div>}
           {task && task.agent === "codex" && task.status === "idle" && !!task.session_id && <div className="ck-strip sh-s" aria-label="Session"><span className="ck-strip-item" title="A new choice restarts this chat on the same conversation when you send your next message"><CopilotModelSelect agent="codex" was={task.model || ""} value={modelPick} seen={[]} effort={effortPick} onEffort={setEffortPick} onPick={setModelPick} /><span className="sh-t3">{modelPick || effortPick ? "restarts the chat on your next message" : task.model}</span></span></div>}

@@ -807,7 +807,18 @@ pub fn kill_tree(pid: u32) -> Result<(), String> {
     cmd.args(if cfg!(windows) { vec!["/PID", pid_text.as_str(), "/T", "/F"] } else { vec!["-TERM", pid_text.as_str()] }).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     flags(&mut cmd, CREATE_NO_WINDOW);
     let status = cmd.status().map_err(|e| e.to_string())?;
-    if status.success() { Ok(()) } else { Err("Windows would not end that process.".into()) }
+    if status.success() || has_ended(pid) { Ok(()) } else { Err("Windows would not end that process.".into()) }
+}
+
+fn has_ended(pid: u32) -> bool {
+    cfg!(windows)
+        && (0..20).any(|_| {
+            let gone = process_name(pid).is_none();
+            if !gone {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            gone
+        })
 }
 
 /// The user just clicked us, so we may hand focus on: without this, Windows won't let the
@@ -2231,5 +2242,6 @@ mod tests {
         child.wait().unwrap();
         assert_eq!(process_name(pid), None);
         assert!(stop_agent(pid).is_err());
+        assert!(!cfg!(windows) || kill_tree(pid).is_ok());
     }
 }

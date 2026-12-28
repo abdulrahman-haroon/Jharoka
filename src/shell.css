@@ -377,7 +377,9 @@ select.sh-input { padding-right: 6px; }
 .ck-opt-label { color: var(--sh-t1); }
 .ck-opt-desc { display: block; }
 .ck-other { margin-top: 2px; }
-.ck-err { margin: 0 32px 8px; max-width: 820px; }
+.ck-err { display: flex; align-items: center; gap: 10px; width: min(820px, calc(100% - 48px)); margin: 0 auto 8px; padding: 8px 8px 8px 14px; border: 1px solid color-mix(in srgb, var(--sh-danger) 45%, transparent); border-radius: 10px; background: color-mix(in srgb, var(--sh-danger) 10%, var(--sh-raise)); color: var(--sh-t1); font: 13px/20px var(--sh-font); }
+.ck-err svg { flex: none; color: var(--sh-danger); }
+.ck-err span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .ck-compose-wrap { flex: none; padding: 0 32px 32px; }
 .ck-composer { position: relative; max-width: 820px; margin: 16px auto 0; border: 1px solid var(--sh-hair2); border-radius: 10px; background: var(--sh-pane); transition: border-color 0.15s, box-shadow 0.15s; }
 .ck-composer:focus-within { border-color: color-mix(in srgb, var(--sh-accent) 45%, transparent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--sh-accent) 8%, transparent); }
@@ -747,8 +749,10 @@ html, body, #root { height: 100%; overflow: hidden; }
 .mp-cap { margin: 0 0 6px; font-size: 11px; line-height: 14px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--sh-t3); }
 .mp-pop .mp-note { margin: 0; padding: 14px 2px 4px; font-size: 12px; line-height: 16px; color: var(--sh-t3); }
 
-.ck-strip-btn { border: 0; padding: 0; background: transparent; color: var(--sh-t2); font: inherit; text-decoration: underline; text-decoration-color: var(--sh-hair2); text-underline-offset: 3px; }
-.ck-strip-btn:hover { color: var(--sh-accent); }
+.ck-strip-btn { gap: 6px; height: 28px; padding: 0 11px; border: 1px solid var(--sh-hair2); border-radius: 8px; background: var(--sh-raise); color: var(--sh-t1); font: 600 12px/16px var(--sh-font); }
+.ck-strip-btn:hover { background: var(--sh-hover); border-color: var(--sh-accent); }
+.ck-strip-btn svg { color: var(--sh-t2); }
+.ck-strip-actions { display: inline-flex; gap: 8px; margin-left: auto; }
 
 .pl-tabs { display: flex; gap: 4px; margin: 12px 20px 0; padding: 3px; border-radius: 10px; background: var(--sh-raise); width: max-content; }
 .pl-tabs button { height: 28px; padding: 0 14px; border: 0; border-radius: 8px; background: transparent; color: var(--sh-t2); font: 600 12px/16px var(--sh-font); user-select: none; }
