@@ -49,13 +49,13 @@ export function Composer({ placeholder, canSend, working, commands, voice, label
   useEffect(() => { if (autoFocus) area.current?.focus(); }, [autoFocus]);
   const canQueue = working && !!onQueue;
   const canSteer = working && !!onSteer;
-  const ready = (canSend || canQueue) && !busy;
   useEffect(() => {
-    voiceDictation(ready ? imageKey : null).catch(() => {});
+    voiceDictation(imageKey).catch(() => {});
     return () => { voiceDictation(null).catch(() => {}); };
-  }, [ready, imageKey]);
+  }, [imageKey]);
   const heard = voice.view;
   useEffect(() => {
+    if (heard?.phase === "failed" && heard.dictation_target === imageKey) { onError(heard.error); voiceClear().catch(() => {}); return; }
     if (!heard || heard.phase !== "ready" || !heard.dictate || heard.dictation_target !== imageKey || !heard.transcript) return;
     setText((current) => (current.trim() ? `${current.trimEnd()} ${heard.transcript}` : heard.transcript));
     area.current?.focus();

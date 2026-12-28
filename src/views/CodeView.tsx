@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { availableProjectEditors, codeBlob, codeGit, openProjectEditor, projectFile, projectFind, type CodeGit, type FileHit, type ProjectEditor } from "../api";
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { availableProjectEditors, codeBlob, codeGit, openProjectEditor, projectFile, projectFind, projectReveal, type CodeGit, type FileHit, type ProjectEditor } from "../api";
 import { EditorMark } from "../components/EditorMark";
 import { CodePane, type Cursor } from "../components/code/CodePane";
 import { Changes, FileMark, History, Search, Tree, type Target, type View } from "../components/code/SidePanel";
@@ -39,6 +39,7 @@ async function load(project: string, tab: Tab): Promise<Content> {
   }
   if (tab.rev === "work") {
     const [before, now] = await Promise.all([codeBlob(project, "HEAD", tab.path).catch(() => null), projectFile(project, tab.path).catch(() => null)]);
+    if (now?.image) return { kind: "image", src: `data:${now.image.media_type};base64,${now.image.data}` };
     if (before?.binary || now?.binary) return { kind: "note", note: "This file is binary or too large to compare." };
     return { kind: "text", text: now?.text ?? "", original: before?.text ?? "", truncated: now?.truncated };
   }
@@ -114,6 +115,23 @@ export function CodeView({ projects, fallback }: { projects: string[]; fallback:
   const [git, setGit] = useState<CodeGit | null>(null);
   const [content, setContent] = useState<{ id: string; value: Content } | null>(null);
   const [stamp, setStamp] = useState(0);
+  const [menu, setMenu] = useState<{ path: string; x: number; y: number; note?: string } | null>(null);
+  useEffect(() => {
+    if (!menu) return;
+    const away = (e: Event) => { if (e instanceof KeyboardEvent ? e.key === "Escape" : !(e.target as Element).closest?.(".ide-tab-menu")) setMenu(null); };
+    const events = ["pointerdown", "keydown", "wheel", "blur"] as const;
+    events.forEach((n) => window.addEventListener(n, away));
+    return () => events.forEach((n) => window.removeEventListener(n, away));
+  }, [menu]);
+  const pathMenu = (e: MouseEvent) => {
+    const target = e.target as HTMLElement;
+    if (target.closest("input")) return;
+    e.preventDefault();
+    const row = target.closest<HTMLElement>("[data-path]");
+    if (!row) return setMenu(null);
+    const box = row.getBoundingClientRect();
+    setMenu({ path: row.dataset.path!, x: Math.min(e.clientX || box.left, window.innerWidth - 270), y: Math.min(e.clientY || box.bottom, window.innerHeight - 90) });
+  };
   const [wrap, setWrap] = useStored("agentpulse.codeWrap", "");
   const [split, setSplit] = useStored("agentpulse.codeSplit", "1");
   const [source, setSource] = useState<ReadonlySet<string>>(new Set());
@@ -238,7 +256,7 @@ export function CodeView({ projects, fallback }: { projects: string[]; fallback:
           </button>
         ))}
       </nav>
-      <aside className="code-side">
+      <aside className="code-side" onContextMenu={pathMenu}>
         <header>
           <SearchSelect label="Project" className="code-project" value={project} onChange={(p) => { setAsked(p); setStored(p); }} options={(projects.includes(project) ? projects : [project, ...projects]).map((p) => ({ value: p, label: p, icon: <ProjectMark project={p} /> }))} />
           <button type="button" className="sh-icon-btn" title="Refresh" aria-label="Refresh" onClick={() => setStamp((n) => n + 1)}><RefreshIcon size={14} /></button>
@@ -260,11 +278,21 @@ export function CodeView({ projects, fallback }: { projects: string[]; fallback:
           {view === "history" && git && <History key={project} project={project} path={historyPath} repo={git.repo} tree={tree === "1"} active={active} onClearPath={() => setHistoryPath(null)} onOpen={open} />}
         </div>
       </aside>
+      {menu && (
+        <div className="ide-tab-menu" role="menu" style={{ left: menu.x, top: menu.y }}>
+          {menu.note ? <p role="alert">{menu.note}</p> : (
+            <>
+              <button type="button" role="menuitem" autoFocus onClick={() => projectReveal(project, menu.path).then(() => setMenu(null), (e) => setMenu({ ...menu, note: String(e) }))}>Reveal in File Explorer</button>
+              <button type="button" role="menuitem" onClick={() => navigator.clipboard.writeText(menu.path).then(() => setMenu(null), () => setMenu({ ...menu, note: "Couldn't copy the path." }))}>Copy relative path</button>
+            </>
+          )}
+        </div>
+      )}
       <div className="code-grip" {...handle} aria-label="Resize the explorer" />
       <section className="code-main">
-        <div className="code-tabs" role="tablist" aria-label="Open files">
+        <div className="code-tabs" role="tablist" aria-label="Open files" onContextMenu={pathMenu}>
           {state.tabs.map((t) => (
-            <div key={t.id} className={`code-tab ${t.id === state.active ? "code-tab-on" : ""} ${t.id === state.preview ? "code-tab-preview" : ""}`} onAuxClick={(e) => { if (e.button === 1) close(t.id); }}>
+            <div key={t.id} className={`code-tab ${t.id === state.active ? "code-tab-on" : ""} ${t.id === state.preview ? "code-tab-preview" : ""}`} data-path={t.path} onAuxClick={(e) => { if (e.button === 1) close(t.id); }}>
               <button type="button" role="tab" aria-selected={t.id === state.active} title={t.path} onClick={() => open(t)} onDoubleClick={() => open(t, true)}>
                 <FileMark name={base(t.path)} />
                 <span>{base(t.path)}{t.rev ? ` (${short(t.rev)})` : ""}</span>

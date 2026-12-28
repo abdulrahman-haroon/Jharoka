@@ -457,7 +457,7 @@ impl Voice {
                     }
                 }
             };
-            self.lock().view = view;
+            self.lock().view = View { dictation_target: Some(target.clone()), ..view };
             return;
         }
         if pending.is_none()

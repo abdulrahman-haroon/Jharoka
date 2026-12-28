@@ -1093,6 +1093,12 @@ fn place_voice_overlay(app: &AppHandle, height: f64) {
 }
 
 pub(crate) fn show_voice_overlay(app: &AppHandle) {
+    if app.try_state::<AppState>().is_some_and(|s| s.voice.view().dictation_target.is_some()) {
+        if let Some(overlay) = app.get_webview_window("voice") {
+            let _ = overlay.hide();
+        }
+        return;
+    }
     let Some(overlay) = ensure_voice_overlay(app) else { return };
     place_voice_overlay(app, VOICE_OVERLAY_HEIGHT);
     let _ = overlay.show();
@@ -3286,6 +3292,7 @@ pub fn run() {
             assistant::project_tree,
             assistant::project_find,
             assistant::project_file,
+            assistant::project_reveal,
             assistant::task_changes,
             assistant::project_branch,
             code::code_git,

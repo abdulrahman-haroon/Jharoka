@@ -165,6 +165,7 @@
     "allow-project-tree",
     "allow-project-find",
     "allow-project-file",
+    "allow-project-reveal",
     "allow-task-changes",
     "allow-project-branch",
     "allow-code-git",

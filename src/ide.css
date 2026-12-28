@@ -112,5 +112,6 @@
 .ide-tab-menu button { padding: 5px 10px; border: 0; border-radius: 4px; background: transparent; color: var(--sh-t1); font: 13px/20px var(--sh-font); text-align: left; cursor: pointer; }
 .ide-tab-menu button:hover:not(:disabled), .ide-tab-menu button:focus-visible { background: var(--sh-raise); }
 .ide-tab-menu button:disabled { opacity: 0.45; cursor: default; }
+.ide-tab-menu p { margin: 0; padding: 5px 10px; max-width: 260px; color: var(--sh-t1); font: 13px/20px var(--sh-font); }
 .project-mark { display: inline-grid; place-items: center; flex: none; min-width: 19px; height: 15px; padding: 0 2px; border-radius: 4px; color: #fff; font: 700 9px/1 var(--sh-font); letter-spacing: 0.02em; }
 .ide-tab > button:first-child .project-mark { overflow: visible; }

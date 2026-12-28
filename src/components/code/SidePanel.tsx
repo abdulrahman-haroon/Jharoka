@@ -44,7 +44,7 @@ export function Tree({ project, expanded, onToggle, active, changes, stamp, onOp
       const dirty = e.dir && changes.some((c) => c.path.startsWith(`${path}/`));
       return (
         <li key={path}>
-          <button type="button" className={`code-row ${active === path ? "code-row-on" : ""} ${status || dirty ? "code-row-dirty" : ""}`} style={{ paddingLeft: 8 + depth * 12 }} aria-expanded={e.dir ? open : undefined} title={path} onClick={() => (e.dir ? onToggle(path) : onOpen({ path }))} onDoubleClick={() => !e.dir && onOpen({ path }, true)}>
+          <button type="button" className={`code-row ${active === path ? "code-row-on" : ""} ${status || dirty ? "code-row-dirty" : ""}`} style={{ paddingLeft: 8 + depth * 12 }} aria-expanded={e.dir ? open : undefined} title={path} data-path={path} onClick={() => (e.dir ? onToggle(path) : onOpen({ path }))} onDoubleClick={() => !e.dir && onOpen({ path }, true)}>
             <span className={`code-chev ${open ? "code-chev-open" : ""}`} aria-hidden="true">{e.dir && <ChevronIcon size={12} />}</span>
             {e.dir ? <FolderIcon size={14} /> : <FileMark name={e.name} />}
             <span className="code-name">{e.name}</span>
@@ -87,7 +87,7 @@ function ChangeRows({ changes, rev, active, tree, onOpen, indent = 8 }: { change
   const toggle = (path: string) => setClosed((all) => { const next = new Set(all); if (!next.delete(path)) next.add(path); return next; });
   const file = (c: CodeChange, depth: number) => (
     <li key={c.path}>
-      <button type="button" className={`code-row ${active === `${rev}:${c.path}` ? "code-row-on" : ""}`} style={{ paddingLeft: indent + depth * 12 + (tree ? 18 : 0) }} title={c.path} onClick={() => onOpen({ path: c.path, rev })} onDoubleClick={() => onOpen({ path: c.path, rev }, true)}>
+      <button type="button" className={`code-row ${active === `${rev}:${c.path}` ? "code-row-on" : ""}`} style={{ paddingLeft: indent + depth * 12 + (tree ? 18 : 0) }} title={c.path} data-path={c.path} onClick={() => onOpen({ path: c.path, rev })} onDoubleClick={() => onOpen({ path: c.path, rev }, true)}>
         <FileMark name={base(c.path)} />
         <span className="code-name">{base(c.path)}{!tree && <small>{folder(c.path)}</small>}</span>
         <Mark status={c.status} />
@@ -98,7 +98,7 @@ function ChangeRows({ changes, rev, active, tree, onOpen, indent = 8 }: { change
     <>
       {node.folders.map((f) => (
         <li key={f.path}>
-          <button type="button" className="code-row" style={{ paddingLeft: indent + depth * 12 }} aria-expanded={!closed.has(f.path)} title={f.path} onClick={() => toggle(f.path)}>
+          <button type="button" className="code-row" style={{ paddingLeft: indent + depth * 12 }} aria-expanded={!closed.has(f.path)} title={f.path} data-path={f.path} onClick={() => toggle(f.path)}>
             <span className={`code-chev ${closed.has(f.path) ? "" : "code-chev-open"}`} aria-hidden="true"><ChevronIcon size={12} /></span>
             <FolderIcon size={14} />
             <span className="code-name">{f.name}</span>
@@ -207,7 +207,7 @@ export function Search({ project, query, onQuery, onOpen }: { project: string; q
       <ul className="code-list" aria-label="Search results">
         {[...files].map(([path, hits]) => (
           <li key={path}>
-            <div className="code-row code-hitfile" title={path}><FileMark name={base(path)} /><span className="code-name">{base(path)}<small>{folder(path)}</small></span></div>
+            <div className="code-row code-hitfile" title={path} data-path={path}><FileMark name={base(path)} /><span className="code-name">{base(path)}<small>{folder(path)}</small></span></div>
             <ul>
               {hits.map((h) => (
                 <li key={h.line}><button type="button" className="code-row code-hit" onClick={() => onOpen({ path, line: h.line })}><small>{h.line}</small><span className="code-name">{h.text}</span></button></li>

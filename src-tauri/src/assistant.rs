@@ -1120,6 +1120,11 @@ pub async fn project_file(app: AppHandle, project: String, path: String) -> Resu
 }
 
 #[tauri::command]
+pub async fn project_reveal(app: AppHandle, project: String, path: String) -> Result<(), String> {
+    blocking(app, move |state| actions::reveal_in_explorer(&crate::browse::resolve(&project_root(state, &project)?, &path)?)).await
+}
+
+#[tauri::command]
 pub async fn project_branch(app: AppHandle, project: String) -> Result<Option<String>, String> {
     blocking(app, move |state| {
         let root = project_root(state, &project)?;

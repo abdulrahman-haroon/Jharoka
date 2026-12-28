@@ -601,14 +601,34 @@ pub fn explorer_safe(path: &str) -> bool {
     !path.is_empty() && !path.contains([',', '"']) && Path::new(path).is_absolute()
 }
 
-pub fn open_explorer(cwd: &str) -> Result<(), String> {
-    let dir = existing_dir(cwd)?;
-    let canonical = dir.canonicalize().map_err(|e| e.to_string())?;
-    let shown = canonical.to_string_lossy().trim_start_matches(r"\?\").to_string();
-    if !explorer_safe(&shown) {
-        return Err("Windows Explorer can't be given this folder's name safely.".into());
+fn explorer_path(path: &Path) -> Result<String, String> {
+    let canonical = path.canonicalize().map_err(|_| "That file is no longer on this computer.".to_string())?;
+    let shown = canonical.to_string_lossy();
+    let shown = shown.strip_prefix(r"\\?\").unwrap_or(&shown).to_string();
+    if explorer_safe(&shown) {
+        Ok(shown)
+    } else {
+        Err("Windows Explorer can't be given this name safely.".into())
     }
+}
+
+pub fn open_explorer(cwd: &str) -> Result<(), String> {
+    let shown = explorer_path(&existing_dir(cwd)?)?;
     let mut cmd = command(Path::new("explorer.exe"));
+    cmd.arg(&shown);
+    allow_foreground();
+    flags(&mut cmd, 0).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+pub fn reveal_in_explorer(path: &Path) -> Result<(), String> {
+    let shown = explorer_path(path)?;
+    let mut cmd = command(Path::new("explorer.exe"));
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.raw_arg(format!("/select,\"{shown}\""));
+    }
+    #[cfg(not(windows))]
     cmd.arg(&shown);
     allow_foreground();
     flags(&mut cmd, 0).spawn().map(|_| ()).map_err(|e| e.to_string())
@@ -1859,6 +1879,14 @@ pub fn start_reply(replies: &Replies, id: &str, cwd: &str, model: Option<&str>, 
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
+    #[test]
+    fn explorer_gets_a_plain_path() {
+        let shown = super::explorer_path(&std::env::temp_dir()).unwrap();
+        assert!(!shown.starts_with('\\') && shown.as_bytes()[1] == b':');
+        assert!(super::explorer_path(std::path::Path::new("Z:\\missing\\file")).is_err());
+    }
+
     #[test]
     fn claude_catalog_keeps_main_and_overflow_only() {
         let json = r#"{"catalog":{"config":{"models":[

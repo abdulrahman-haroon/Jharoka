@@ -167,6 +167,7 @@ fn main() {
         "project_tree",
         "project_find",
         "project_file",
+        "project_reveal",
         "task_changes",
         "project_branch",
         "code_git",
