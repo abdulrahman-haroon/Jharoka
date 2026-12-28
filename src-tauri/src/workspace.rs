@@ -984,6 +984,10 @@ impl Tasks {
         lines.iter().try_for_each(|line| write_line(&stdin, line))
     }
 
+    pub fn ask_again(&self, id: &str) -> Result<(), String> {
+        self.with(id, |e| e.task.allow_all = false)
+    }
+
     pub fn reply_text(&self, id: &str) -> Result<Option<String>, String> {
         self.with(id, |e| e.task.items.iter().rev().find(|i| i.kind == "agent").map(|i| i.text.clone()))
     }

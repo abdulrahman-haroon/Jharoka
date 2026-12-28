@@ -1,4 +1,5 @@
 import { ListIcon, PlugIcon } from "../Icons";
+import type { ReactNode } from "react";
 import { ContextBadge } from "./ContextBadge";
 import { tokens } from "../../format";
 import { ModelSelect } from "./ModelSelect";
@@ -19,9 +20,10 @@ type Props = {
   onEffort?: (id: string) => void;
   onPlugins?: () => void;
   onHandoff?: () => void;
+  permission?: ReactNode;
 };
 
-export function SessionStrip({ model, picked, context, contextTokens, mode, applies, effort, pickedEffort, effortLocked, onPick, onEffort, onPlugins, onHandoff }: Props) {
+export function SessionStrip({ model, picked, context, contextTokens, mode, applies, effort, pickedEffort, effortLocked, onPick, onEffort, onPlugins, onHandoff, permission }: Props) {
   return (
     <div className="ck-strip sh-s" aria-label="Session">
       <span className="ck-strip-item" title={applies === "now" ? "Applies from your next message" : "Used when you continue this conversation"}>
@@ -34,7 +36,7 @@ export function SessionStrip({ model, picked, context, contextTokens, mode, appl
           <span>{Math.max(0, 100 - context)}% left{contextTokens ? ` · ${tokens(contextTokens)}` : ""}</span>
         </span>
       )}
-      {mode && <span className="ck-strip-item" title="Permission mode of this conversation">{MODES[mode] ?? mode}</span>}
+      {permission ?? (mode && <span className="ck-strip-item" title="Permission mode of this conversation">{MODES[mode] ?? mode}</span>)}
       {(onHandoff || onPlugins) && (
         <span className="ck-strip-actions">
           {onHandoff && <button type="button" className="ck-strip-item ck-strip-btn" title="A short brief of this chat, to copy or to start fresh with. Uses no tokens." onClick={onHandoff}><ListIcon size={13} />Handoff</button>}

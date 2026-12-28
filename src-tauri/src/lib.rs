@@ -1889,8 +1889,11 @@ async fn agent_clis(app: AppHandle) -> Result<Vec<actions::AgentCli>, String> {
 }
 
 #[tauri::command]
-async fn task_allow_all(app: AppHandle, id: String) -> Result<(), String> {
+async fn task_allow_all(app: AppHandle, id: String, on: Option<bool>) -> Result<(), String> {
     blocking(app, move |s| {
+        if on == Some(false) {
+            return s.tasks.ask_again(&id);
+        }
         s.tasks.allow_all(&id)?;
         s.voice.cancel_answer();
         s.tts.stop();

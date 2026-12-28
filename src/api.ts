@@ -390,6 +390,7 @@ export type TaskRequest = { request_id: string; tool: string; summary: string; d
 export type Todo = { content: string; status: "pending" | "in_progress" | "completed"; active_form: string };
 export type TaskWorktree = { repo: string; branch: string; path: string; base: string; base_branch: string };
 export type AgentTask = {
+  allow_all: boolean;
   workflow: WorkflowView | null;
   turns: TurnUsage[];
   advice: string[];
@@ -428,9 +429,9 @@ export type TaskDetails = {
   skills: number;
 };
 export type Attachment = { name: string; data: string };
-export const taskStart = (project: string, prompt: string, resume: string | null, images: Attachment[] = [], model: string | null = null, effort: string | null = null, isolate = false, lean = false, agent: TaskAgent = "claude", tools: string[] | null = null, plain = false) => invoke<string>("task_start", { project, prompt, resume, images, model, effort, isolate, lean, agent, tools, plain });
+export const taskStart = (project: string, prompt: string, resume: string | null, images: Attachment[] = [], model: string | null = null, effort: string | null = null, isolate = false, lean = false, agent: TaskAgent = "claude", tools: string[] | null = null, plain = false) => withPermissions(invoke<string>("task_start", { project, prompt, resume, images, model, effort, isolate, lean, agent, tools, plain }));
 /** A new chat that takes the files waiting on Home and the voice card with it. */
-export const taskStartWithFiles = (project: string, prompt: string, model: string | null, agent: AgentTask["agent"], effort: string | null, tools: string[] | null = null, plain = false) => invoke<string>("task_start_with_files", { project, prompt, model, agent, effort, tools, plain });
+export const taskStartWithFiles = (project: string, prompt: string, model: string | null, agent: AgentTask["agent"], effort: string | null, tools: string[] | null = null, plain = false) => withPermissions(invoke<string>("task_start_with_files", { project, prompt, model, agent, effort, tools, plain }));
 export const taskQueue = (id: string, message: string, images: Attachment[] = []) => invoke<void>("task_queue", { id, message, images });
 export const taskSteer = (id: string, message: string, images: Attachment[] = []) => invoke<void>("task_steer", { id, message, images });
 export const taskInterrupt = (id: string) => invoke<void>("task_interrupt", { id });
@@ -471,7 +472,14 @@ export const workspaceForgetFolder = (name: string) => invoke("workspace_forget_
 export const taskList = () => invoke<AgentTask[]>("task_list");
 export const taskSend = (id: string, message: string, images: Attachment[] = []) => invoke("task_send", { id, message, images });
 export const taskAnswer = (id: string, requestId: string, answers: Record<string, string>) => invoke("task_answer", { id, requestId, answers });
-export const taskAllowAll = (id: string) => invoke("task_allow_all", { id });
+export const taskAllowAll = (id: string, on = true) => invoke("task_allow_all", { id, on });
+export const PERMISSIONS_KEY = "agentpulse.permissions";
+export const allowAllByDefault = () => localStorage.getItem(PERMISSIONS_KEY) === "all";
+const withPermissions = async (started: Promise<string>) => {
+  const id = await started;
+  if (allowAllByDefault()) await taskAllowAll(id).catch(() => {});
+  return id;
+};
 export const voiceFollowAllowAll = () => invoke("voice_follow_allow_all");
 export const taskDecide = (id: string, requestId: string, allow: boolean) => invoke("task_decide", { id, requestId, allow });
 export const taskStop = (id: string) => invoke("task_stop", { id });

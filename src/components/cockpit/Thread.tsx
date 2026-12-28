@@ -98,7 +98,7 @@ export function Feed({ children, follow }: { children: ReactNode; follow: unknow
   );
 }
 
-export function Approval({ taskId, agent, r, onDone, onError }: { taskId: string; agent?: Provider; r: TaskRequest; onDone: () => void; onError: (m: string) => void }) {
+export function Approval({ taskId, agent, allowAll, r, onDone, onError }: { taskId: string; agent?: Provider; allowAll?: boolean; r: TaskRequest; onDone: () => void; onError: (m: string) => void }) {
   const [busy, setBusy] = useState(false);
   const shell = r.tool === "Bash" || r.tool === "PowerShell";
   const decide = (allow: boolean) => {
@@ -117,7 +117,9 @@ export function Approval({ taskId, agent, r, onDone, onError }: { taskId: string
       <div className="ck-card-act">
         <button type="button" className="sh-btn sh-pri" disabled={busy} onClick={() => decide(true)}>Allow once</button>
         <button type="button" className="sh-btn" disabled={busy} onClick={() => decide(false)}>Deny</button>
-        <button type="button" className="sh-btn" disabled={busy} title="Stops asking for this chat. Anything that can delete or overwrite files will still ask." onClick={() => { setBusy(true); taskAllowAll(taskId).then(onDone).catch((e) => { onError(String(e)); setBusy(false); }); }}>Allow all in this chat</button>
+        {allowAll
+          ? <span className="sh-s sh-t3">Allow all is on. This one still needs your click.</span>
+          : <button type="button" className="sh-btn" disabled={busy} title="Stops asking for this chat. Anything that can delete or overwrite files will still ask." onClick={() => { setBusy(true); taskAllowAll(taskId).then(() => { setBusy(false); onDone(); }).catch((e) => { onError(String(e)); setBusy(false); }); }}>Allow all in this chat</button>}
       </div>
     </section>
   );
@@ -242,7 +244,7 @@ export function TaskThread({ t, onChange, onError }: { t: AgentTask; onChange: (
       {t.status === "working" && t.pending.length === 0 && <div className="ck-typing sh-s sh-t3" role="status"><span className="ck-pulse" aria-hidden="true" />{providerName(t.agent)} is working</div>}
       {t.pending.map((r) => (r.kind === "question"
         ? <QuestionCard key={r.request_id} taskId={t.id} r={r} onDone={onChange} onError={onError} />
-        : <Approval key={r.request_id} taskId={t.id} agent={t.agent} r={r} onDone={onChange} onError={onError} />))}
+        : <Approval key={r.request_id} taskId={t.id} agent={t.agent} allowAll={t.allow_all} r={r} onDone={onChange} onError={onError} />))}
       {t.error && <p className="sh-error" role="alert">{t.error}</p>}
     </Feed>
   );
