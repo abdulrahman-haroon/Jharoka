@@ -1,14 +1,22 @@
-import { Fragment, type ReactNode } from "react";
-import { parseMarkdown, type Block, type Inline, type ListBlock } from "./markdownParse";
+import { createContext, Fragment, useContext, type ReactNode } from "react";
+import { filePath, parseMarkdown, type Block, type Inline, type ListBlock } from "./markdownParse";
+
+export const OpenPath = createContext<((path: string) => void) | null>(null);
+
+function PathLink({ path, children }: { path: string | null | undefined; children: ReactNode }) {
+  const open = useContext(OpenPath);
+  if (!path || !open) return <>{children}</>;
+  return <button type="button" className="md-path" title={`Open ${path}`} onClick={() => open(path)}>{children}</button>;
+}
 
 function inline(nodes: Inline[]): ReactNode {
   return nodes.map((n, i) => {
     switch (n.kind) {
       case "text": return <Fragment key={i}>{n.text}</Fragment>;
-      case "code": return <code key={i} className="md-code">{n.text}</code>;
+      case "code": return <PathLink key={i} path={/[\\/]|\.(md|png|jpe?g|gif|webp|mp4|webm|mp3|wav|pdf)\b/i.test(n.text) ? filePath(n.text) : null}><code className="md-code">{n.text}</code></PathLink>;
       case "strong": return <strong key={i}>{inline(n.children)}</strong>;
       case "em": return <em key={i}>{inline(n.children)}</em>;
-      case "link": return <span key={i} className="md-link" title={n.url || undefined}>{n.text}</span>;
+      case "link": return <PathLink key={i} path={n.path}><span className="md-link" title={n.url || undefined}>{n.text}</span></PathLink>;
     }
   });
 }

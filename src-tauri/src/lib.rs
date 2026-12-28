@@ -2586,6 +2586,45 @@ async fn session_images(app: AppHandle, id: String, at: String) -> Result<Vec<St
     blocking(app, move |state| Ok(session_files(state)?.get(&id).filter(|_| !at.is_empty()).map(|files| transcript::pictures(files, &at)).unwrap_or_default())).await
 }
 
+/// The chat's project and folder. The path must really appear in that chat's messages.
+fn chat_root(state: &AppState, id: &str, path: &str) -> Result<(String, PathBuf), String> {
+    let messages = messages_of(state, session_files(state)?.get(id), id);
+    if path.is_empty() || !messages.iter().any(|m| m.text.contains(path)) {
+        return Err("That path isn't in this chat.".into());
+    }
+    let cwd = state.cache.lock().map_err(|e| e.to_string())?.meta().get(id).map(|m| m.cwd.clone()).filter(|c| !c.is_empty()).ok_or("This chat's folder is unknown.")?;
+    let project = logs::project_name(&cwd);
+    let root = assistant::project_root(state, &project)?;
+    Ok((project, root))
+}
+
+#[tauri::command]
+async fn chat_path(app: AppHandle, id: String, path: String) -> Result<browse::ChatPath, String> {
+    blocking(app, move |state| {
+        let (project, root) = chat_root(state, &id, &path)?;
+        let mut target = browse::chat_path(&root, &path)?;
+        if target.file.is_some() {
+            target.project = Some(project);
+        }
+        Ok(target)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn chat_media(app: AppHandle, id: String, path: String) -> Result<tauri::ipc::Response, String> {
+    blocking(app, move |state| {
+        let (_, root) = chat_root(state, &id, &path)?;
+        browse::media(&browse::chat_file(&root, &path)?).map(tauri::ipc::Response::new)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn project_media(app: AppHandle, project: String, path: String) -> Result<tauri::ipc::Response, String> {
+    blocking(app, move |state| browse::media(&browse::resolve(&assistant::project_root(state, &project)?, &path)?).map(tauri::ipc::Response::new)).await
+}
+
 #[tauri::command]
 async fn read_agent_thread(app: AppHandle, session: String, agent: String) -> Result<Thread, String> {
     blocking(app, move |state| {
@@ -3175,6 +3214,9 @@ pub fn run() {
             read_session_thread,
             read_agent_thread,
             session_images,
+            chat_path,
+            chat_media,
+            project_media,
             last_reply,
             search_conversations,
             handoff,
@@ -3317,6 +3359,11 @@ pub fn run() {
             assistant::task_changes,
             assistant::project_branch,
             code::code_git,
+            code::git_commit,
+            code::git_sync,
+            code::git_branch,
+            code::git_pr,
+            code::git_pick,
             code::code_log,
             code::code_commit,
             code::code_blob,
@@ -3338,10 +3385,7 @@ pub fn run() {
             events::clear_stale_decisions(&data.join("decisions"));
             packs::store::purge_sessions(&data.join("packs"));
             let script_path = data.join("hooks").join("notify.ps1");
-            // Keep an installed hook script in sync with this app version.
-            if script_path.exists() {
-                let _ = install_script(&script_path);
-            }
+            let _ = install_script(&script_path);
             // Point an existing login item at this copy of the app (it may have been registered
             // by an older install or another folder). Dev builds never register themselves.
             if !cfg!(debug_assertions) {

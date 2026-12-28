@@ -7,7 +7,7 @@ use std::path::{Component, Path, PathBuf};
 
 pub const MAX_ENTRIES: usize = 500;
 pub const MAX_FILE_BYTES: u64 = 512 * 1024;
-pub const MAX_PREVIEW_BYTES: u64 = 3 * 1024 * 1024;
+pub const MAX_MEDIA_BYTES: u64 = 100 * 1024 * 1024;
 const BINARY_SNIFF: usize = 8_000;
 const SECRET_SUFFIXES: [&str; 6] = [".pem", ".key", ".pfx", ".p12", ".kdbx", ".keystore"];
 const SECRET_NAMES: [&str; 5] = ["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", ".npmrc"];
@@ -21,18 +21,13 @@ pub struct Entry {
 }
 
 #[derive(Serialize, Debug, PartialEq)]
-pub struct Preview {
-    pub media_type: &'static str,
-    pub data: String,
-}
-
-#[derive(Serialize, Debug, PartialEq)]
 pub struct FileView {
     pub path: String,
     pub text: String,
     pub truncated: bool,
     pub binary: bool,
-    pub image: Option<Preview>,
+    pub media: Option<&'static str>,
+    pub size: u64,
 }
 
 pub fn hidden(name: &str) -> bool {
@@ -59,6 +54,71 @@ pub fn resolve(root: &Path, relative: &str) -> Result<PathBuf, String> {
         return Err("That path isn't inside the project.".into());
     }
     Ok(real)
+}
+
+/// What the app can show or play, decided by the first bytes, never by the file name.
+pub fn media_type(bytes: &[u8]) -> Option<&'static str> {
+    images::media_type(bytes).or(match bytes {
+        [_, _, _, _, b'f', b't', b'y', b'p', b'a', b'v', b'i', b'f' | b's', ..] => Some("image/avif"),
+        [_, _, _, _, b'f', b't', b'y', b'p', ..] => Some("video/mp4"),
+        [0x1A, 0x45, 0xDF, 0xA3, ..] => Some("video/webm"),
+        [b'I', b'D', b'3', 0..=4, 0, ..] | [0xFF, 0xFB | 0xF3 | 0xF2, ..] => Some("audio/mpeg"),
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'A', b'V', b'E', ..] => Some("audio/wav"),
+        [b'O', b'g', b'g', b'S', 0, ..] => Some("audio/ogg"),
+        [b'f', b'L', b'a', b'C', 0, ..] => Some("audio/flac"),
+        [b'%', b'P', b'D', b'F', b'-', ..] => Some("application/pdf"),
+        _ => None,
+    })
+}
+
+fn sniff(file: &Path) -> Option<&'static str> {
+    let mut head = Vec::new();
+    std::fs::File::open(file).ok()?.take(16).read_to_end(&mut head).ok()?;
+    media_type(&head)
+}
+
+/// The bytes of a picture, video, sound or PDF. Anything else is refused.
+pub fn media(file: &Path) -> Result<Vec<u8>, String> {
+    let meta = std::fs::metadata(file).map_err(|e| e.to_string())?;
+    if !meta.is_file() || sniff(file).is_none() {
+        return Err("That file can't be shown here.".into());
+    }
+    if meta.len() > MAX_MEDIA_BYTES {
+        return Err("That file is larger than 100 MB.".into());
+    }
+    std::fs::read(file).map_err(|e| e.to_string())
+}
+
+#[derive(Serialize, Debug, PartialEq, Default)]
+pub struct ChatPath {
+    pub project: Option<String>,
+    pub file: Option<String>,
+    pub media: Option<&'static str>,
+}
+
+/// A path written in a chat: media anywhere on a local drive, or a file inside the project.
+pub fn chat_file(root: &Path, path: &str) -> Result<PathBuf, String> {
+    if path.starts_with(r"\\") || path.starts_with("//") {
+        return Err("Network paths aren't opened.".into());
+    }
+    let real = root.join(path).canonicalize().map_err(|_| "That file doesn't exist any more.".to_string())?;
+    if real.to_string_lossy().starts_with(r"\\?\UNC\") {
+        return Err("Network paths aren't opened.".into());
+    }
+    if sniff(&real).is_none() {
+        let relative = real.strip_prefix(root).map_err(|_| "Only pictures, videos, sounds and PDFs can be opened from outside the project.".to_string())?.to_string_lossy().replace('\\', "/");
+        resolve(root, &relative)?;
+    }
+    Ok(real)
+}
+
+pub fn chat_path(root: &Path, path: &str) -> Result<ChatPath, String> {
+    let real = chat_file(root, path)?;
+    if let Some(media) = sniff(&real) {
+        return Ok(ChatPath { media: Some(media), ..Default::default() });
+    }
+    let relative = real.strip_prefix(root).map_err(|e| e.to_string())?.to_string_lossy().replace('\\', "/");
+    Ok(ChatPath { file: Some(relative), ..Default::default() })
 }
 
 pub fn list(root: &Path, relative: &str) -> Result<Vec<Entry>, String> {
@@ -201,16 +261,15 @@ pub fn read(root: &Path, relative: &str) -> Result<FileView, String> {
         return Err("That isn't a file.".into());
     }
     let mut bytes = Vec::new();
-    std::fs::File::open(&file).map_err(|e| e.to_string())?.take(MAX_PREVIEW_BYTES).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
-    if meta.len() <= MAX_PREVIEW_BYTES
-        && let Some(media_type) = images::media_type(&bytes)
+    std::fs::File::open(&file).map_err(|e| e.to_string())?.take(MAX_FILE_BYTES).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    if meta.len() <= MAX_MEDIA_BYTES
+        && let Some(media) = media_type(&bytes)
     {
-        return Ok(FileView { path: relative.to_string(), text: String::new(), truncated: false, binary: true, image: Some(Preview { media_type, data: STANDARD.encode(&bytes) }) });
+        return Ok(FileView { path: relative.to_string(), text: String::new(), truncated: false, binary: true, media: Some(media), size: meta.len() });
     }
-    bytes.truncate(MAX_FILE_BYTES as usize);
     let binary = bytes.iter().take(BINARY_SNIFF).any(|b| *b == 0);
     let text = if binary { String::new() } else { String::from_utf8_lossy(&bytes).into_owned() };
-    Ok(FileView { path: relative.to_string(), text, truncated: meta.len() > MAX_FILE_BYTES, binary, image: None })
+    Ok(FileView { path: relative.to_string(), text, truncated: meta.len() > MAX_FILE_BYTES, binary, media: None, size: meta.len() })
 }
 
 #[cfg(test)]
@@ -274,7 +333,7 @@ mod tests {
     #[test]
     fn reading_returns_text_and_marks_binary_files() {
         let (base, root) = project("read");
-        assert_eq!(read(&root, "README.md").unwrap(), FileView { path: "README.md".into(), text: "# Hello\n".into(), truncated: false, binary: false, image: None });
+        assert_eq!(read(&root, "README.md").unwrap(), FileView { path: "README.md".into(), text: "# Hello\n".into(), truncated: false, binary: false, media: None, size: 8 });
         let bin = read(&root, "logo.bin").unwrap();
         assert!(bin.binary && bin.text.is_empty());
         assert!(read(&root, "src").is_err());
@@ -288,14 +347,14 @@ mod tests {
         png.extend_from_slice(&[0; 32]);
         std::fs::write(root.join("shot.png"), &png).unwrap();
         let view = read(&root, "shot.png").unwrap();
-        let preview = view.image.expect("preview");
-        assert_eq!((preview.media_type, view.binary, view.text.as_str()), ("image/png", true, ""));
-        assert_eq!(STANDARD.decode(preview.data).unwrap(), png);
-        png.resize(MAX_PREVIEW_BYTES as usize + 1, 0);
+        let preview = view.media.expect("media");
+        assert_eq!((preview, view.binary, view.text.as_str()), ("image/png", true, ""));
+        assert_eq!(media(&root.join(&view.path)).unwrap(), png);
+        png.resize(MAX_MEDIA_BYTES as usize + 1, 0);
         std::fs::write(root.join("huge.png"), &png).unwrap();
         let huge = read(&root, "huge.png").unwrap();
-        assert!(huge.image.is_none() && huge.binary);
-        assert!(read(&root, "logo.bin").unwrap().image.is_none());
+        assert!(huge.media.is_none() && huge.binary);
+        assert!(read(&root, "logo.bin").unwrap().media.is_none());
         std::fs::remove_dir_all(base).unwrap();
     }
 
@@ -349,5 +408,27 @@ mod tests {
         let (base, root) = project("missing");
         assert!(read(&root, "nope.txt").unwrap_err().contains("doesn't exist"));
         std::fs::remove_dir_all(base).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod chat_path_tests {
+    use super::*;
+
+    #[test]
+    fn opens_project_files_and_pictures_only() {
+        let base = std::env::temp_dir().join(format!("jharoka-chatpath-{}", std::process::id()));
+        std::fs::create_dir_all(base.join("app/brain")).unwrap();
+        std::fs::write(base.join("app/brain/plan.md"), "x").unwrap();
+        std::fs::write(base.join("app/.env"), "x").unwrap();
+        std::fs::write(base.join("outside.txt"), "x").unwrap();
+        std::fs::write(base.join("shot.png"), b"\x89PNG\r\n\x1a\n0000").unwrap();
+        let root = base.join("app").canonicalize().unwrap();
+        assert_eq!(chat_path(&root, "brain/plan.md").unwrap().file.as_deref(), Some("brain/plan.md"));
+        assert!(chat_path(&root, &base.join("shot.png").to_string_lossy()).unwrap().media == Some("image/png"));
+        assert!(chat_path(&root, "../outside.txt").is_err());
+        assert!(chat_path(&root, ".env").is_err());
+        assert!(chat_path(&root, r"\\server\share\a.png").is_err());
+        std::fs::remove_dir_all(&base).unwrap();
     }
 }

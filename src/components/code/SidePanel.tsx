@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { codeCommit, codeLog, codeSearch, projectTree, type CodeChange, type CodeCommit, type CodeGit, type CodeSearch, type FileEntry } from "../../api";
+import { codeCommit, codeLog, codeSearch, gitPick, projectTree, type CodeChange, type CodeCommit, type CodeGit, type CodeSearch, type FileEntry } from "../../api";
 import { since } from "../../format";
+import { SearchSelect } from "../SearchSelect";
 import { ChevronIcon, FolderIcon } from "../Icons";
 
 export type View = "files" | "search" | "changes" | "history";
@@ -115,8 +116,22 @@ function ChangeRows({ changes, rev, active, tree, onOpen, indent = 8 }: { change
 export function Changes({ git, tree, active, onOpen }: { git: CodeGit | null; tree: boolean; active: string; onOpen: Open }) {
   if (!git) return <p className="code-empty">Reading changes…</p>;
   if (!git.repo) return <p className="code-empty">This folder isn't a Git repository.</p>;
-  if (git.changes.length === 0) return <p className="code-empty">Nothing has changed since the last commit.</p>;
-  return <ul className="code-list" aria-label="Changed files"><ChangeRows changes={git.changes} rev="work" tree={tree} active={active} onOpen={onOpen} /></ul>;
+  return (
+    <>
+      <h3 className="code-day">Not committed</h3>
+      {git.changes.length === 0
+        ? <p className="code-empty">Nothing has changed since the last commit.</p>
+        : <ul className="code-list" aria-label="Changed files"><ChangeRows changes={git.changes} rev="work" tree={tree} active={active} onOpen={onOpen} /></ul>}
+      {git.fork && (
+        <>
+          <h3 className="code-day">Committed on {git.branch}, compared with {git.base}</h3>
+          {git.branch_changes.length === 0
+            ? <p className="code-empty">No committed changes yet.</p>
+            : <ul className="code-list" aria-label="Files changed on this branch"><ChangeRows changes={git.branch_changes} rev={`branch:${git.fork}`} tree={tree} active={active} onOpen={onOpen} /></ul>}
+        </>
+      )}
+    </>
+  );
 }
 
 const KIND = /^(feat|fix|docs|chore|refactor|test|perf|style|build|ci|revert)(\([^)]*\))?!?:\s*/i;
@@ -129,17 +144,34 @@ function day(at: number) {
 
 const initials = (name: string) => name.split(/[\s,]+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
 
-export function History({ project, path, repo, tree, active, onClearPath, onOpen }: { project: string; path: string | null; repo: boolean; tree: boolean; active: string; onClearPath: () => void; onOpen: Open }) {
+export function History({ project, path, git, tree, active, onClearPath, onOpen, onDone }: { project: string; path: string | null; git: CodeGit; tree: boolean; active: string; onClearPath: () => void; onOpen: Open; onDone: () => void }) {
+  const [from, setFrom] = useState("");
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState({ text: "", failed: false });
+  const repo = git.repo;
+  const other = from && from !== git.branch ? from : "";
   const [commits, setCommits] = useState<CodeCommit[] | null>(null);
   const [more, setMore] = useState(false);
   const [shown, setShown] = useState<Record<string, CodeChange[]>>({});
   const [error, setError] = useState("");
   const load = useCallback((skip: number) => {
-    codeLog(project, path, skip)
+    codeLog(project, path, other || null, skip)
       .then((page) => { setCommits((all) => (skip ? [...(all ?? []), ...page] : page)); setMore(page.length === 100); })
       .catch((e) => setError(String(e)));
-  }, [project, path]);
-  useEffect(() => { setCommits(null); setShown({}); setError(""); if (repo) load(0); }, [load, repo]);
+  }, [project, path, other, git.branch]);
+  useEffect(() => { setCommits(null); setShown({}); setPicked(new Set()); setError(""); if (repo) load(0); }, [load, repo]);
+
+  const pick = (hash: string) => setPicked((all) => { const next = new Set(all); if (!next.delete(hash)) next.add(hash); return next; });
+  const copy = () => {
+    const oldestFirst = (commits ?? []).filter((c) => picked.has(c.hash)).map((c) => c.hash).reverse();
+    setBusy(true);
+    setResult({ text: "", failed: false });
+    gitPick(project, oldestFirst)
+      .then((text) => { setResult({ text, failed: false }); setPicked(new Set()); load(0); })
+      .catch((e) => setResult({ text: String(e), failed: true }))
+      .finally(() => { setBusy(false); onDone(); });
+  };
 
   const toggle = (hash: string) => {
     if (shown[hash]) { setShown(({ [hash]: _, ...rest }) => rest); return; }
@@ -150,9 +182,16 @@ export function History({ project, path, repo, tree, active, onClearPath, onOpen
   return (
     <>
       {path && <button type="button" className="code-filter" onClick={onClearPath} title="Show the whole project's history">Only {base(path)} ×</button>}
+      {git.branches.length > 1 && (
+        <div className="code-from">
+          <SearchSelect label="Show commits from" className="sh-input" value={other || git.branch} onChange={(b) => { setFrom(b); setResult({ text: "", failed: false }); }} options={git.branches.map((b) => ({ value: b, label: b === git.branch ? `${b} (current)` : b }))} />
+          {other && <p>Tick what to copy into <b>{git.branch}</b>.</p>}
+        </div>
+      )}
+      {result.text && <p className={result.failed ? "sh-error code-picked" : "code-empty"} role={result.failed ? "alert" : "status"}>{result.text}</p>}
       {error && <p className="code-empty" role="alert">{error}</p>}
       {!commits && !error && <p className="code-empty">Reading history…</p>}
-      {commits?.length === 0 && <p className="code-empty">No commits yet.</p>}
+      {commits?.length === 0 && <p className="code-empty">{other ? `Nothing on ${other} that ${git.branch} doesn't have.` : "No commits yet."}</p>}
       <ul className="code-list" aria-label="Commits">
         {commits?.map((c, i) => {
           const kind = KIND.exec(c.subject);
@@ -161,9 +200,11 @@ export function History({ project, path, repo, tree, active, onClearPath, onOpen
             <li key={c.hash} className={shown[c.hash] ? "code-open" : ""}>
               {(i === 0 || day(commits[i - 1].at) !== when) && <h3 className="code-day">{when}</h3>}
               <div className="code-node">
+                {other && <input type="checkbox" className="code-tick" aria-label={`Select ${c.subject}`} checked={picked.has(c.hash)} onChange={() => pick(c.hash)} />}
                 <button type="button" className="code-commit" aria-expanded={!!shown[c.hash]} title={`${c.short} by ${c.author}\n${c.subject}`} onClick={() => toggle(c.hash)}>
                   <span className="code-subject">
                     {kind && <b className={`code-kind code-kind-${kind[1].toLowerCase()}`}>{kind[1].toLowerCase()}</b>}
+                    {c.merge && <b className="code-kind">merge</b>}
                     {kind ? c.subject.slice(kind[0].length) : c.subject}
                   </span>
                   <small>
@@ -180,6 +221,7 @@ export function History({ project, path, repo, tree, active, onClearPath, onOpen
         })}
       </ul>
       {more && <button type="button" className="sh-link code-more" onClick={() => load(commits!.length)}>Show older commits</button>}
+      {picked.size > 0 && <div className="code-pickbar"><button type="button" className="sh-btn sh-pri" disabled={busy} title={`Copy into ${git.branch}`} onClick={copy}>{busy ? "Cherry-picking…" : `Cherry-pick ${picked.size} commit${picked.size === 1 ? "" : "s"}`}</button></div>}
     </>
   );
 }

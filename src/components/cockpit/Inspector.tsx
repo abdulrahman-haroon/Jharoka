@@ -3,6 +3,7 @@ import { claudePlugins, sessionDiff, taskChanges, type Plugin, type AgentTask, t
 import { modelName } from "../../features/models";
 import { ModelSelect } from "./ModelSelect";
 import { Diff } from "../Diff";
+import { GitBar } from "../GitBar";
 import { openCode } from "../../features/code";
 import { CheckIcon, CloseIcon, GaugeIcon, InfoIcon, ListIcon, MessageIcon, PlugIcon, PrIcon } from "../Icons";
 import { duration, money, tokens } from "../../format";
@@ -106,7 +107,7 @@ function Tree({ files, node, depth, closed, toggle, current, onPick }: { files: 
   );
 }
 
-function ChangesTab({ data }: { data: ReturnType<typeof useChanges> }) {
+function ChangesTab({ data, project, isolated }: { data: ReturnType<typeof useChanges>; project: string; isolated: boolean }) {
   const { id, changes, error, files, load } = data;
   const [pick, setPick] = useState(0);
   const [all, setAll] = useState(true);
@@ -130,6 +131,12 @@ function ChangesTab({ data }: { data: ReturnType<typeof useChanges> }) {
   const total = files.reduce((t, f) => ({ add: t.add + f.add, del: t.del + f.del }), { add: 0, del: 0 });
   return (
     <div className="ck-changes">
+      <div className="ck-changes-top">
+        {project && <button type="button" className="sh-link" onClick={() => openCode({ project, changes: true })}>Review in Code view</button>}
+        <span className="sh-grow" />
+        <button type="button" className="sh-link" onClick={load}>Refresh</button>
+      </div>
+      {project && !isolated && <GitBar key={project} project={project} stamp={changes} onDone={load} />}
       {error.includes("isn't a git repository") ? <p className="ck-insp-empty sh-s sh-t3">Changes are tracked with Git, and this folder isn't a Git repository.</p> : error && <p className="sh-error" role="alert">{error}</p>}
       {!changes && !error && <p className="ck-insp-empty sh-s sh-t3">Reading changes…</p>}
       {changes && files.length === 0 && changes.untracked.length === 0 && <p className="ck-insp-empty sh-s sh-t3">No changes yet.</p>}
@@ -174,10 +181,7 @@ function ChangesTab({ data }: { data: ReturnType<typeof useChanges> }) {
           {!folded.has(i) && <Diff patch={f.body} />}
         </section>
       ))}
-      <div className="ck-insp-foot sh-s sh-t3">
-        <span>{changes?.truncated ? "Shown in part. " : ""}Everything that differs from the last commit.</span>
-        <button type="button" className="sh-link" onClick={load}>Refresh</button>
-      </div>
+      {changes?.truncated && <p className="ck-insp-empty sh-s sh-t3">Shown in part.</p>}
     </div>
   );
 }
@@ -368,8 +372,7 @@ export function Inspector({ chats, project, task, row, wide, picked, canSwitchNo
       </div>
       <div id="ck-tabpanel" className="ck-tabpanel" role="tabpanel" aria-labelledby={`ck-tab-${tab}`}>
         {tab === "chats" && chats}
-        {tab === "changes" && project && <button type="button" className="sh-link ck-to-code" onClick={() => openCode({ project, changes: true })}>Review in Code view</button>}
-        {tab === "changes" && <ChangesTab data={changes} />}
+        {tab === "changes" && <ChangesTab data={changes} project={project} isolated={!!task?.worktree} />}
         {tab === "session" && <SessionTab task={task} row={row} picked={picked} canSwitchNow={canSwitchNow} onPickModel={onPickModel} />}
         {tab === "plan" && <PlanTab task={task} />}
         {tab === "plugins" && <PluginsTab task={task} row={row} />}

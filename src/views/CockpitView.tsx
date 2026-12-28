@@ -323,12 +323,14 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
   const followUp = (chat: AgentTask, text: string, images: Parameters<typeof taskStart>[3]) => {
     const send = (words = text) => taskSend(chat.id, words, images).then(onChange);
     const session = chat.session_id;
-    if (!session || !chat.workflow) return send();
+    if (!session) return send();
     return studio.ask({
-      project: chat.project, text, session, loaded: chat.workflow.tools, context: chat.context_tokens,
+      project: chat.project, text, session, loaded: chat.workflow?.tools ?? [], context: chat.context_tokens,
       go: (tools, _plain, better) => (tools && chat.agent === "claude" ? taskDismiss(chat.id).then(() => latest.current(chat.project, better ?? text, session, images, tools)) : send(better).then(() => chat.id)),
     });
   };
+  const continueChat = (name: string, text: string, session: string, images: Parameters<typeof taskStart>[3], context = 0) =>
+    studio.ask({ project: name, text, session, loaded: [], context, go: (tools, _plain, better) => latest.current(name, better ?? text, session, images, tools) });
   const liveTask = !!task && (task.status === "working" || task.status === "waiting" || task.status === "idle");
   const pickModel = (id: string) => {
     if (!id) return;
@@ -423,7 +425,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
           {task && <span className="sh-s ck-meta ck-meta-bright">{task.agent === "copilot" ? `Copilot · ${copilotRowModel ?? "model shown after the first reply"}` : task.agent === "codex" ? `Codex · ${task.model || "model shown after the first reply"}` : modelName(task.model)}{task.context_pct != null && <ContextBadge pct={task.context_pct} />}{task.compacted && task.context_pct == null && <span className="sh-t2">Compacted · size shows after your next message</span>}{(task.status === "working" || task.status === "waiting") && <span>{duration(Date.now() - Date.parse(task.started))}</span>}</span>}
           {sel.kind === "session" && sessionProvider && <span className="sh-s sh-t3 ck-meta"><AgentIcon provider={sessionProvider} size={12} /> {providerName(sessionProvider)}{(row?.model ?? liveSession?.model) ? ` · ${modelName(row?.model ?? liveSession?.model ?? "")}` : ""}</span>}
           {task && !live && <button type="button" className="sh-btn sh-ghost" title="Closes this live chat window. The conversation is kept: find it under Earlier and continue it any time." onClick={() => run(taskDismiss(task.id).then(() => setSel({ kind: "new" })))}>Close chat</button>}
-          {project && <button type="button" className="sh-chip-btn ck-open-code" onClick={() => openCode({ project, changes: true })} title={`See ${project}'s files and changes in the Code page`}><CodeIcon size={13} />Code</button>}
+          {project && <button type="button" className="sh-chip-btn ck-open-code" onClick={() => openCode({ project })} title={`See ${project}'s files and changes in the Code page`}><CodeIcon size={13} />Code</button>}
           <button type="button" className={`sh-icon-btn ck-insp-toggle ${inspector ? "ck-insp-toggle-on" : ""}`} onClick={toggleInspector} aria-pressed={inspector} aria-label={inspector ? "Hide inspector" : "Show inspector"} title={inspector ? "Hide inspector" : "Show inspector"}>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5" /><path d="M15 4v16" /></svg>
           </button>
@@ -501,7 +503,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
           {row && resumable && row.provider === "claude" && !runningElsewhere && <SessionStrip permission={<PermissionSelect onDone={onChange} onError={setError} />} model={row.model} picked={modelPick} context={null} contextTokens={null} mode="default" applies="next" pickedEffort={effortPick} onPick={pickModel} onEffort={setEffortPick} onPlugins={() => setPluginsOpen(true)} />}
           {task && (
             <Composer key={task.id} imageKey={task.id} label="Your next message" voice={voice} commands={commands} onError={setError}
-              placeholder={task.status === "idle" ? "Reply, or give the next step" : task.status === "waiting" ? `${providerName(task.agent)} is waiting for your answer above` : live ? `${providerName(task.agent)} is working. ${task.agent === "claude" ? "Enter steers it now, Ctrl+Enter queues the message for later." : "Ctrl+Enter queues a message for later."}` : task.session_id ? "Continue this conversation" : "This task can't be continued"}
+              placeholder={task.status === "idle" ? "Reply, or give the next step" : task.status === "waiting" ? `${providerName(task.agent)} is waiting for your answer above` : live ? `${providerName(task.agent)} is working. ${task.agent === "claude" ? "Type your next message. Ctrl+Enter queues it." : "Ctrl+Enter queues a message for later."}` : task.session_id ? "Continue this conversation" : "This task can't be continued"}
               canSend={task.status === "idle" || ((task.status === "error" || task.status === "stopped") && !!task.session_id)}
               working={!!live}
               queued={task.queued}
@@ -511,7 +513,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
               onUnqueue={(i) => run(taskUnqueue(task.id, i))}
               onStop={() => run(taskStop(task.id))}
               onReadAloud={task.items.some((i) => i.kind === "agent") ? () => run(taskReadAloud(task.id)) : undefined}
-              onSend={(text, images) => (task.status === "idle" ? ((task.agent === "copilot" && modelPick || task.agent === "codex" && (modelPick || effortPick)) && task.session_id ? taskDismiss(task.id).then(() => startTask(task.project, text, task.session_id, images)) : followUp(task, text, images)) : startTask(task.project, text, task.session_id, images))} />
+              onSend={(text, images) => (task.status === "idle" ? ((task.agent === "copilot" && modelPick || task.agent === "codex" && (modelPick || effortPick)) && task.session_id ? taskDismiss(task.id).then(() => startTask(task.project, text, task.session_id, images)) : followUp(task, text, images)) : task.session_id ? continueChat(task.project, text, task.session_id, images, task.context_tokens) : startTask(task.project, text, null, images))} />
           )}
           {sel.kind === "session" && runningElsewhere && liveSession && liveSession.state !== "needs_you" && isBusy(liveSession) && (
             <div className="ck-working sh-s" role="status" aria-live="polite">
@@ -532,7 +534,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
           {row && resumable && !runningElsewhere && liveSession && !liveSession.closed && liveSession.entrypoint.includes("vscode") && Date.now() - Date.parse(liveSession.last_active) < OPEN_ELSEWHERE_MS && <p className="ck-readonly sh-s sh-t3">This chat may still be open in VS Code. Continuing it here starts a second Claude on the same conversation and project.</p>}
           {row && !runningElsewhere && (resumable
             ? <Composer key={row.id} imageKey={`row:${row.id}`} label="Continue this conversation" placeholder={`Continue this conversation with ${providerName(row.provider)}`} canSend working={false} commands={commands} voice={voice} sendLabel="Continue" onError={setError}
-                onSend={(text, images) => startTask(project, text, row.id, images)} />
+                onSend={(text, images) => continueChat(project, text, row.id, images)} />
             : <p className="ck-readonly sh-s sh-t3">{row.saved ? "Only a saved copy of this conversation is left, so it can't be continued." : `${providerName(row.provider)} conversations are read-only here. Use the original app to reply.`}</p>)}
         </div>
       </main>

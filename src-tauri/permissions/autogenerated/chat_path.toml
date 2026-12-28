@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-chat-path"
+description = "Enables the chat_path command without any pre-configured scope."
+commands.allow = ["chat_path"]
+
+[[permission]]
+identifier = "deny-chat-path"
+description = "Denies the chat_path command without any pre-configured scope."
+commands.deny = ["chat_path"]

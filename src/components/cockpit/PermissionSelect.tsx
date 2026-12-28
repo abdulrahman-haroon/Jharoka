@@ -4,7 +4,7 @@ import { SearchSelect } from "../SearchSelect";
 
 const OPTIONS = [
   { value: "ask", label: "Ask each time" },
-  { value: "all", label: "Allow all, ask before deleting" },
+  { value: "all", label: "Allow all" },
 ];
 
 type Props = { task?: AgentTask | null; onDone: () => void; onError: (message: string) => void };

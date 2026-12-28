@@ -9,7 +9,7 @@ import { useSharedDraft } from "../features/draft";
 import { useWaitingFiles } from "../features/useWaitingFiles";
 import { VoicePics } from "../components/VoicePics";
 import { VoiceStatus } from "../components/VoiceStatus";
-import { busyText, clock, initials, isBusy, limitLabel, limitLevel, sameProject, taskActivity, taskTitle, taskTone, type ProjectInfo, type Tone } from "../features/projects";
+import { busyText, clock, initials, isBusy, sameProject, taskActivity, taskTitle, taskTone, type ProjectInfo, type Tone } from "../features/projects";
 import { MicButton, type VoiceInfo } from "../features/voice";
 import { baseProject, bigChats, buckets, lastReply, layout, moonsOf, reviewKey, reviewQueue } from "../features/workspace";
 import { useReviewed } from "../features/reviewed";
@@ -21,9 +21,8 @@ import { useZoom } from "../components/orbit/useZoom";
 import { NodeCard, type Related } from "../components/orbit/NodeCard";
 import { edgesOf, families, neighbours } from "../features/links";
 import { useRemote } from "../features/useRemote";
-import { money, since, staleNote, tokens } from "../format";
+import { money, since, tokens } from "../format";
 import "../orbit-core.css";
-import { AgentIcon } from "../components/Agents";
 
 type Props = {
   data: Dashboard | null;
@@ -557,18 +556,7 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
         </div>
       </main>
 
-      <aside className="orbit-side orbit-right" aria-label="Plan usage and activity">
-        <section className="orbit-sec" aria-labelledby="orbit-plan">
-          <h2 id="orbit-plan" className="sh-cap">Plan usage</h2>
-          {(data?.limits ?? []).length === 0 && <p className="sh-s sh-t3 orbit-empty">No plan usage reported yet.</p>}
-          {(data?.limits ?? []).map((l) => (
-            <div key={`${l.provider}-${l.window}`} className="orbit-meter" title={l.estimate ? "Estimate from the logs on this PC" : l.detail ?? undefined}>
-              <span><AgentIcon provider={l.provider} size={11} />{providerName(l.provider)} · {l.window}</span>
-              <span className={`sh-s sh-t2 ${limitLevel(l.used_percent)}`}>{limitLabel(l)}{l.estimate ? " est." : ""}{l.resets_at ? ` · resets ${clock(l.resets_at)}` : ""}{!l.estimate && staleNote(l.as_of, now) ? ` · ${staleNote(l.as_of, now)}` : ""}</span>
-              <span className={`orbit-track orbit-track-${l.provider} ${limitLevel(l.used_percent)}`}><i style={{ width: `${Math.max(0, Math.min(100, l.used_percent))}%` }} /></span>
-            </div>
-          ))}
-        </section>
+      <aside className="orbit-side orbit-right" aria-label="Activity">
         <section className="orbit-feed-sec" aria-labelledby="orbit-activity">
           <h2 id="orbit-activity" className="sh-cap">Activity</h2>
           {events.length === 0 && <p className="sh-s sh-t3 orbit-empty">Nothing yet today.</p>}

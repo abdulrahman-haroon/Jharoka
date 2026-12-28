@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
-import { availableProjectEditors, codeBlob, codeGit, openProjectEditor, projectFile, projectFind, projectReveal, type CodeGit, type FileHit, type ProjectEditor } from "../api";
+import { availableProjectEditors, codeBlob, codeGit, openProjectEditor, projectFile, projectFind, projectMedia, projectReveal, type CodeGit, type FileHit, type ProjectEditor } from "../api";
+import { blobUrl, Media } from "../components/Media";
 import { EditorMark } from "../components/EditorMark";
 import { CodePane, type Cursor } from "../components/code/CodePane";
 import { Changes, FileMark, History, Search, Tree, type Target, type View } from "../components/code/SidePanel";
+import { GitBar } from "../components/GitBar";
 import { ChevronIcon, CloseIcon, ClockIcon, FolderIcon, PrIcon, RefreshIcon, SearchIcon } from "../components/Icons";
 import { SearchSelect } from "../components/SearchSelect";
 import { ProjectMark } from "../components/ProjectMark";
@@ -16,14 +18,15 @@ type Tab = { id: string; path: string; rev?: string };
 type State = { tabs: Tab[]; active: string; preview: string; expanded: string[]; view?: View };
 type Content =
   | { kind: "text"; text: string; original?: string; truncated?: boolean }
-  | { kind: "image"; src: string }
+  | { kind: "media"; type: string; size: number }
   | { kind: "note"; note: string };
 
 const EMPTY: State = { tabs: [], active: "", preview: "", expanded: [] };
 const kept = new Map<string, State>();
 const tabId = (path: string, rev?: string) => `${rev ?? "file"}:${path}`;
 const base = (path: string) => path.slice(path.lastIndexOf("/") + 1);
-const short = (rev: string) => (rev === "work" ? "changes" : rev.slice(0, 7));
+const short = (rev: string) => (rev === "work" ? "changes" : rev.startsWith("branch:") ? "branch" : rev.slice(0, 7));
+const fresh = (project: string): State => ({ ...(kept.get(project) ?? EMPTY), view: "files" });
 const VIEWS: { id: View; label: string; icon: React.ReactNode }[] = [
   { id: "files", label: "Explorer", icon: <FolderIcon size={16} /> },
   { id: "search", label: "Search", icon: <SearchIcon size={16} /> },
@@ -33,20 +36,36 @@ const VIEWS: { id: View; label: string; icon: React.ReactNode }[] = [
 
 async function load(project: string, tab: Tab): Promise<Content> {
   if (tab.rev && tab.rev !== "work") {
-    const [before, after] = await Promise.all([codeBlob(project, `${tab.rev}^`, tab.path), codeBlob(project, tab.rev, tab.path)]);
+    const fork = tab.rev.startsWith("branch:") ? tab.rev.slice(7) : "";
+    const [before, after] = await Promise.all([codeBlob(project, fork || `${tab.rev}^`, tab.path), codeBlob(project, fork ? "HEAD" : tab.rev, tab.path)]);
     if (before?.binary || after?.binary) return { kind: "note", note: "This file is binary or too large to compare." };
     return { kind: "text", text: after?.text ?? "", original: before?.text ?? "" };
   }
   if (tab.rev === "work") {
     const [before, now] = await Promise.all([codeBlob(project, "HEAD", tab.path).catch(() => null), projectFile(project, tab.path).catch(() => null)]);
-    if (now?.image) return { kind: "image", src: `data:${now.image.media_type};base64,${now.image.data}` };
+    if (now?.media) return { kind: "media", type: now.media, size: now.size };
     if (before?.binary || now?.binary) return { kind: "note", note: "This file is binary or too large to compare." };
     return { kind: "text", text: now?.text ?? "", original: before?.text ?? "", truncated: now?.truncated };
   }
   const file = await projectFile(project, tab.path);
-  if (file.image) return { kind: "image", src: `data:${file.image.media_type};base64,${file.image.data}` };
+  if (file.media) return { kind: "media", type: file.media, size: file.size };
   if (file.binary) return { kind: "note", note: "This isn't a text file, so there is nothing to show." };
   return { kind: "text", text: file.text, truncated: file.truncated };
+}
+
+function ProjectMedia({ project, path, type, size }: { project: string; path: string; type: string; size: number }) {
+  const [src, setSrc] = useState("");
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let live = true;
+    let url = "";
+    setSrc("");
+    setError("");
+    projectMedia(project, path).then((data) => { if (live) setSrc((url = blobUrl(data, type))); }).catch((e) => { if (live) setError(String(e)); });
+    return () => { live = false; if (url) URL.revokeObjectURL(url); };
+  }, [project, path, type, size]);
+  if (error) return <p className="code-empty">{error}</p>;
+  return src ? <div className="code-image"><Media src={src} type={type} name={path} /></div> : <p className="code-empty">Loading…</p>;
 }
 
 function QuickOpen({ project, recent, onPick, onClose }: { project: string; recent: string[]; onPick: (path: string) => void; onClose: () => void }) {
@@ -107,7 +126,7 @@ export function CodeView({ projects, fallback }: { projects: string[]; fallback:
   const [first] = useState(takeCode);
   const [asked, setAsked] = useState(first?.project ?? "");
   const project = [asked, stored, fallback, projects[0] ?? ""].find((p) => p && (p === asked || projects.includes(p))) ?? "";
-  const [state, setState] = useState<State>(() => kept.get(project) ?? EMPTY);
+  const [state, setState] = useState<State>(() => fresh(project));
   const [owner, setOwner] = useState(project);
   const view: View = state.view ?? "files";
   const setView = useCallback((next: View) => setState((s) => ({ ...s, view: next })), []);
@@ -149,7 +168,7 @@ export function CodeView({ projects, fallback }: { projects: string[]; fallback:
 
   if (owner !== project) {
     setOwner(project);
-    setState(kept.get(project) ?? EMPTY);
+    setState(fresh(project));
     setGit(null);
     setContent(null);
     setHistoryPath(null);
@@ -190,7 +209,7 @@ export function CodeView({ projects, fallback }: { projects: string[]; fallback:
       setAsked(r.project);
       setStored(r.project);
       let next = kept.get(r.project) ?? EMPTY;
-      if (r.changes) next = { ...next, view: "changes" };
+      next = { ...next, view: r.changes ? "changes" : "files" };
       if (r.path) {
         const id = tabId(r.path);
         next = { ...next, tabs: next.tabs.some((t) => t.id === id) ? next.tabs : [...next.tabs, { id, path: r.path }], active: id };
@@ -274,8 +293,9 @@ export function CodeView({ projects, fallback }: { projects: string[]; fallback:
         <div className="code-side-body">
           {view === "files" && <Tree key={project} project={project} expanded={new Set(state.expanded)} active={active} changes={git?.changes ?? []} stamp={stamp} onOpen={open} onToggle={(dir) => setState((s) => ({ ...s, expanded: s.expanded.includes(dir) ? s.expanded.filter((d) => d !== dir) : [...s.expanded, dir] }))} />}
           {view === "search" && <Search key={project} project={project} query={query} onQuery={setQuery} onOpen={open} />}
+          {view === "changes" && <GitBar key={project} project={project} stamp={git} onDone={() => setStamp((n) => n + 1)} />}
           {view === "changes" && <Changes git={git} tree={tree === "1"} active={active} onOpen={open} />}
-          {view === "history" && git && <History key={project} project={project} path={historyPath} repo={git.repo} tree={tree === "1"} active={active} onClearPath={() => setHistoryPath(null)} onOpen={open} />}
+          {view === "history" && git && <History key={project} project={project} path={historyPath} git={git} tree={tree === "1"} active={active} onClearPath={() => setHistoryPath(null)} onOpen={open} onDone={() => setStamp((n) => n + 1)} />}
         </div>
       </aside>
       {menu && (
@@ -323,7 +343,7 @@ export function CodeView({ projects, fallback }: { projects: string[]; fallback:
             {changed && <button type="button" className="code-act" onClick={() => open({ path: tab.path, rev: "work" }, true)}>See changes</button>}
             {tab.rev && <button type="button" className="code-act" onClick={() => open({ path: tab.path }, true)}>Open file</button>}
             {git?.repo && <button type="button" className="code-act" onClick={() => { setHistoryPath(tab.path); setView("history"); }}>File history</button>}
-            {!preview && <button type="button" className="code-act" aria-pressed={wrap === "1"} onClick={() => setWrap(wrap === "1" ? "" : "1")}>Wrap</button>}
+            {!preview && shown?.kind === "text" && <button type="button" className="code-act" aria-pressed={wrap === "1"} onClick={() => setWrap(wrap === "1" ? "" : "1")}>Wrap</button>}
             <button type="button" className="code-act" onClick={() => navigator.clipboard.writeText(tab.path).then(() => setNote("Path copied."), () => setNote("Couldn't copy."))}>Copy path</button>
           </div>
         )}
@@ -341,7 +361,7 @@ export function CodeView({ projects, fallback }: { projects: string[]; fallback:
           )}
           {tab && !shown && <p className="code-empty">Loading…</p>}
           {shown?.kind === "note" && <p className="code-empty">{shown.note}</p>}
-          {shown?.kind === "image" && <div className="code-image"><img src={shown.src} alt={tab!.path} /></div>}
+          {shown?.kind === "media" && <ProjectMedia key={tab!.id} project={project} path={tab!.path} type={shown.type} size={shown.size} />}
           {shown?.kind === "text" && preview && <div className="code-preview"><Markdown text={shown.text} /></div>}
           {shown?.kind === "text" && !preview && <CodePane key={tab!.id} path={tab!.path} text={shown.text} original={shown.original} sideBySide={split === "1"} wrap={wrap === "1"} line={line} onCursor={setCursor} onLanguage={setLanguage} />}
         </div>

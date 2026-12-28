@@ -1452,6 +1452,31 @@ pub fn git_in(dir: &str, args: &[&str]) -> Result<String, String> {
     if ok { Ok(out) } else { Err(err.lines().next().unwrap_or("git failed").chars().take(300).collect()) }
 }
 
+pub fn git_write(dir: &str, args: &[&str]) -> Result<(), String> {
+    let git = find_on_path(if cfg!(windows) { &["git.exe"] } else { &["git"] }).ok_or("Git isn't installed.")?;
+    let mut full = vec!["-C", dir, "-c", "core.fsmonitor=false"];
+    full.extend_from_slice(args);
+    let (ok, out, err) = capture(&git, &full, None, std::time::Duration::from_secs(300))?;
+    if ok {
+        return Ok(());
+    }
+    let all = format!("{err}\n{out}");
+    let why: Vec<&str> = all.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("hint:") && !l.starts_with("To ")).take(4).collect();
+    Err(if why.is_empty() { "git failed".into() } else { why.join("\n").chars().take(400).collect() })
+}
+
+pub fn gh_pr_create(repo: &str, head: &str, base: &str, title: &str, body: &str, token: Option<&str>) -> Result<String, String> {
+    let exe = find_on_path(if cfg!(windows) { &["gh.exe"] } else { &["gh"] }).ok_or("The GitHub CLI (`gh`) is not installed.")?;
+    let (head, base, title, body) = (format!("--head={head}"), format!("--base={base}"), format!("--title={title}"), format!("--body={body}"));
+    let (ok, out, err) = capture(&exe, &["pr", "create", "-R", repo, &head, &base, &title, &body], token, GH_TIMEOUT)?;
+    let url = format!("{out}\n{err}").split_whitespace().find(|w| w.starts_with("https://github.com/") && w.contains("/pull/")).map(String::from);
+    match url {
+        Some(url) => Ok(url),
+        None if ok => Err("GitHub didn't return the pull request's address.".into()),
+        None => Err(err.lines().next().unwrap_or("gh failed").chars().take(300).collect()),
+    }
+}
+
 pub fn git_with_index(dir: &str, index: &Path, args: &[&str]) -> Result<String, String> {
     let git = find_on_path(if cfg!(windows) { &["git.exe"] } else { &["git"] }).ok_or("Git isn't installed.")?;
     let mut cmd = command(&git);

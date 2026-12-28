@@ -41,4 +41,10 @@ assert.equal(deep[0].kind, "quote");
 const wide = parseMarkdown(Array.from({ length: 4000 }, (_, i) => `- item ${i}`).join("\n"));
 assert.equal(wide[0].list.items.length, 4000);
 
+assert.equal(parseInline("see [brain/a.md](brain/a.md)")[1].path, "brain/a.md");
+assert.equal(parseInline("see [code](src/a.ts#L4-L9)")[1].path, "src/a.ts");
+assert.equal(parseInline("shot at C:\\Temp\\my shots\\.x\\1.png now")[1].path, "C:\\Temp\\my shots\\.x\\1.png");
+assert.equal(parseInline("[x](\\\\server\\a.png)")[0].path, undefined);
+assert.equal(parseInline("[x](javascript:alert(1))")[0].path, undefined);
+
 console.log("markdown ok");

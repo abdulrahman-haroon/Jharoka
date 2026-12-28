@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { CloseIcon, HomeIcon, TackIcon } from "../Icons";
+import { CloseIcon, TackIcon } from "../Icons";
 
 export type ChatTab = { project: string; task: string | null; session: string | null; title: string };
 
@@ -11,18 +11,16 @@ type Props = {
   items: TabItem[];
   pinned: string[];
   active: string;
-  onHome: () => void;
   onOpen: (id: string) => void;
   onClose: (id: string) => void;
   onCloseMany: (ids: string[], keep: string) => void;
   onPin: (id: string) => void;
   onMove: (id: string, target: string) => void;
-  children?: ReactNode;
 };
 
 type Menu = { id: string; x: number; y: number };
 
-export function Tabs({ items, pinned, active, onHome, onOpen, onClose, onCloseMany, onPin, onMove, children }: Props) {
+export function Tabs({ items, pinned, active, onOpen, onClose, onCloseMany, onPin, onMove }: Props) {
   const [menu, setMenu] = useState<Menu | null>(null);
   const [dragging, setDragging] = useState("");
   const dragged = useRef(false);
@@ -73,9 +71,6 @@ export function Tabs({ items, pinned, active, onHome, onOpen, onClose, onCloseMa
   return (
     <div className="ide-tabs">
       <div className="ide-tab-list" role="tablist" aria-label="Open tabs">
-        <div className={`ide-tab ide-tab-home ${active === "home" ? "ide-tab-on" : ""}`}>
-          <button type="button" role="tab" aria-selected={active === "home"} onClick={onHome}><HomeIcon size={13} />Home</button>
-        </div>
         {items.map((t) => {
           const pin = pinned.includes(t.id);
           return (
@@ -97,7 +92,6 @@ export function Tabs({ items, pinned, active, onHome, onOpen, onClose, onCloseMa
           );
         })}
       </div>
-      <div className="ide-tab-extra">{children}</div>
       {menu && (
         <div className="ide-tab-menu" role="menu" style={{ left: menu.x, top: menu.y }}>
           <button type="button" role="menuitem" autoFocus onClick={act(() => onPin(menu.id))}>{pinned.includes(menu.id) ? "Unpin" : "Pin"}</button>

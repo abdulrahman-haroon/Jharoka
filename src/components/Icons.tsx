@@ -35,6 +35,7 @@ export const CheckIcon = ({ size = 14 }: P) => svg(size, <path d="M5 12.5l4.5 4.
 export const InfoIcon = ({ size = 14 }: P) => svg(size, <><circle cx="12" cy="12" r="9" /><path d="M12 11v5" /><path d="M12 7.5v.5" /></>);
 export const PrIcon = ({ size = 14 }: P) => svg(size, <><circle cx="6" cy="6" r="2.5" /><circle cx="6" cy="18" r="2.5" /><circle cx="18" cy="18" r="2.5" /><path d="M6 8.5v7" /><path d="M18 15.5V9a3 3 0 0 0-3-3h-3" /><path d="M14 3l-2 3 2 3" /></>);
 export const MicIcon = ({ size = 18 }: P) => svg(size, <><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0" /><path d="M12 18v3" /></>);
+export const SendIcon = ({ size = 14 }: P) => svg(size, <><path d="M12 19V5" /><path d="M6 11l6-6 6 6" /></>);
 export const StopIcon = ({ size = 14 }: P) => svg(size, <rect x="6" y="6" width="12" height="12" rx="2" />);
 export const AlertIcon = ({ size = 14 }: P) => svg(size, <><path d="M12 8v5" /><path d="M12 16.5v.5" /><circle cx="12" cy="12" r="9" /></>);
 export const SpinIcon = ({ size = 14 }: P) => svg(size, <path d="M12 3a9 9 0 1 0 9 9" />);
@@ -47,6 +48,9 @@ export const ExternalIcon = ({ size = 14 }: P) => svg(size, <><path d="M14 4h6v6
 export const ChevronIcon = ({ size = 14, up = false }: P & { up?: boolean }) => svg(size, <path d={up ? "M6 15l6-6 6 6" : "M6 9l6 6 6-6"} />);
 export const BellIcon = ({ size = 14 }: P) => svg(size, <><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" /><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" /></>);
 export const BellOffIcon = ({ size = 14 }: P) => svg(size, <><path d="M8.7 3.7A6 6 0 0 1 18 8c0 3.2.6 5.4 1.3 6.8" /><path d="M17 17H3s3-2 3-9c0-.6.1-1.2.3-1.8" /><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" /><path d="M3 3l18 18" /></>);
+export const FetchIcon = ({ size = 14 }: P) => svg(size, <><path d="M7 18a4.5 4.5 0 0 1-.6-9A6 6 0 0 1 18 8.5a4.8 4.8 0 0 1-.5 9.5" /><path d="M12 11v9" /><path d="M8.5 16.5 12 20l3.5-3.5" /></>);
+export const PullIcon = ({ size = 14 }: P) => svg(size, <><path d="M12 4v11" /><path d="M7 10l5 5 5-5" /><path d="M5 20h14" /></>);
+export const PushIcon = ({ size = 14 }: P) => svg(size, <><path d="M12 20V9" /><path d="M7 14l5-5 5 5" /><path d="M5 4h14" /></>);
 export const PlayIcon =({ size = 12 }: P) => svg(size, <path d="M7 5l12 7-12 7z" />);
 export const CodeIcon = ({ size = 16 }: P) => svg(size, <><path d="M9 7l-5 5 5 5" /><path d="M15 7l5 5-5 5" /></>);
 export const TackIcon = ({ size = 14 }: P) => svg(size, <><path d="M9 4h6l-1 6 3 3H7l3-3z" /><path d="M12 13v7" /></>);

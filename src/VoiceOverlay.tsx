@@ -196,7 +196,7 @@ export default function VoiceOverlay() {
               <span className="vcard-dim">{ask.voice_ok ? `${talk || "Press the talk key"}, then say “allow” or “deny”.` : "This one is risky, so it needs a click."}</span>
               <span className="vcard-grow" />
               <button type="button" className="vcard-btn" disabled={busy} onClick={() => decide(false)}>Deny</button>
-              <button type="button" className="vcard-btn" disabled={busy} title="Stops asking for this chat. Anything that can delete or overwrite files will still ask." onClick={() => { setBusy(true); setError(""); voiceFollowAllowAll().catch((e) => setError(String(e))).finally(() => setBusy(false)); }}>Allow all</button>
+              <button type="button" className="vcard-btn" disabled={busy} title="Stops asking for this chat. Deleting outside the project and forced pushes still ask." onClick={() => { setBusy(true); setError(""); voiceFollowAllowAll().catch((e) => setError(String(e))).finally(() => setBusy(false)); }}>Allow all</button>
               <button type="button" className="vcard-btn vcard-pri" disabled={busy} onClick={() => decide(true)}>Allow once</button>
             </footer>
           )}

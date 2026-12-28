@@ -1,9 +1,11 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { readAgentThread, readSessionThread, sessionImages, taskAllowAll, taskAnswer, taskDecide, type AgentTask, type Provider, type ThreadMessage, type Question, type TaskItem, type TaskRequest } from "../../api";
+import { readAgentThread, readSessionThread, chatMedia, chatPath, sessionImages, taskAllowAll, taskAnswer, taskDecide, type AgentTask, type Provider, type ThreadMessage, type Question, type TaskItem, type TaskRequest } from "../../api";
 import { AgentIcon, providerName } from "../Agents";
-import { Markdown } from "../../features/Markdown";
+import { Markdown, OpenPath } from "../../features/Markdown";
+import { openCode } from "../../features/code";
 import { imagesFor, splitAttached, withoutPastedPaths } from "../../features/sentImages";
 import { useLightbox } from "../Lightbox";
+import { blobUrl } from "../Media";
 import { toolLine } from "../../features/tools";
 import { ChevronIcon } from "../Icons";
 
@@ -47,6 +49,19 @@ function Steps({ steps }: { steps: string[] }) {
       })}
     </ul>
   );
+}
+
+function usePaths(id: string) {
+  const lightbox = useLightbox();
+  const [error, setError] = useState("");
+  const open = (path: string) => {
+    setError("");
+    chatPath(id, path).then(async (t) => {
+      if (t.media) lightbox.open(blobUrl(await chatMedia(id, path), t.media), path, t.media);
+      else if (t.project && t.file) openCode({ project: t.project, path: t.file });
+    }).catch((e) => setError(String(e)));
+  };
+  return { lightbox, open: id ? open : null, error };
 }
 
 export function Feed({ children, follow }: { children: ReactNode; follow: unknown }) {
@@ -119,7 +134,7 @@ export function Approval({ taskId, agent, allowAll, r, onDone, onError }: { task
         <button type="button" className="sh-btn" disabled={busy} onClick={() => decide(false)}>Deny</button>
         {allowAll
           ? <span className="sh-s sh-t3">Allow all is on. This one still needs your click.</span>
-          : <button type="button" className="sh-btn" disabled={busy} title="Stops asking for this chat. Anything that can delete or overwrite files will still ask." onClick={() => { setBusy(true); taskAllowAll(taskId).then(() => { setBusy(false); onDone(); }).catch((e) => { onError(String(e)); setBusy(false); }); }}>Allow all in this chat</button>}
+          : <button type="button" className="sh-btn" disabled={busy} title="Stops asking for this chat. Deleting outside the project and forced pushes still ask." onClick={() => { setBusy(true); taskAllowAll(taskId).then(() => { setBusy(false); onDone(); }).catch((e) => { onError(String(e)); setBusy(false); }); }}>Allow all in this chat</button>}
       </div>
     </section>
   );
@@ -226,8 +241,9 @@ export function TaskThread({ t, onChange, onError }: { t: AgentTask; onChange: (
     return () => { alive = false; };
   }, [t.resumed, t.started]);
   const list = blocks([...before, ...t.items]);
-  const lightbox = useLightbox();
+  const { lightbox, open, error } = usePaths(t.session_id ?? t.resumed ?? "");
   return (
+    <OpenPath.Provider value={open}>
     <Feed follow={`${t.items.length}:${t.pending.length}:${t.status}`}>
       {lightbox.node}
       {list.map((b, i) => (b.kind === "you"
@@ -246,7 +262,9 @@ export function TaskThread({ t, onChange, onError }: { t: AgentTask; onChange: (
         ? <QuestionCard key={r.request_id} taskId={t.id} r={r} onDone={onChange} onError={onError} />
         : <Approval key={r.request_id} taskId={t.id} agent={t.agent} allowAll={t.allow_all} r={r} onDone={onChange} onError={onError} />))}
       {t.error && <p className="sh-error" role="alert">{t.error}</p>}
+      {error && <p className="sh-error" role="alert">{error}</p>}
     </Feed>
+    </OpenPath.Provider>
   );
 }
 
@@ -272,7 +290,8 @@ const LIVE_REFRESH_MS = 3000;
 export function SessionThread({ id, provider, running, agent }: { id: string; provider: Provider; running: boolean; agent?: string }) {
   const [data, setData] = useState<{ messages: ThreadMessage[]; hidden: number } | null>(null);
   const [error, setError] = useState("");
-  const lightbox = useLightbox();
+  const paths = usePaths(id);
+  const { lightbox } = paths;
   useEffect(() => {
     let alive = true;
     setData(null);
@@ -283,6 +302,7 @@ export function SessionThread({ id, provider, running, agent }: { id: string; pr
     return () => { alive = false; if (timer) clearInterval(timer); };
   }, [id, running, agent]);
   return (
+    <OpenPath.Provider value={paths.open}>
     <Feed follow={data}>
       {lightbox.node}
       {error && <p className="sh-error" role="alert">{error}</p>}
@@ -292,6 +312,8 @@ export function SessionThread({ id, provider, running, agent }: { id: string; pr
       {data?.messages.map((m, i) => (m.role === "you"
         ? <div key={i} className="ck-you">{agent && <span className="sh-cap ck-task">Task given</span>}{!agent && m.images > 0 && <SentPictures id={id} at={m.at} count={m.images} onOpen={lightbox.open} />}{withoutPastedPaths(m.text)}</div>
         : <div key={i} className="ck-agent">{(i === 0 || data.messages[i - 1].role !== "agent") && <Who name={providerName(provider)} provider={provider} />}{m.text && <Prose text={m.text} />}{m.steps.length > 0 && <Steps steps={m.steps} />}</div>))}
+      {paths.error && <p className="sh-error" role="alert">{paths.error}</p>}
     </Feed>
+    </OpenPath.Provider>
   );
 }

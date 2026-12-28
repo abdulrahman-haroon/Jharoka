@@ -434,8 +434,39 @@ select.sh-input { padding-right: 6px; }
 .ck-diff .d-add { background: var(--sh-add); color: var(--sh-t1); }
 .ck-diff .d-del { background: var(--sh-del); color: var(--sh-t1); }
 .ck-diff .d-hunk { background: transparent; color: var(--sh-t3); }
-.ck-insp-foot { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-top: auto; padding: 12px 24px 16px; border-top: 1px solid var(--sh-hair); }
-.ck-to-code { display: block; padding: 8px 16px 0; }
+.ck-changes-top { display: flex; align-items: center; gap: 12px; padding: 10px 24px 0; }
+.git-bar { display: flex; flex-direction: column; gap: 8px; padding: 12px 24px; border-bottom: 1px solid var(--sh-hair); }
+.code-side-body .git-bar { padding: 2px 12px 10px; }
+.git-head { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; min-width: 0; color: var(--sh-t3); }
+.git-head .sh-icon-btn:disabled { opacity: 0.35; cursor: default; background: transparent; }
+.git-picker { display: contents; }
+.git-branch { display: flex; flex: 1; align-items: center; gap: 6px; min-width: 0; margin-right: 4px; height: 28px; padding: 0 8px; border: 1px solid var(--sh-hair2); border-radius: 6px; background: transparent; color: var(--sh-t1); font: 600 12px/16px var(--sh-font); text-align: left; }
+.git-branch:hover:not(:disabled) { background: var(--sh-raise); }
+.git-branch span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.git-branch svg { flex: none; color: var(--sh-t3); }
+.git-menu { order: 1; flex-basis: 100%; min-width: 0; display: flex; flex-direction: column; margin-top: 4px; border: 1px solid var(--sh-hair2); border-radius: 8px; background: var(--sh-pane); overflow: hidden; }
+.git-menu .sh-input { margin: 6px; }
+.git-menu-list { max-height: 240px; overflow-y: auto; scrollbar-width: thin; }
+.git-menu h4 { margin: 0; padding: 6px 10px 2px; font-size: 11px; font-weight: 600; color: var(--sh-t3); }
+.git-menu-list button, .git-menu-new { display: flex; align-items: center; gap: 6px; width: 100%; padding: 5px 10px; border: 0; background: transparent; color: var(--sh-t2); font: 400 12px/16px var(--sh-font); text-align: left; }
+.git-menu-list button span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.git-menu-list small { display: block; margin: 0; padding: 0; overflow: hidden; text-overflow: ellipsis; font-size: 11px; font-weight: 400; color: var(--sh-t3); }
+.git-menu-new span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.git-menu-list button:hover, .git-menu-list button:focus-visible, .git-menu-new:hover { background: var(--sh-raise); color: var(--sh-t1); }
+.git-menu-list button[aria-current] { color: var(--sh-t1); font-weight: 600; }
+.git-menu-list p, .git-menu-note { margin: 0; padding: 6px 10px; color: var(--sh-t3); }
+.git-menu-new, .git-menu-note { border-top: 1px solid var(--sh-hair); }
+.git-menu-new { padding-block: 8px; }
+.git-row { display: flex; align-items: center; gap: 8px; }
+.git-state { margin: 0; color: var(--sh-t3); }
+.git-warn { color: var(--sh-need); }
+.git-message { flex: none; width: 100%; height: auto; min-height: 52px; max-height: 160px; padding: 8px 10px; resize: none; field-sizing: content; overflow-wrap: anywhere; }
+.git-wide { width: 100%; height: 30px; }
+.git-wide.sh-pri:disabled { background: transparent; border-color: var(--sh-hair2); color: var(--sh-t3); opacity: 1; }
+.git-pr { display: flex; flex-direction: column; gap: 8px; }
+.git-result { margin: 0; white-space: pre-line; overflow-wrap: anywhere; }
+.git-author { font-size: 11px; overflow-wrap: anywhere; }
+.git-result { margin: 0; white-space: pre-line; }
 .ck-plan { display: flex; flex-direction: column; gap: 12px; padding: 16px 24px; }
 .ck-plan ol { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .ck-todo { display: flex; align-items: flex-start; gap: 10px; color: var(--sh-t2); overflow-wrap: anywhere; }
@@ -634,9 +665,9 @@ html, body, #root { height: 100%; overflow: hidden; }
 
 .orbit-summary { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; white-space: normal; }
 
-.ck-live { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 4px 16px 8px; font-size: 12px; line-height: 16px; color: var(--sh-t2); }
-.ck-live > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ck-live-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--sh-accent); animation: sh-pulse 1.2s ease-in-out infinite; }
+.ck-live { display: flex; align-items: flex-start; gap: 8px; min-width: 0; padding: 4px 16px 8px; font-size: 12px; line-height: 16px; color: var(--sh-t2); }
+.ck-live > .live-words { flex: 1; min-width: 0; max-height: 128px; overflow-y: auto; overflow-wrap: anywhere; }
+.ck-live-dot { margin-top: 4px; width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--sh-accent); animation: sh-pulse 1.2s ease-in-out infinite; }
 :root[data-motion="reduced"] .ck-live-dot { animation: none; }
 
 .ck-ctxwarn { display: flex; align-items: center; gap: 12px; margin: 0 0 8px; padding: 8px 12px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--sh-need) 40%, transparent); background: color-mix(in srgb, var(--sh-need) 8%, transparent); font-size: 12px; line-height: 16px; color: var(--sh-t2); }
@@ -1078,3 +1109,14 @@ b.sh-lvl-ok { color: var(--sh-done); }
 .ck-workflow textarea { width: 100%; resize: vertical; }
 .ck-workflow-turns { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .ck-workflow-turns th, .ck-workflow-turns td { padding: 2px 4px; text-align: right; }
+.md-path { display: inline; padding: 0; border: 0; background: none; font: inherit; color: var(--sh-accent); cursor: pointer; text-align: left; overflow-wrap: anywhere; }
+.md-path .md-code, .md-path .md-link { color: var(--sh-accent); text-decoration: underline; text-underline-offset: 2px; }
+.lb-body { display: contents; }
+.lb video { max-width: 90vw; max-height: 85vh; }
+.lb iframe { width: 85vw; height: 85vh; border: 0; background: #fff; }
+.code-image video { max-width: 100%; max-height: 100%; }
+.code-image iframe { width: 100%; height: 100%; border: 0; background: #fff; }
+.orbit-voice:has(.live-words) { flex-wrap: wrap; }
+.orbit-voice > .live-words { flex-basis: 100%; max-height: 96px; overflow-y: auto; white-space: normal; text-align: left; overflow-wrap: anywhere; font-size: 13px; line-height: 16px; }
+.ck-ask { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 16px; border-bottom: 1px solid var(--sh-hair); }
+.ck-ask > span { flex: 1; min-width: 0; }

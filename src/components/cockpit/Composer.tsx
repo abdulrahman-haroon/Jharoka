@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { voiceClear, voiceDictation, type Attachment } from "../../api";
 import { AttachmentList, IMAGE_TYPES, MAX_ATTACHMENTS, useAttachments, useImageDrop } from "../Attachments";
-import { SpinIcon, StopIcon, VolumeIcon } from "../Icons";
+import { ClipIcon, CloseIcon, SendIcon, SpinIcon, StopIcon, VolumeIcon } from "../Icons";
 import { dropDraft, useDraft } from "../../features/drafts";
 import { rememberImages } from "../../features/sentImages";
 import { Level, MicButton, hotkeyLabel, type VoiceInfo } from "../../features/voice";
@@ -34,6 +34,7 @@ export function Composer({ placeholder, canSend, working, commands, voice, label
   const [busy, setBusy] = useState(false);
   const [menuAt, setMenuAt] = useState(0);
   const [menuClosed, setMenuClosed] = useState(false);
+  const [asking, setAsking] = useState(false);
   const area = useRef<HTMLTextAreaElement>(null);
   const file = useRef<HTMLInputElement>(null);
   const attachments = useAttachments();
@@ -72,6 +73,7 @@ export function Composer({ placeholder, canSend, working, commands, voice, label
   const send = (mode: "send" | "queue" | "steer" = canSteer ? "steer" : canQueue ? "queue" : "send") => {
     const words = text.trim();
     if (!words || busy || !(canSend || canQueue || canSteer)) return;
+    setAsking(false);
     setBusy(true);
     const previews = attachments.items.map((i) => ({ src: i.preview, name: i.name }));
     (mode === "steer" && onSteer ? onSteer(words, attachments.payload) : mode === "queue" && onQueue ? onQueue(words, attachments.payload) : onSend(words, attachments.payload))
@@ -79,6 +81,12 @@ export function Composer({ placeholder, canSend, working, commands, voice, label
       .catch((e) => onError(String(e)))
       .finally(() => setBusy(false));
   };
+  const submit = () => {
+    if (canSteer && canQueue) setAsking(!!text.trim());
+    else send();
+  };
+  const choosing = asking && canSteer && canQueue && !!text.trim();
+  const dismiss = () => { setAsking(false); area.current?.focus(); };
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (menu) {
       if (e.key === "ArrowDown") { e.preventDefault(); setMenuAt((at + 1) % matches.length); return; }
@@ -86,7 +94,12 @@ export function Composer({ placeholder, canSend, working, commands, voice, label
       if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); insert(matches[at]); return; }
       if (e.key === "Escape") { e.preventDefault(); setMenuClosed(true); return; }
     }
-    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(e.ctrlKey || e.metaKey ? (canQueue ? "queue" : undefined) : undefined); }
+    if (e.key === "Escape" && choosing) { e.preventDefault(); setAsking(false); return; }
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      if ((e.ctrlKey || e.metaKey) && canQueue) send("queue");
+      else submit();
+    }
   };
 
   return (
@@ -114,6 +127,14 @@ export function Composer({ placeholder, canSend, working, commands, voice, label
         </ul>
       )}
       <div className="ck-attach-row"><AttachmentList attachments={attachments} /></div>
+      {choosing && (
+        <div className="ck-ask" role="alertdialog" aria-label="Claude is still working. Queue this message or steer with it now?" onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); dismiss(); } }}>
+          <span className="sh-s sh-t2">Still working. Send this when?</span>
+          <button type="button" className="sh-btn sh-pri" autoFocus onClick={() => { send("queue"); area.current?.focus(); }} title="Waits until the current work is finished (Ctrl+Enter)">After it finishes</button>
+          <button type="button" className="sh-btn" onClick={() => { send("steer"); area.current?.focus(); }} title="Changes what it is doing right now">Now, to redirect it</button>
+          <button type="button" className="sh-icon-btn" aria-label="Keep editing" title="Keep editing (Esc)" onClick={dismiss}><CloseIcon size={12} /></button>
+        </div>
+      )}
       <textarea
         ref={area}
         rows={1}
@@ -132,7 +153,7 @@ export function Composer({ placeholder, canSend, working, commands, voice, label
       {(phase === "listening" || phase === "working") && (
         <div className="ck-live" role="status" aria-live="polite">
           {phase === "working" ? <SpinIcon size={12} /> : <span className="ck-live-dot" aria-hidden="true" />}
-          <span className={voice.view?.partial ? "" : "sh-t3"}>{voice.view?.partial ? `“${voice.view.partial}”` : phase === "working" ? "Turning your words into text…" : "Listening, speak now"}</span>
+          <span ref={(el) => { if (el) el.scrollTop = el.scrollHeight; }} className={`live-words ${voice.view?.partial ? "" : "sh-t3"}`}>{voice.view?.partial ? `“${voice.view.partial}”` : phase === "working" ? "Turning your words into text…" : "Listening, speak now"}</span>
         </div>
       )}
       <div className="ck-tools">
@@ -143,13 +164,11 @@ export function Composer({ placeholder, canSend, working, commands, voice, label
           <span className="sh-s sh-t3 ck-hint">{names.length ? "Type / for commands · " : ""}Shift+Enter for a new line</span>
         )}
         <span className="sh-grow" />
-        {onReadAloud && <button type="button" className="sh-btn sh-ghost" onClick={onReadAloud} title="Read the last reply aloud"><VolumeIcon size={14} /><span className="ck-hide-s">Read aloud</span></button>}
-        <button type="button" className="sh-btn sh-ghost" disabled={busy || attachments.items.length >= MAX_ATTACHMENTS} onClick={() => file.current?.click()}>Attach</button>
+        {onReadAloud && <button type="button" className="sh-icon-btn" onClick={onReadAloud} aria-label="Read the last reply aloud" title="Read the last reply aloud"><VolumeIcon size={15} /></button>}
+        <button type="button" className="sh-icon-btn" disabled={busy || attachments.items.length >= MAX_ATTACHMENTS} onClick={() => file.current?.click()} aria-label="Attach pictures" title="Attach pictures"><ClipIcon size={15} /></button>
         <input ref={file} type="file" accept={IMAGE_TYPES} multiple hidden onChange={(e) => { void attachments.add([...(e.target.files ?? [])]); e.target.value = ""; }} />
-        {working && onStop && <button type="button" className="sh-btn sh-ghost" onClick={onStop} title="Ends the chat's process. You can continue the conversation later from the list."><StopIcon size={12} />Stop</button>}
-        {working && onInterrupt && <button type="button" className="sh-btn" onClick={onInterrupt} title="Stops what Claude is doing right now but keeps the chat open, so you can give it a new direction.">Interrupt</button>}
-        {canQueue && <button type="button" className="sh-btn" disabled={busy || !text.trim()} onClick={() => send("queue")} title="Sends this when Claude has finished what it is doing (Ctrl+Enter).">Queue</button>}
-        {(!working || !onStop || canSteer) && <button type="button" className="sh-btn sh-pri" disabled={busy || !(canSend || canQueue || canSteer) || !text.trim()} onClick={() => send()} title={canSteer ? "Gives Claude this message right now, while it works (Enter)." : undefined}>{busy ? "Sending…" : canSteer ? "Steer" : canQueue ? "Queue" : sendLabel}</button>}
+        {working && (onInterrupt ?? onStop) && <button type="button" className="sh-btn" onClick={onInterrupt ?? onStop} title={onInterrupt ? "Stops what it is doing now. The chat stays open." : "Ends the chat's process. You can continue the conversation later from the list."}><StopIcon size={12} />Stop</button>}
+        {(!working || !onStop || canQueue || canSteer) && <button type="button" className="sh-btn sh-pri" disabled={busy || !(canSend || canQueue || canSteer) || !text.trim()} onClick={submit}><SendIcon size={13} />{busy ? "Sending…" : canSteer ? "Send" : canQueue ? "Queue" : sendLabel}</button>}
       </div>
     </div>
   );

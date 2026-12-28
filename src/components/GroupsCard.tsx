@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { groupMove, groupRename, projectGroups, projectMissing, workspaceProjects, type Groups, type MissingProject, type Project, projectHide, projectShow } from "../api";
+import { groupMove, groupRename, projectGroups, projectMissing, workspaceProjects, type Groups, type MissingProject, type Project, projectHide, projectShow, workspaceAddRoot } from "../api";
 import { NO_GROUP, groupColor, groupLabel } from "../features/groups";
 import { ChevronIcon } from "./Icons";
 
@@ -29,6 +29,8 @@ export function GroupsCard() {
         <span className="muted">{projects.filter((p) => !p.hidden).length} shown{projects.some((p) => p.hidden) ? ` · ${projects.filter((p) => p.hidden).length} hidden` : ""}</span>
       </div>
       <p className="muted">Projects are sorted by the GitHub account in their git remote (the SSH profile name, such as personal or work, else the owner). Rename a group or move a project if the guess is wrong. Hiding a project removes it from Home, the chat list and the floating window; nothing is deleted.</p>
+      <p className="muted">Only projects you have chatted in or added are listed. To list every repository and solution inside a folder, pick that folder.</p>
+      <button type="button" className="btn" onClick={() => workspaceAddRoot().then((added) => { if (added) { load(); window.dispatchEvent(new Event("agentpulse-groups")); } }).catch((e) => setError(String(e)))}>Look for projects in a folder</button>
       {keys.map((k) => (
         <div key={k} className="grp-block">
           <div className="grp-head">

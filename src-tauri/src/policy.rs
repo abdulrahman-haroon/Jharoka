@@ -56,7 +56,7 @@ const PREFIXES: [&str; 8] = ["sudo", "xargs", "time", "command", "exec", "nohup"
 /// The commands of a shell line, one list of lowercase words each. Heredoc bodies and quoted text are
 /// data (a script being written, a message) and are left out, except after a shell that would run
 /// them (`bash -c "..."`).
-fn segments(command: &str) -> Vec<Vec<String>> {
+fn without_heredocs(command: &str) -> String {
     let mut kept = String::new();
     let mut end: Option<String> = None;
     for line in command.lines() {
@@ -76,6 +76,10 @@ fn segments(command: &str) -> Vec<Vec<String>> {
             }
         }
     }
+    kept
+}
+
+fn segments(command: &str) -> Vec<Vec<String>> {
     let mut out = Vec::new();
     let (mut text, mut quoted, mut quote) = (String::new(), String::new(), None::<char>);
     let flush = |text: &mut String, quoted: &mut String, out: &mut Vec<Vec<String>>| {
@@ -93,7 +97,7 @@ fn segments(command: &str) -> Vec<Vec<String>> {
         text.clear();
         quoted.clear();
     };
-    for c in kept.chars() {
+    for c in without_heredocs(command).chars() {
         match quote {
             Some(q) if c == q => quote = None,
             Some(_) => quoted.push(c),
@@ -118,12 +122,58 @@ pub fn looks_destructive(command: &str) -> bool {
     segments(command).iter().any(|w| deleting(w) || (w.first().is_some_and(|h| h == "git") && w.iter().any(|x| x == "push")))
 }
 
-/// What "Allow all in this chat" still stops for: deleting, `git clean`, `git reset --hard` and a
-/// forced or deleting `git push`. A plain push goes through.
-pub fn blocks_allow_all(command: &str) -> bool {
-    segments(command).iter().any(|w| {
-        let forced_push = w.first().is_some_and(|h| h == "git") && w.iter().any(|x| x == "push") && w.iter().any(|t| t.starts_with("--force") || t == "-f" || t == "--delete" || t.starts_with(':') || t.starts_with('+'));
-        deleting(w) || forced_push
+pub fn blocks_allow_all(command: &str, root: &Path) -> bool {
+    let forced_push = segments(command).iter().any(|w| w.first().is_some_and(|h| h == "git") && w.iter().any(|x| x == "push") && w.iter().any(|t| t.starts_with("--force") || t == "-f" || t == "--delete" || t.starts_with(':') || t.starts_with('+')));
+    forced_push || segments(command).iter().any(|w| deleting(w)) && leaves_project(command, root)
+}
+
+fn arguments(command: &str) -> Vec<Vec<String>> {
+    let (mut out, mut words, mut word, mut quote) = (Vec::new(), Vec::new(), String::new(), None::<char>);
+    for c in without_heredocs(command).chars().chain(['\n']) {
+        match quote {
+            Some(q) if c == q => quote = None,
+            Some(_) => word.push(c),
+            None if c == '\'' || c == '"' => quote = Some(c),
+            None if c.is_whitespace() || matches!(c, ';' | '|' | '&' | '(' | ')' | '`') => {
+                if !word.is_empty() {
+                    words.push(std::mem::take(&mut word));
+                }
+                if c != ' ' && c != '\t' && !words.is_empty() {
+                    out.push(std::mem::take(&mut words));
+                }
+            }
+            None => word.push(c),
+        }
+    }
+    out
+}
+
+fn leaves_project(command: &str, root: &Path) -> bool {
+    arguments(command).iter().any(|words| {
+        let lower: Vec<String> = words.iter().map(|w| w.to_ascii_lowercase()).collect();
+        let head = lower.iter().find(|w| !w.contains('=') && !PREFIXES.contains(&w.as_str())).map(String::as_str).unwrap_or("");
+        let head = head.rsplit(['/', '\\']).next().unwrap_or("").trim_end_matches(".exe");
+        if SHELLS.contains(&head) {
+            return words.iter().any(|w| w.contains(' ') && leaves_project(w, root));
+        }
+        let moves = matches!(head, "cd" | "pushd" | "set-location");
+        if !moves && !deleting(&segments(&words.join(" ")).concat()) {
+            return false;
+        }
+        words.iter().skip(1).any(|w| {
+            if w.starts_with('-') || w.contains(['<', '>']) || matches!(w.as_str(), "/s" | "/q" | "/f") {
+                return false;
+            }
+            if w.starts_with('~') || w.contains(['$', '%']) {
+                return true;
+            }
+            let path = match w.as_bytes() {
+                [b'/', drive, b'/', ..] if cfg!(windows) && drive.is_ascii_alphabetic() => format!("{}:{}", *drive as char, &w[2..]),
+                _ => w.clone(),
+            };
+            let is_root = root.join(&path).canonicalize().is_ok_and(|p| p == root);
+            !(inside_project(root, &path) || is_root && (moves || head == "find"))
+        })
     })
 }
 
@@ -146,17 +196,17 @@ mod tests {
     #[test]
     fn words_inside_a_script_being_written_or_a_message_are_not_commands() {
         let script = "cd /repo && cat > \"$TEMP/fix.py\" <<'EOF'\nimport os\ndef f(x):\n    del x\n    return 'a {}'.format(1)\nEOF\npython \"$TEMP/fix.py\"";
-        assert!(!looks_destructive(script) && !blocks_allow_all(script));
-        assert!(!blocks_allow_all("echo \"rm -rf is dangerous\" > notes.txt"));
-        assert!(!blocks_allow_all("python - <<'EOF'\nopen('a','w').write('rm -rf x')\nEOF"));
+        assert!(!looks_destructive(script) && !blocks_allow_all(script, Path::new(".")));
+        assert!(!blocks_allow_all("echo \"rm -rf is dangerous\" > notes.txt", Path::new(".")));
+        assert!(!blocks_allow_all("python - <<'EOF'\nopen('a','w').write('rm -rf x')\nEOF", Path::new(".")));
     }
 
     #[test]
     fn real_deleting_is_still_caught_anywhere_in_the_line() {
         for bad in ["rm -rf build", "cd x && rm -rf y", "ls | xargs rm", "sudo rm -r /tmp/x", "find . -name '*.o' -delete", "bash -c \"rm -rf y\"", "pwsh -Command \"Remove-Item -Recurse x\"", "git clean -fd", "cd a; git reset --hard HEAD~1", "echo hi\ndel /s file.txt"] {
-            assert!(blocks_allow_all(bad) && looks_destructive(bad), "{bad}");
+            assert!(looks_destructive(bad), "{bad}");
         }
-        assert!(!blocks_allow_all("git push origin main") && looks_destructive("git push origin main"));
+        assert!(looks_destructive("git push origin main"));
     }
 
     use super::*;
@@ -190,12 +240,16 @@ mod tests {
     }
 
     #[test]
-    fn allow_all_lets_a_plain_push_through_but_not_deletions_or_forced_pushes() {
-        for ok in ["git push origin main", "git add -A && git commit -q -m \"x\" && git push origin main 2>&1 | tail -3", "git status"] {
-            assert!(!blocks_allow_all(ok), "{ok}");
+    fn allow_all_only_stops_for_deletes_that_leave_the_project_and_forced_pushes() {
+        let sb = Sandbox::new("allow-all");
+        let root = sb.root();
+        let here = root.to_string_lossy().trim_start_matches(r"\\?\").replace('\\', "/");
+        let cd = format!("cd \"{here}\" && rm -rf build");
+        for ok in ["git push origin main", "rm -rf build", "rm -f src/a.rs 2>/dev/null", cd.as_str(), "git clean -fd", "git reset --hard HEAD~1", "find . -name '*.o' -delete", "Remove-Item -Recurse src", "bash -c \"rm -rf build\""] {
+            assert!(!blocks_allow_all(ok, &root), "{ok}");
         }
-        for stop in ["rm -rf build", "git push --force origin main", "git push -f", "git push origin --delete old", "git push origin :old", "git push origin +main", "git clean -fd", "git reset --hard HEAD~1", "Remove-Item x"] {
-            assert!(blocks_allow_all(stop), "{stop}");
+        for stop in ["rm -rf ../outside", "cd .. && rm -rf outside", "rm -rf /tmp/x", "rm -rf ~/x", "rm -rf \"$DIR\"", "rm -rf .", "rm -rf .git", "bash -c \"rm -rf ../outside\"", "git -C .. clean -fd", "git push --force origin main", "git push -f", "git push origin --delete old", "git push origin :old", "git push origin +main"] {
+            assert!(blocks_allow_all(stop, &root), "{stop}");
         }
     }
 

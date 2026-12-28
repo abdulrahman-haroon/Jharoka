@@ -3,7 +3,7 @@ export type Inline =
   | { kind: "code"; text: string }
   | { kind: "strong"; children: Inline[] }
   | { kind: "em"; children: Inline[] }
-  | { kind: "link"; text: string; url: string };
+  | { kind: "link"; text: string; url: string; path?: string };
 
 export type ListItem = { children: Inline[]; sub: ListBlock | null };
 export type ListBlock = { ordered: boolean; start: number; items: ListItem[] };
@@ -25,6 +25,14 @@ const QUOTE = /^\s{0,3}>\s?(.*)$/;
 const TABLE_RULE = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
 const MAX_DEPTH = 6;
 const URL_OK = /^(https?:\/\/|mailto:)/i;
+const FILE_EXT = /\.(md|mdx|markdown|txt|log|json|jsonl|toml|ya?ml|xml|csv|html?|s?css|less|[cm]?[jt]sx?|rs|py|go|java|kt|cs|csproj|sln|c|h|cpp|hpp|rb|php|swift|sh|ps1|bat|sql|vue|svelte|png|jpe?g|gif|webp|avif|mp4|webm|mov|mp3|wav|ogg|flac|m4a|pdf)$/i;
+const ABSOLUTE = /^[A-Za-z]:[\\/][^<>:"|?*`\n]*?\.(png|jpe?g|gif|webp|avif|mp4|webm|mov|mp3|wav|ogg|flac|m4a|pdf|md|txt|log|json|csv|html)(?![\w\\/])/i;
+
+export function filePath(value: string): string | null {
+  const path = value.trim().replace(/(#L\d+(-L?\d+)?|:\d+(:\d+|-\d+)?)$/, "");
+  if (path.length > 260 || !FILE_EXT.test(path)) return null;
+  return /^([A-Za-z]:[\\/])?[^<>:"|?*\n]+$/.test(path) && !/^[\\/]{2}/.test(path) ? path : null;
+}
 
 function indentOf(line: string) {
   let n = 0;
@@ -79,8 +87,17 @@ export function parseInline(text: string): Inline[] {
     const link = /^\[([^\]\n]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/.exec(rest);
     if (link) {
       flush();
-      out.push({ kind: "link", text: link[1], url: URL_OK.test(link[2]) ? link[2] : "" });
+      const url = URL_OK.test(link[2]) ? link[2] : "";
+      const path = url ? null : filePath(link[2]);
+      out.push({ kind: "link", text: link[1], url, ...(path ? { path } : {}) });
       i += link[0].length;
+      continue;
+    }
+    const local = /\w/.test(text[i - 1] ?? " ") ? null : ABSOLUTE.exec(rest);
+    if (local) {
+      flush();
+      out.push({ kind: "link", text: local[0], url: "", path: local[0] });
+      i += local[0].length;
       continue;
     }
     const bare = /^https?:\/\/[^\s<>)\]]+[^\s<>)\].,;:!?]/.exec(rest);
