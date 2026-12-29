@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.19.0
+
+- **Rename and pin chats:** use the icons beside a chat's title, or double-click the title. The name shows in tabs and lists, and pinned chats sort to the top of their project.
+- **One tab per section:** Projects, Usage and the other sections each keep one tab that remembers the page you were on, your search and your place.
+- **Widget and notification clicks** open the chat where it already is (its group or its tab) before making a new tab.
+- **Fixed:** chats started inside Jharoka now play a sound and show a notification when they finish.
+- **Fixed:** in a chat group, voice goes only to the chat you last clicked, which has an accent line.
+- **Fixed:** a chat no longer stays scrolled up after a turn finishes.
+- **Fixed:** "Improve my prompt" keeps a long request word for word and adds to it instead of replacing it with a short one.
+
 ## 0.18.0
 
 - **Chat groups:** put several chats in one tab as a grid, from the same project or different ones. Name the group, drag chats to reorder them, double-click to maximise, and pick a grid size up to what your window fits. Each chat keeps its own reply box, permissions, changes and cost.
