@@ -21,7 +21,7 @@
 .is-widget .wu-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .is-widget .wu-name { margin: 0; font-size: 12px; font-weight: 400; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; }
 .is-widget .wu-bar { height: 4px; border-radius: 2px; background: var(--grid); overflow: hidden; }
-.is-widget .wu-bar i { display: block; height: 100%; border-radius: 2px; background: var(--ink-2); }
+.is-widget .wu-bar i { display: block; height: 100%; border-radius: 2px; background: var(--done); }
 .is-widget .wu-row b { color: var(--ink); font-weight: 600; text-align: right; }
 .is-widget .wu-left { text-align: right; white-space: nowrap; }
 .is-widget .wu-mid .wu-bar i { background: var(--needs); }

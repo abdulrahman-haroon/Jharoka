@@ -137,6 +137,7 @@ export function Composer({ placeholder, canSend, working, commands, voice, label
       )}
       <textarea
         ref={area}
+        onFocus={() => { voiceDictation(imageKey).catch(() => {}); }}
         rows={1}
         value={text}
        

@@ -122,14 +122,6 @@ export function Changes({ git, tree, active, onOpen }: { git: CodeGit | null; tr
       {git.changes.length === 0
         ? <p className="code-empty">Nothing has changed since the last commit.</p>
         : <ul className="code-list" aria-label="Changed files"><ChangeRows changes={git.changes} rev="work" tree={tree} active={active} onOpen={onOpen} /></ul>}
-      {git.fork && (
-        <>
-          <h3 className="code-day">Committed on {git.branch}, compared with {git.base}</h3>
-          {git.branch_changes.length === 0
-            ? <p className="code-empty">No committed changes yet.</p>
-            : <ul className="code-list" aria-label="Files changed on this branch"><ChangeRows changes={git.branch_changes} rev={`branch:${git.fork}`} tree={tree} active={active} onOpen={onOpen} /></ul>}
-        </>
-      )}
     </>
   );
 }

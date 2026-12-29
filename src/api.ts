@@ -129,7 +129,8 @@ export type SessionRow = {
 // Mirrors library::Marks.
 export type Marks = { name: string; note: string; tags: string[]; pinned: boolean; archived: boolean };
 export type Message = { role: "you" | "agent"; text: string; at: string };
-export const sessionHistory = async () => (await invoke<SessionRow[]>("session_history")).map(shownAs);
+let history: Promise<SessionRow[]> | null = null;
+export const sessionHistory = () => (history ??= invoke<SessionRow[]>("session_history").then((list) => list.map(shownAs)).finally(() => { history = null; }));
 export const lastReply = (id: string) => invoke<string>("last_reply", { id });
 export type ThreadMessage = Message & { steps: string[]; images: number };
 export type ChatPath = { project: string | null; file: string | null; media: string | null };
@@ -632,7 +633,7 @@ export const pluginSetEnabled = (id: string, on: boolean) => invoke<string>("plu
 export const pluginInstall = (id: string) => invoke<string>("plugin_install", { id });
 
 export type CodeChange = { path: string; status: string };
-export type CodeGit = { repo: boolean; branch: string; changes: CodeChange[]; upstream: string; remote: boolean; ahead: number; behind: number; author: string; github: string; branches: string[]; local: string[]; base: string; fork: string; branch_changes: CodeChange[]; commits: string[] };
+export type CodeGit = { repo: boolean; branch: string; changes: CodeChange[]; upstream: string; remote: boolean; ahead: number; behind: number; author: string; github: string; branches: string[]; local: string[]; base: string; fork: string; commits: string[] };
 export type CodeCommit = { hash: string; short: string; author: string; at: number; subject: string; merge: boolean };
 export type CodeBlob = { text: string; binary: boolean };
 export type CodeSearch = { hits: { path: string; line: number; text: string }[]; capped: boolean };

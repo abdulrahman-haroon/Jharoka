@@ -27,7 +27,7 @@ const EMPTY: State = { tabs: [], active: "", preview: "", expanded: [] };
 const kept = new Map<string, State>();
 const tabId = (path: string, rev?: string) => `${rev ?? "file"}:${path}`;
 const base = (path: string) => path.slice(path.lastIndexOf("/") + 1);
-const short = (rev: string) => (rev === "work" ? "changes" : rev.startsWith("branch:") ? "branch" : rev.slice(0, 7));
+const short = (rev: string) => (rev === "work" ? "changes" : rev.slice(0, 7));
 const fresh = (project: string): State => ({ ...(kept.get(project) ?? EMPTY), view: "files" });
 const VIEWS: { id: View; label: string; icon: React.ReactNode }[] = [
   { id: "files", label: "Explorer", icon: <FolderIcon size={16} /> },
@@ -38,8 +38,7 @@ const VIEWS: { id: View; label: string; icon: React.ReactNode }[] = [
 
 async function load(project: string, tab: Tab): Promise<Content> {
   if (tab.rev && tab.rev !== "work") {
-    const fork = tab.rev.startsWith("branch:") ? tab.rev.slice(7) : "";
-    const [before, after] = await Promise.all([codeBlob(project, fork || `${tab.rev}^`, tab.path), codeBlob(project, fork ? "HEAD" : tab.rev, tab.path)]);
+    const [before, after] = await Promise.all([codeBlob(project, `${tab.rev}^`, tab.path), codeBlob(project, tab.rev, tab.path)]);
     if (before?.binary || after?.binary) return { kind: "note", note: "This file is binary or too large to compare." };
     return { kind: "text", text: after?.text ?? "", original: before?.text ?? "" };
   }

@@ -1615,7 +1615,7 @@ select.mute { appearance: none; -webkit-appearance: none; width: auto; padding-r
 .w-meter { display: inline-flex; align-items: center; gap: 5px; }
 .w-meter b { color: var(--ink); font-weight: 650; font-variant-numeric: tabular-nums; }
 .w-meter-bar { display: inline-block; width: 22px; height: 4px; overflow: hidden; border-radius: 2px; background: var(--grid); }
-.w-meter-bar i { display: block; height: 100%; background: var(--accent); }
+.w-meter-bar i { display: block; height: 100%; background: var(--done); }
 .w-meter-warn .w-meter-bar i { background: var(--needs); }
 .w-meter-warn b { color: var(--needs); }
 .w-meter-high .w-meter-bar i { background: var(--up); }

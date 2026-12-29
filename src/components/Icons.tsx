@@ -18,6 +18,7 @@ export const EditIcon = ({ size = 18 }: P) => svg(size, <><path d="M4 20h4L19 9l
 export const InboxIcon = ({ size = 18 }: P) => svg(size, <><path d="M4 13l2.5-7h11L20 13" /><path d="M4 13v6h16v-6h-5l-1 2h-4l-1-2z" /></>);
 export const ReportIcon = ({ size = 18 }: P) => svg(size, <><path d="M6 3h9l4 4v14H6z" /><path d="M14 3v5h5" /><path d="M9 13h7" /><path d="M9 17h5" /></>);
 export const CompareIcon = ({ size = 18 }: P) => svg(size, <><rect x="3" y="4" width="7" height="16" rx="1.5" /><rect x="14" y="4" width="7" height="16" rx="1.5" /><path d="M6.5 9h0M17.5 9h0" /></>);
+export const GridIcon = ({ size = 18 }: P) => svg(size, <><rect x="3" y="3" width="8" height="8" rx="1.5" /><rect x="13" y="3" width="8" height="8" rx="1.5" /><rect x="3" y="13" width="8" height="8" rx="1.5" /><rect x="13" y="13" width="8" height="8" rx="1.5" /></>);
 export const PlusIcon = ({ size = 18 }: P) => svg(size, <><path d="M12 5v14" /><path d="M5 12h14" /></>);
 export const SparkIcon = ({ size = 18 }: P) => svg(size, <path d="M12 3l1.9 5.6L19.5 10l-5.6 1.9L12 17.5l-1.9-5.6L4.5 10l5.6-1.4z" />);
 export const ChartIcon = ({ size = 18 }: P) => svg(size, <><path d="M4 20V10" /><path d="M10 20V4" /><path d="M16 20v-7" /><path d="M22 20H2" /></>);

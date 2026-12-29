@@ -44,6 +44,9 @@ import { Sidebar } from "./components/ide/Sidebar";
 import { Tabs, tabKey, type ChatTab, type TabItem } from "./components/ide/Tabs";
 import { ProjectMark } from "./components/ProjectMark";
 import { arrange, moveTo } from "./features/tabOrder";
+import { GridView } from "./views/GridView";
+import { addPane, inGrid, newGridName, readGrids, sameChat, type Grid, type Pane } from "./features/grids";
+import { GridIcon } from "./components/Icons";
 import { useBackForward } from "./features/useBackForward";
 import { CloseDialog } from "./components/ide/CloseDialog";
 import { dropDraft, hasDraft } from "./features/drafts";
@@ -81,7 +84,7 @@ function savedChats(): ChatTab[] {
 }
 
 export default function Dashboard() {
-  const [page, setPage] = useState<PageId>("home");
+  const [page, setPage] = useState<PageId | "grid">("home");
   const [homeView, setHomeView] = useHomeView();
   const [fast, setFast] = useState(false);
   const [project, setProject] = useState("");
@@ -103,6 +106,7 @@ export default function Dashboard() {
   const [tasks, setTasks] = useState<BackgroundTask[]>([]);
   const [agentTasks, setAgentTasks] = useState<AgentTask[]>([]);
   const [target, setTarget] = useState<Nav | null>(null);
+  const [gridProject, setGridProject] = useState("");
 
   const openCockpit = useCallback((name: string, target: { task?: string | null; session?: string | null; fresh?: boolean } = {}) => {
     setOpenSessionId(null);
@@ -224,8 +228,8 @@ export default function Dashboard() {
     return groups.find((x) => x.key === key)?.label ?? "";
   }, [infos, groups]);
   const groupPick = groups.some((x) => x.key === group) ? group : "";
-  const voiceProject = (page === "cockpit" || page === "code" ? cockpit.project : "") || [...agentTasks].reverse().find((x) => x.status === "idle")?.project || infos[0]?.name || null;
-  const ownsMic = (page === "home" || page === "cockpit" || page === "code") && !openSessionId;
+  const voiceProject = (page === "cockpit" || page === "code" ? cockpit.project : page === "grid" ? gridProject : "") || [...agentTasks].reverse().find((x) => x.status === "idle")?.project || infos[0]?.name || null;
+  const ownsMic = (page === "home" || page === "cockpit" || page === "code" || page === "grid") && !openSessionId;
   useEffect(() => {
     voiceContext(voiceProject, ownsMic).catch(() => {});
   }, [voiceProject, ownsMic]);
@@ -271,8 +275,8 @@ export default function Dashboard() {
     if (name && name !== cockpit.project && infos.some((p) => p.name === name)) openCockpit(name);
     else navigate("cockpit");
   };
-  const current = PAGES.find((p) => p.id === page)!;
-  const hub = hubOf(page)!;
+  const current = PAGES.find((p) => p.id === (page === "grid" ? "cockpit" : page))!;
+  const hub = hubOf(current.id)!;
   const cockpitProject = cockpit.project || infos[0]?.name || "";
   const [chats, setChats] = useState<ChatTab[]>(savedChats);
   useEffect(() => { try { localStorage.setItem(CHATS_KEY, JSON.stringify(chats)); } catch { return; } }, [chats]);
@@ -283,17 +287,25 @@ export default function Dashboard() {
   const [selected, setSelected] = useState("");
   const renameTab = useRef<(from: string, to: string) => void>(() => {});
   const lastSelected = useRef("");
+  const [gridsJson, setGridsJson] = useStored("agentpulse.grids", "[]");
+  const grids = useMemo(() => readGrids(gridsJson), [gridsJson]);
+  const gridsRef = useRef(grids);
+  gridsRef.current = grids;
+  const [gridId, setGridId] = useStored("agentpulse.gridOpen", "");
+  const grid = grids.find((g) => g.id === gridId) ?? grids[0];
+  const [pageTabsJson, setPageTabs] = useStored("agentpulse.pageTabs", "[]");
   const onSelected = useCallback((tab: ChatTab | null) => {
     const previous = lastSelected.current;
     lastSelected.current = tab ? tabKey(tab) : "";
     setSelected(lastSelected.current);
-    const used = (t: ChatTab) => !!(t.task || t.session) || tabKey(t) === lastSelected.current || hasDraft(tabKey(t));
-    if (!tab) { setChats((all) => all.filter(used)); return; }
+    if (!tab) return;
     setCockpit((c) => ({ ...c, project: tab.project, task: tab.task, session: tab.task ? null : tab.session, fresh: !tab.task && !tab.session }));
+    const spare = (t: ChatTab) => !tab.task && !tab.session && !t.task && !t.session && !hasDraft(tabKey(t));
     const place = (all: ChatTab[]) => {
       let shown = tab;
       const at = all.findIndex((t) => tabKey(t) === tabKey(tab) || (!!tab.session && t.session === tab.session));
-      const blank = previous === `new:${tab.project}` ? all.findIndex((t) => tabKey(t) === previous) : -1;
+      const blank = previous === `new:${tab.project}` ? all.findIndex((t) => tabKey(t) === previous) : all.findIndex(spare);
+      if (inGrid(gridsRef.current, tab)) return all;
       if (at < 0 && blank >= 0) return all.map((t, i) => (i === blank ? tab : t));
       if (at < 0) return [...all, tab].slice(-MAX_TABS);
       const agent = tab.agent ?? all[at].agent;
@@ -301,9 +313,9 @@ export default function Dashboard() {
       if (all[at].title === shown.title && all[at].agent === agent && tabKey(all[at]) === tabKey(shown)) return all;
       return all.map((t, i) => (i === at ? { ...shown, agent } : t));
     };
-    const known = chatsRef.current.find((t) => tabKey(t) === tabKey(tab) || (!!tab.session && t.session === tab.session)) ?? chatsRef.current.find((t) => previous === `new:${tab.project}` && tabKey(t) === previous);
+    const known = chatsRef.current.find((t) => tabKey(t) === tabKey(tab) || (!!tab.session && t.session === tab.session)) ?? chatsRef.current.find((t) => previous === `new:${tab.project}` ? tabKey(t) === previous : spare(t));
     if (known && tabKey(known) !== tabKey(tab)) renameTab.current(tabKey(known), tabKey(tab));
-    setChats((all) => place(all).filter(used));
+    setChats(place);
   }, []);
   const openChat = (tab: ChatTab) => {
     const task = agentTasks.some((t) => t.id === tab.task) ? tab.task : null;
@@ -340,12 +352,68 @@ export default function Dashboard() {
     else if (inCode || page === "cockpit") navigate("home");
   };
 
+  const saveGrids = (next: Grid[]) => setGridsJson(JSON.stringify(next));
+  const openGrid = (id: string) => { setMenu(false); setOpenSessionId(null); setGridId(id); setPage("grid"); };
+  const keepChats = (list: ChatTab[]) => setChats((all) => [...all, ...list.filter((c) => (c.task || c.session) && !all.some((t) => sameChat(t, c)))].slice(-MAX_TABS));
+  const intoGrid = (id: string, chat: ChatTab, list: Grid[] = grids) => {
+    const pane: Pane = { ...chat, id: crypto.randomUUID() };
+    saveGrids(addPane(list, id, pane));
+    setChats((all) => all.filter((t) => !sameChat(t, chat)));
+  };
+  const makeGrid = (chat?: ChatTab) => {
+    const id = crypto.randomUUID();
+    const list = [...grids, { id, name: newGridName(grids), size: null, panes: [] }];
+    if (chat) intoGrid(id, chat, list);
+    else saveGrids(list);
+    openGrid(id);
+  };
+  const ungroup = (id: string) => {
+    const gone = grids.find((g) => g.id === id);
+    if (!gone) return;
+    saveGrids(grids.filter((g) => g.id !== id));
+    keepChats(gone.panes);
+    if (page === "grid" && grid?.id === id) navigate("home");
+  };
+  const leaveGrid = (pane: Pane) => {
+    if (!grid) return;
+    saveGrids(grids.map((g) => (g.id === grid.id ? { ...g, panes: g.panes.filter((p) => p.id !== pane.id) } : g)));
+    const { id: _, ...chat } = pane;
+    keepChats([chat]);
+  };
+  const pageTabs = readList(pageTabsJson).filter((id) => PAGES.some((p) => p.id === id));
+  useEffect(() => {
+    if (openSessionId || page === "home" || page === "cockpit" || page === "code" || page === "grid" || pageTabs.includes(page)) return;
+    setPageTabs(JSON.stringify([...pageTabs, page]));
+  }, [page, openSessionId]);
+  const closePage = (id: string) => {
+    setPageTabs(JSON.stringify(pageTabs.filter((p) => p !== id)));
+    if (page === id && !openSessionId) navigate("home");
+  };
+  const gridDot = (g: Grid) => {
+    const states = g.panes.map((p) => {
+      const task = agentTasks.find((t) => t.id === p.task);
+      const session = data?.sessions.find((s) => s.id === p.session);
+      return task?.status === "waiting" || session?.state === "needs_you" ? "need" : task?.status === "working" || session?.state === "working" ? "work" : "";
+    });
+    return states.includes("need") ? "need" : states.includes("work") ? "work" : "";
+  };
   const detailsTab = (name: string) => ({ id: "session", label: name ? `Details · ${name}` : "Chat details", title: name ? `Details of the chat: ${name}` : "Chat details", icon: null });
   const pinnedTabs = readList(pins);
   const openOrder = readList(tabOrder);
   const agentOf = (t: ChatTab) => agentTasks.find((a) => a.id === t.task)?.agent ?? data?.sessions.find((s) => s.id === t.session)?.provider ?? t.agent;
   const candidates: TabItem[] = [
-    ...chats.map((t) => ({ id: tabKey(t), label: t.title, title: `${t.project}: ${t.title}`, icon: <><ProjectMark project={t.project} />{agentOf(t) && <span className="tab-agent" role="img" aria-label={providerName(agentOf(t)!)}><AgentIcon provider={agentOf(t)!} /></span>}</> })),
+    ...pageTabs.map((id) => {
+      const p = PAGES.find((x) => x.id === id)!;
+      const home = hubOf(id)!;
+      return { id: `page:${id}`, label: home.pages[0] === id ? home.label : p.label, title: `${home.label}: ${p.label}`, icon: p.icon };
+    }),
+    ...grids.map((g) => {
+      const dot = gridDot(g);
+      return { id: `grid:${g.id}`, label: `${g.name} (${g.panes.length})`, title: `${g.name}: ${g.panes.length} chats side by side`, fixed: true, drop: true, icon: <><GridIcon size={13} />{dot && <span className={`sh-dot sh-${dot}`} role="img" aria-label={dot === "need" ? "needs you" : "working"} />}</> };
+    }),
+    ...chats.map((t) => (!t.task && !t.session
+      ? { id: tabKey(t), label: "New task", title: "New task", icon: null }
+      : { id: tabKey(t), draggableInto: true, label: t.title, title: `${t.project}: ${t.title}`, icon: <><ProjectMark project={t.project} />{agentOf(t) && <span className="tab-agent" role="img" aria-label={providerName(agentOf(t)!)}><AgentIcon provider={agentOf(t)!} /></span>}</> })),
     ...(openSessionId ? [detailsTab(details.id === openSessionId ? details.title : "")] : []),
   ];
   const tabIds = arrange(candidates.map((t) => t.id), openOrder, pinnedTabs);
@@ -359,22 +427,33 @@ export default function Dashboard() {
     setPins(JSON.stringify(readList(pins).map((id) => (id === from ? to : id))));
   };
   const openTab = (id: string) => {
+    if (id.startsWith("page:")) return navigate(id.slice(5));
+    if (id.startsWith("grid:")) return openGrid(id.slice(5));
     const chat = chats.find((t) => tabKey(t) === id);
     if (chat) (inCode ? chatInCode : openChat)(chat);
   };
   const closeTab = (id: string) => {
-    const chat = chats.find((t) => tabKey(t) === id);
     if (pinnedTabs.includes(id)) setPins(JSON.stringify(pinnedTabs.filter((p) => p !== id)));
+    if (id.startsWith("page:")) return closePage(id.slice(5));
+    const chat = chats.find((t) => tabKey(t) === id);
     if (chat) closeChat(chat);
     else setOpenSessionId(null);
   };
   const closeMany = (ids: string[], keep: string) => {
     const gone = new Set(ids.filter((id) => !chats.some((t) => tabKey(t) === id && draftKeys(t).some(hasDraft))));
-    const shown = openSessionId ? "session" : page === "cockpit" || page === "code" ? selected : page;
+    const shown = activeTab;
+    if ([...gone].some((id) => id.startsWith("page:"))) setPageTabs(JSON.stringify(pageTabs.filter((p) => !gone.has(`page:${p}`))));
     setChats((all) => all.filter((t) => !gone.has(tabKey(t))));
     if (gone.has("session")) setOpenSessionId(null);
     if (gone.has(shown)) openTab(keep);
   };
+  const tabActions = (id: string) => {
+    if (id.startsWith("grid:")) return [{ label: "Ungroup", run: () => ungroup(id.slice(5)) }];
+    const chat = chats.find((t) => tabKey(t) === id);
+    if (!chat || !(chat.task || chat.session)) return [];
+    return [...grids.map((g) => ({ label: `Add to ${g.name}`, run: () => intoGrid(g.id, chat) })), { label: "Add to new group", run: () => makeGrid(chat) }];
+  };
+  const activeTab = openSessionId ? "session" : page === "grid" ? `grid:${grid?.id}` : page === "cockpit" || page === "code" ? selected : `page:${page}`;
   const pinTab = (id: string) => setPins(JSON.stringify(pinnedTabs.includes(id) ? pinnedTabs.filter((p) => p !== id) : [...pinnedTabs, id]));
   const moveTab = (id: string, target: string) => setTabOrder(JSON.stringify(moveTo(tabIds, id, target)));
   const newTask = () => {
@@ -393,7 +472,7 @@ export default function Dashboard() {
         ? { cls: "sh-chip-busy", text: "Understanding", title: "Turning your words into a command" }
         : { cls: "", text: `${voiceSettings.mode === "toggle" ? "Press" : "Hold"} ${hotkeyLabel(voiceSettings.hotkey)}`, title: "Talk to Jharoka from anywhere in Windows" };
 
-  const fullBleed = !openSessionId && (page === "home" || page === "cockpit" || page === "code");
+  const fullBleed = !openSessionId && (page === "home" || page === "cockpit" || page === "code" || page === "grid");
   const onHome = fullBleed && page === "home";
   const live = data ? Math.max(data.needs_you, data.approvals.length) || undefined : undefined;
   const badges: Record<string, number | "dot" | undefined> = { home: live, live, review: data?.unchecked.length || undefined, cockpit: taskPending || undefined, setup: setupNeeded ? "dot" as const : undefined, updates: update?.available ? "dot" as const : undefined };
@@ -416,7 +495,7 @@ export default function Dashboard() {
         onToggle={toggleSide}
         onFold={foldSide}
         pages={PAGES}
-        current={openSessionId ? "" : page}
+        current={openSessionId ? "" : current.id}
         badges={badges}
         onPage={(id) => (id === "cockpit" && workMode === "code" ? showCode() : navigate(id))}
         onWidget={() => toggleWidget()}
@@ -425,16 +504,18 @@ export default function Dashboard() {
 
       <div className="ide-main">
         {closing && <CloseDialog title={closing.title} onKeep={() => setClosing(null)} onClose={() => removeChat(closing)} />}
-        {tabItems.length > 0 && <Tabs
+        <Tabs
           items={tabItems}
           pinned={pinnedTabs}
-          active={openSessionId ? "session" : page === "cockpit" || page === "code" ? selected : page}
+          active={activeTab}
+          actions={tabActions}
+          onDrop={(id, target) => { const chat = chats.find((t) => tabKey(t) === id); if (chat) intoGrid(target.slice(5), chat); }}
           onOpen={openTab}
           onClose={closeTab}
           onCloseMany={closeMany}
           onPin={pinTab}
           onMove={moveTab}
-        />}
+        ><button type="button" className="ide-tool" aria-label="New chat" title="New chat" onClick={newTask}><PlusIcon size={14} /></button><button type="button" className="ide-tool" aria-label="New group of chats" title="New group: several chats side by side" onClick={() => makeGrid()}><GridIcon size={14} /></button></Tabs>
         <div className="ide-body">
       {fullBleed && !data && !error && <BootScreen />}
       {onHome && (!!data || !!error) && homeView === "worklist" && (
@@ -503,6 +584,17 @@ export default function Dashboard() {
           onSelected={onSelected}
         />
       )} />}
+      {fullBleed && !!data && page === "grid" && grid && (
+        <GridView
+          key={grid.id}
+          grid={grid}
+          shared={{ data, tasks: agentTasks, projects: infos, rawProjects: projects, groups, voice, onAdd: (mode) => setAdding(mode), onChange: loadAgentTasks, onRefresh: () => { reload(); loadAgentTasks(); loadProjects(); }, onProjectsChange: loadProjects }}
+          onChange={(next) => saveGrids(grids.map((g) => (g.id === next.id ? next : g)))}
+          onAdd={(chat) => intoGrid(grid.id, chat)}
+          onLeave={leaveGrid}
+          onFocus={setGridProject}
+        />
+      )}
       {!fullBleed && (
         <main className="content sh-page">
           <header className="page-head">

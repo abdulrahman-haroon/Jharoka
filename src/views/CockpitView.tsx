@@ -49,6 +49,8 @@ type Props = {
   onProjectsChange: () => void;
   onSelected: (tab: ChatTab | null) => void;
   side?: React.ReactNode;
+  lead?: React.ReactNode;
+  draftKey?: string;
 };
 
 const INSPECTOR_KEY = "agentpulse.cockpitInspector";
@@ -137,7 +139,7 @@ function RunningCard({ agents, commands, onOpen }: { agents: Agent[]; commands: 
 
 const OPEN_ELSEWHERE_MS = 30 * 60_000;
 
-export function CockpitView({ target, data, tasks, projects, rawProjects, groups, onChat, voice, onAdd, onChange, onRefresh, onProjectsChange, onSelected, side }: Props) {
+export function CockpitView({ target, data, tasks, projects, rawProjects, groups, onChat, voice, onAdd, onChange, onRefresh, onProjectsChange, onSelected, side, lead, draftKey }: Props) {
   const [sync, setSync] = useState(0);
   const remote = useRemote();
   const [phoneBusy, setPhoneBusy] = useState(false);
@@ -246,7 +248,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
   const tabSession = openSession ?? task?.resumed ?? task?.session_id ?? null;
   useEffect(() => {
     if (applied !== target.seq || (openTask && !task)) return;
-    onSelected(project ? { project, task: openTask, session: tabSession, title: openTask || openSession ? title : `New task · ${project}`, agent: task?.agent ?? sessionProvider ?? undefined } : null);
+    onSelected(project ? { project, task: openTask, session: tabSession, title, agent: task?.agent ?? sessionProvider ?? undefined } : null);
   }, [applied, target.seq, project, openTask, openSession, tabSession, title, task, sessionProvider, onSelected]);
   useEffect(() => () => onSelected(null), [onSelected]);
 
@@ -280,6 +282,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
     try { localStorage.setItem(INSPECTOR_KEY, next ? "open" : "closed"); } catch { return; }
   };
   const commands = task?.commands.length ? task.commands : own.find((t) => t.commands.length)?.commands ?? tasks.find((t) => t.commands.length)?.commands ?? [];
+  const details = lead ? "Changes, cost, plugins and past chats" : "Past chats and details";
   const studio = useStudioAsk();
   const startTask = (name: string, text: string, resume: string | null, images: Parameters<typeof taskStart>[3], tools: string[] | null = null, plain = false) => {
     const fresh = sel.kind === "new";
@@ -417,6 +420,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
       </>}
       <main className="ck-thread" aria-label={title || "Conversation"}>
         <header className="ck-head">
+          {lead}
           <h2 className="ck-title" title={title}>{title}</h2>
           {task && <span className={`ck-state ck-state-${taskTone(task.status)} sh-s`}><span className={`sh-dot sh-${taskTone(task.status)}`} aria-hidden="true" />{STATUS_TEXT[task.status]}</span>}
           {sel.kind === "session" && runningElsewhere && liveSession && <span className="ck-state ck-state-live ck-state-work sh-s"><span className="sh-dot sh-work" aria-hidden="true" />{liveSession.state === "needs_you" ? "Waiting for you" : liveSession.state === "working" ? "Working" : "Agents working"} in <EditorIcon name={where(liveSession.entrypoint)} size={12} />{where(liveSession.entrypoint)} · live view</span>}
@@ -432,8 +436,8 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
           {sel.kind === "session" && sessionProvider && <span className="sh-s sh-t3 ck-meta"><AgentIcon provider={sessionProvider} size={12} /> {providerName(sessionProvider)}{(row?.model ?? liveSession?.model) ? ` · ${modelName(row?.model ?? liveSession?.model ?? "")}` : ""}</span>}
           {task && !live && <button type="button" className="sh-btn sh-ghost" title="Closes this live chat window. The conversation is kept: find it under Earlier and continue it any time." onClick={() => run(taskDismiss(task.id).then(() => setSel({ kind: "new" })))}>Close chat</button>}
           {side}
-          <button type="button" className={`sh-icon-btn ck-insp-toggle ${inspector ? "ck-insp-toggle-on" : ""}`} onClick={toggleInspector} aria-pressed={inspector} aria-label={side ? "Past chats and details" : inspector ? "Hide inspector" : "Show inspector"} title={side ? "Past chats and details" : inspector ? "Hide inspector" : "Show inspector"}>
-            {side ? <ClockIcon size={16} /> : <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5" /><path d="M15 4v16" /></svg>}
+          <button type="button" className={`sh-icon-btn ck-insp-toggle ${inspector ? "ck-insp-toggle-on" : ""}`} onClick={toggleInspector} aria-pressed={inspector} aria-label={side ? details : inspector ? "Hide inspector" : "Show inspector"} title={side ? details : inspector ? "Hide inspector" : "Show inspector"}>
+            {side && !lead ? <ClockIcon size={16} /> : <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5" /><path d="M15 4v16" /></svg>}
           </button>
         </header>
 
@@ -500,7 +504,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
         <div className="ck-compose-wrap">
           {studio.card(sel.kind === "new" ? runFields : <p className="sh-s sh-t2">This chat keeps {task?.model ? modelName(task.model) : "its model"}. Change it under the message box.</p>, sel.kind === "new" ? newAgent : task?.agent ?? "claude", sel.kind === "new" ? () => setNewModel("sonnet") : undefined)}
           {sel.kind === "new" && (
-            <Composer key={`new-${project}`} imageKey={`new:${project}`} label="The task" placeholder={newProject ? `Ask ${local.name ?? providerName(newAgent)} in ${newProject} to …` : "Add a project first"} canSend={!!newProject} working={false} commands={commands} voice={voice} sendLabel="Start" autoFocus onError={setError}
+            <Composer key={`new-${project}`} imageKey={`new:${draftKey ?? project}`} label="The task" placeholder={newProject ? `Ask ${local.name ?? providerName(newAgent)} in ${newProject} to …` : "Add a project first"} canSend={!!newProject} working={false} commands={commands} voice={voice} sendLabel="Start" autoFocus onError={setError}
               onSend={startNew} />
           )}
           {task && task.agent !== "claude" && task.context_pct != null && <ContextWarning used={task.context_tokens} pct={task.context_pct} busy={!(task.status === "idle" || ((task.status === "error" || task.status === "stopped") && !!task.session_id))} onCompact={() => (task.status === "idle" ? run(taskSend(task.id, "/compact", []).then(onChange)) : run(startTask(task.project, "/compact", task.session_id, [])))} />}

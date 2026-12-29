@@ -30,7 +30,6 @@ pub struct GitState {
     pub local: Vec<String>,
     pub base: String,
     pub fork: String,
-    pub branch_changes: Vec<Change>,
     pub commits: Vec<String>,
 }
 
@@ -102,18 +101,17 @@ fn state(dir: &str) -> Result<GitState, String> {
     let email = line(&["config", "user.email"]);
     let author = if email.is_empty() { String::new() } else { format!("{} <{email}>", line(&["config", "user.name"])) };
     let github = github::find_repo(Path::new(dir)).map(|r| r.repo).unwrap_or_default();
-    let (mut base, mut fork, mut branch_changes, mut commits) = (String::new(), String::new(), Vec::new(), Vec::new());
+    let (mut base, mut fork, mut commits) = (String::new(), String::new(), Vec::new());
     if let Some(from) = base_ref(dir) {
         base = from.strip_prefix("origin/").unwrap_or(&from).to_string();
         if born && !branch.is_empty() && branch != base {
             fork = line(&["merge-base", &from, "HEAD"]);
             if !fork.is_empty() {
-                branch_changes = name_status(&line(&["diff", "--name-status", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", "--relative", &fork, "HEAD", "--"]));
                 commits = line(&["log", "--no-show-signature", "--max-count=50", "--format=%s", &format!("{fork}..HEAD")]).lines().map(String::from).collect();
             }
         }
     }
-    Ok(GitState { repo: true, branch, changes, upstream, remote, ahead, behind, author, github, branches: branches(dir), local: line(&["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"]).lines().map(String::from).collect(), base, fork, branch_changes, commits })
+    Ok(GitState { repo: true, branch, changes, upstream, remote, ahead, behind, author, github, branches: branches(dir), local: line(&["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"]).lines().map(String::from).collect(), base, fork, commits })
 }
 
 fn base_ref(dir: &str) -> Option<String> {
@@ -463,7 +461,7 @@ mod tests {
         std::fs::write(work.join("b.txt"), "two").unwrap();
         commit(dir, "second").unwrap();
         let on = state(dir).unwrap();
-        assert_eq!((on.commits.as_slice(), on.branch_changes.len()), (&["second".to_string()][..], usize::from(on.base != "feature/x")));
+        assert_eq!(on.commits.as_slice(), ["second".to_string()]);
         switch(dir, &main, false).unwrap();
         fetch(dir).unwrap();
         pull(dir).unwrap();

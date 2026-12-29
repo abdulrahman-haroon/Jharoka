@@ -71,7 +71,6 @@ export function GitBar({ project, stamp, onDone }: { project: string; stamp: unk
         )}
       </div>
       {state && <p className={`git-state ${canPush || git.behind ? "git-warn" : ""}`}>{state}</p>}
-      {git.fork && <p className="git-state">{count(git.commits.length, "commit")} and {count(git.branch_changes.length, "file")} compared with {git.base}</p>}
       {dirty > 0 && <textarea className="sh-input git-message" value={message} placeholder="Commit message" title="Ctrl+Enter commits" aria-label="Commit message" onChange={(e) => setMessage(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); commit(); } }} />}
       {main && <button type="button" className="sh-btn sh-pri git-wide" disabled={main.off || !!busy} onClick={main.run}>{working[busy] ?? main.label}</button>}
       {git.github && git.fork && git.commits.length > 0 && !draft && !url && <button type="button" className="sh-btn git-wide" onClick={startPr}><PrIcon size={13} />Create pull request…</button>}
