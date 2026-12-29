@@ -487,11 +487,11 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
           </div>
         )}
         {!openAgent && liveSession && (() => {
-          const agents = sel.kind === "session" && (runningElsewhere || liveSession.agents.some((a) => a.running)) ? liveSession.agents : [];
+          const agents = runningElsewhere || liveSession.agents.some((a) => a.running) ? liveSession.agents : [];
           return (agents.length > 0 || liveSession.background.length > 0) && <div className="ck-bg"><RunningCard agents={agents} commands={liveSession.background} onOpen={setOpenAgent} /></div>;
         })()}
-        {task && <TaskThread t={task} onChange={onChange} onError={setError} />}
-        {sel.kind === "session" && openAgent && (
+        {task && !openAgent && <TaskThread t={task} onChange={onChange} onError={setError} />}
+        {openAgent && (
           <div className="ck-agent-bar">
             <button type="button" className="sh-btn sh-ghost" onClick={() => setOpenAgent(null)}>← Back to the conversation</button>
             <span className="ck-agents-kind">{openAgent.kind}</span>
@@ -499,7 +499,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
             <span className="sh-s sh-t3">{(liveSession?.agents.find((a) => a.id === openAgent.id) ?? openAgent).running ? "working now" : "finished"}</span>
           </div>
         )}
-        {sel.kind === "session" && sessionProvider && openAgent && <SessionThread key={openAgent.id} id={sel.id} provider={sessionProvider} running={(liveSession?.agents.find((a) => a.id === openAgent.id) ?? openAgent).running} agent={openAgent.id} />}
+        {openAgent && liveSession && <SessionThread key={openAgent.id} id={liveSession.id} provider={liveSession.provider} running={(liveSession.agents.find((a) => a.id === openAgent.id) ?? openAgent).running} agent={openAgent.id} />}
         {sel.kind === "session" && sessionProvider && !openAgent && <SessionThread key={`${sel.id}:${sync}`} id={sel.id} provider={sessionProvider} running={runningElsewhere} />}
         {sel.kind === "session" && !sessionProvider && <div className="ck-feed"><p className="sh-s sh-t3 ck-center">Loading…</p></div>}
         {sel.kind === "task" && !task && <div className="ck-feed"><p className="sh-s sh-t3 ck-center">Opening the task…</p></div>}
