@@ -5,7 +5,9 @@ import { invoke } from "@tauri-apps/api/core";
 export type NameValue = { name: string; cost: number; tokens: number };
 export type DayPoint = { date: string; cost: number; tokens: number; requests: number };
 export type SessionState = "working" | "needs_you" | "done" | "idle";
-export type Provider = "claude" | "codex" | "copilot";
+export type Provider = "claude" | "codex" | "copilot" | "local";
+export const isLocalModel = (model: string | null | undefined) => !!model && !model.includes("claude") && /[:/]/.test(model);
+const shownAs = <T extends { provider: Provider; model?: string | null }>(s: T): T => (s.provider === "claude" && isLocalModel(s.model) ? { ...s, provider: "local" } : s);
 export type TaskAgent = Provider;
 /** A sub-agent (Claude Code Task/Agent tool, Copilot subagent) working for a session. */
 export type Agent = {
@@ -127,7 +129,7 @@ export type SessionRow = {
 // Mirrors library::Marks.
 export type Marks = { name: string; note: string; tags: string[]; pinned: boolean; archived: boolean };
 export type Message = { role: "you" | "agent"; text: string; at: string };
-export const sessionHistory = () => invoke<SessionRow[]>("session_history");
+export const sessionHistory = async () => (await invoke<SessionRow[]>("session_history")).map(shownAs);
 export const lastReply = (id: string) => invoke<string>("last_reply", { id });
 export type ThreadMessage = Message & { steps: string[]; images: number };
 export type ChatPath = { project: string | null; file: string | null; media: string | null };
@@ -187,7 +189,8 @@ export function useDashboard(intervalMs: number) {
     if (busy.current) return;
     busy.current = true;
     try {
-      setData(await invoke<Dashboard>("dashboard"));
+      const next = await invoke<Dashboard>("dashboard");
+      setData({ ...next, sessions: next.sessions.map(shownAs) });
       setError(null);
       setUpdatedAt(new Date());
     } catch (e) {
@@ -293,7 +296,7 @@ export type TtsStatus = { supported: boolean; engine: boolean; voices: { id: str
 export const ttsStatus = () => invoke<TtsStatus>("tts_status");
 export const ttsInstall = (voice: string) => invoke("tts_install", { voice });
 export const ttsRemove = () => invoke("tts_remove");
-export type Settings = { github: GithubSettings; alerts: AlertSettings; push: PushSettings; approvals: ApprovalSettings; sound: SoundSettings; limits: LimitSettings; history: HistorySettings; voice: VoiceSettings; speak: SpeakSettings; packs: PackSettings; remote_control: boolean; undo_snapshots: boolean };
+export type Settings = { github: GithubSettings; alerts: AlertSettings; push: PushSettings; approvals: ApprovalSettings; sound: SoundSettings; limits: LimitSettings; history: HistorySettings; voice: VoiceSettings; speak: SpeakSettings; packs: PackSettings; remote_control: boolean; undo_snapshots: boolean; local_models: string[] };
 export type PackSettings = { auto: boolean; no_comments: boolean; save_tokens: boolean };
 export type PacksView = { preamble_tokens: number; checks: { id: string; command: string; approved: boolean }[]; installed: InstalledPack[] };
 export type InstalledPack = { id: string; name: string; description: string; version: string; enabled: boolean; active: string; previous: string[] };
@@ -345,6 +348,19 @@ export function randomTopic() {
   // 256 % 57 bias is negligible for a 24-char topic (~140 bits).
   return "agentpulse-" + Array.from(bytes, (b) => chars[b % chars.length]).join("");
 }
+
+export type LocalModel = { name: string; bytes: number; tools: boolean; ready: boolean; loaded: boolean };
+export type LocalStatus = { running: boolean; version: string; patched: boolean; exposed: boolean; models: LocalModel[]; shown: string[]; pull: { name: string; status: string; done: number; total: number; error: string; running: boolean; paused: boolean } };
+export type LocalFound = { name: string; downloads: number };
+export const localStatus = () => invoke<LocalStatus>("local_status");
+export const localSearch = (query: string) => invoke<LocalFound[]>("local_search", { query });
+export const localPull = (name: string) => invoke<void>("local_pull", { name });
+export const localCancel = (pause = false) => invoke<void>("local_cancel", { pause });
+export const localShow = (name: string, on: boolean) => invoke<void>("local_show", { name, on });
+export const localWarm = (name: string) => invoke<void>("local_warm", { name });
+export const localLoad = (name: string, on: boolean) => invoke<void>("local_load", { name, on });
+export const localRemove = (name: string) => invoke<void>("local_remove", { name });
+export const localOpen = (library: boolean) => invoke<void>("local_open", { library });
 
 export const getAutostart = () => invoke<boolean>("get_autostart");
 export const setAutostart = (enabled: boolean) => invoke<boolean>("set_autostart", { enabled });
@@ -409,6 +425,7 @@ export type AgentTask = {
   effort: string;
   worktree: TaskWorktree | null;
   lean: boolean;
+  local: boolean;
   agent: TaskAgent;
   resumed: string | null;
   queued: { text: string; files: string[] }[];
@@ -482,7 +499,7 @@ export const workspaceFolders = () => invoke<ProjectFolder[]>("workspace_folders
 export const workspaceAddFolder = () => invoke<ProjectFolder | null>("workspace_add_folder");
 export const workspaceClone = (repo: string) => invoke<ProjectFolder | null>("workspace_clone", { repo });
 export const workspaceForgetFolder = (name: string) => invoke("workspace_forget_folder", { name });
-export const taskList = () => invoke<AgentTask[]>("task_list");
+export const taskList = async () => (await invoke<AgentTask[]>("task_list")).map((t): AgentTask => (t.local ? { ...t, agent: "local" } : t));
 export const taskSend = (id: string, message: string, images: Attachment[] = []) => invoke("task_send", { id, message, images });
 export const taskAnswer = (id: string, requestId: string, answers: Record<string, string>) => invoke("task_answer", { id, requestId, answers });
 export const taskAllowAll = (id: string, on = true) => invoke("task_allow_all", { id, on });

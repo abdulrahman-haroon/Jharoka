@@ -109,6 +109,11 @@ pub fn project_names(state: &AppState) -> Vec<String> {
 }
 
 pub fn folder_of(state: &AppState, name: &str) -> Option<String> {
+    if name == crate::local::NO_PROJECT {
+        let dir = state.settings_path.parent()?.join(name);
+        std::fs::create_dir_all(&dir).ok()?;
+        return Some(dir.to_string_lossy().into_owned());
+    }
     known_projects(state).into_iter().find(|p| p.name == name).map(|p| p.path)
 }
 
@@ -225,6 +230,10 @@ fn start_in(app: &AppHandle, state: &AppState, project: &str, dir: &Path, prompt
     let handle = app.clone();
     let on_ask: workspace::OnAsk = Arc::new(move |project, pending| crate::notify_task_waiting(&handle, project, pending));
     let extra: Vec<PathBuf> = state.chat_extra.lock().map(|names| names.iter().filter(|n| n.as_str() != project).filter_map(|n| folder_of(state, n)).map(PathBuf::from).collect()).unwrap_or_default();
+    let logged = resume.and_then(|(id, _)| state.cache.lock().ok().and_then(|c| c.meta().get(id).and_then(|m| m.model.clone())));
+    let model = crate::local::chat_model(model, logged.as_deref());
+    let model = model.as_deref();
+    let lean = lean || model.is_some_and(|m| crate::local::name_of(m).is_some());
     let mut run = if plain { None } else { pack_run(state, "claude", prompt, !lean) };
     if let (Some(run), false, Some(store)) = (run.as_mut(), lean, state.settings_path.parent().map(|d| d.join("packs"))) {
         let chosen = packs::studio::chat_tools(&store, resume.map(|(id, _)| id), tools);
@@ -802,7 +811,7 @@ fn smart_context(app: &AppHandle) -> crate::smart::Ctx {
     if let Ok(rows) = crate::all_sessions(&state) {
         let mut rows: Vec<&crate::stats::SessionRow> = rows.iter().filter(|r| !r.saved).collect();
         rows.sort_by(|a, b| b.last_active.cmp(&a.last_active));
-        for r in rows.into_iter().take(40) {
+        for r in rows.into_iter().filter(|r| r.project != crate::local::NO_PROJECT).take(40) {
             if !recent.iter().any(|(p, _)| p.eq_ignore_ascii_case(&r.project)) {
                 recent.push((r.project.clone(), if r.marks.name.is_empty() { r.title.clone() } else { r.marks.name.clone() }));
             }
@@ -1186,7 +1195,7 @@ pub async fn workspace_projects(app: AppHandle, all: Option<bool>) -> Result<Vec
         let show_all = all == Some(true);
         Ok(known_projects(state)
             .into_iter()
-            .map(|p| Project { group: crate::groups::group_of(&groups, &p.name, Path::new(&p.path)), last: latest.get(&p.name).copied().unwrap_or(0), hidden: crate::hidden::is_hidden(&hidden, &p.name), ..p })
+            .map(|p| Project { group: if p.name == crate::local::NO_PROJECT { "chats".into() } else { crate::groups::group_of(&groups, &p.name, Path::new(&p.path)) }, last: latest.get(&p.name).copied().unwrap_or(0), hidden: crate::hidden::is_hidden(&hidden, &p.name), ..p })
             .filter(|p| show_all || !p.hidden)
             .collect())
     })

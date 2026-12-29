@@ -18,6 +18,7 @@ import { LiveView } from "./views/LiveView";
 import { InsightsView } from "./views/InsightsView";
 import { HistoryView } from "./views/HistoryView";
 import { SetupView } from "./views/SetupView";
+import { LocalView } from "./views/LocalView";
 import { SetupBar } from "./components/onboarding/SetupBar";
 import { PluginsModal } from "./components/PluginsModal";
 import { ModelCatalog, ClaudeCatalog } from "./components/cockpit/ModelSelect";
@@ -36,6 +37,7 @@ import { CockpitView, type CockpitTarget } from "./views/CockpitView";
 import { CodeView } from "./views/CodeView";
 import { CodeChat } from "./components/code/CodeChat";
 import { CODE_EVENT, openCode } from "./features/code";
+import { LOCAL_EVENT } from "./features/localModels";
 import { Palette } from "./components/Palette";
 import { TitleBar } from "./components/ide/TitleBar";
 import { Sidebar } from "./components/ide/Sidebar";
@@ -122,6 +124,12 @@ export default function Dashboard() {
     const show = () => { setOpenSessionId(null); setPage("studio"); };
     window.addEventListener(STUDIO_EVENT, show);
     return () => window.removeEventListener(STUDIO_EVENT, show);
+  }, []);
+
+  useEffect(() => {
+    const show = () => { setOpenSessionId(null); setMenu(false); setPage("local"); };
+    window.addEventListener(LOCAL_EVENT, show);
+    return () => window.removeEventListener(LOCAL_EVENT, show);
   }, []);
 
   const [groupMap, setGroupMap] = useState<Groups>({ labels: {}, moves: {} });
@@ -335,8 +343,9 @@ export default function Dashboard() {
   const detailsTab = (name: string) => ({ id: "session", label: name ? `Details · ${name}` : "Chat details", title: name ? `Details of the chat: ${name}` : "Chat details", icon: null });
   const pinnedTabs = readList(pins);
   const openOrder = readList(tabOrder);
+  const agentOf = (t: ChatTab) => agentTasks.find((a) => a.id === t.task)?.agent ?? data?.sessions.find((s) => s.id === t.session)?.provider ?? t.agent;
   const candidates: TabItem[] = [
-    ...chats.map((t) => ({ id: tabKey(t), label: t.title, title: `${t.project}: ${t.title}`, icon: <><ProjectMark project={t.project} />{t.agent && <span className="tab-agent" role="img" aria-label={providerName(t.agent)}><AgentIcon provider={t.agent} /></span>}</> })),
+    ...chats.map((t) => ({ id: tabKey(t), label: t.title, title: `${t.project}: ${t.title}`, icon: <><ProjectMark project={t.project} />{agentOf(t) && <span className="tab-agent" role="img" aria-label={providerName(agentOf(t)!)}><AgentIcon provider={agentOf(t)!} /></span>}</> })),
     ...(openSessionId ? [detailsTab(details.id === openSessionId ? details.title : "")] : []),
   ];
   const tabIds = arrange(candidates.map((t) => t.id), openOrder, pinnedTabs);
@@ -518,6 +527,8 @@ export default function Dashboard() {
             <SessionPage onTitle={onDetails} id={openSessionId} data={data} onBack={() => setOpenSessionId(null)} />
           ) : page === "setup" ? (
             <SetupView onGuide={() => setWizard(0)} initialTab={setupTab} status={hooks} setStatus={setHooks} recheck={recheck} sources={data?.sources ?? []} />
+          ) : page === "local" ? (
+            <LocalView />
           ) : page === "updates" ? (
             <UpdatesCard initial={update} />
           ) : page === "sessions" ? (

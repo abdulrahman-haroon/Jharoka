@@ -22,6 +22,7 @@ export const PAGES = [
   { id: "github", label: "GitHub", icon: <PrIcon size={16} />, subtitle: "Pull requests and issues, and how many your agents made" },
   { id: "report", label: "Report", icon: <ReportIcon size={16} />, subtitle: "Hours and spend per project, for a client or an expense report" },
   { id: "history", label: "History", icon: <ChartIcon size={16} />, subtitle: "Trends, projects and your working hours" },
+  { id: "local", label: "Local models", icon: <TerminalIcon size={16} />, subtitle: "Download models that run on this computer and use them in chats" },
   { id: "setup", label: "Settings", icon: <SlidersIcon size={16} />, subtitle: "Agents, hooks, alerts and startup" },
   { id: "updates", label: "Updates", icon: <RefreshIcon size={16} />, subtitle: "Your version of Jharoka and new releases" },
 ] as const;
@@ -32,7 +33,7 @@ export const HUBS = [
   { label: "Timeline", pages: ["timeline", "sessions", "recap"] },
   { label: "Usage", pages: ["overview", "insights", "history", "report"] },
   { label: "Studio", pages: ["studio"] },
-  { label: "Settings", pages: ["setup", "updates"] },
+  { label: "Settings", pages: ["setup", "local", "updates"] },
 ] as const;
 export const hubOf = (id: string) => HUBS.find((h) => (h.pages as readonly string[]).includes(id));
 export const TAB_LABELS: Record<string, string> = { timeline: "Turns", setup: "General" };

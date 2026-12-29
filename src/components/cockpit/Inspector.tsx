@@ -343,7 +343,7 @@ export function Inspector({ chats, project, task, row, wide, picked, canSwitchNo
     { id: "changes", label: "Changes", icon: <PrIcon size={14} />, count: changed || undefined },
     { id: "session", label: "Session", icon: <InfoIcon size={14} />, foot: true },
     { id: "plan", label: "Plan", icon: <ListIcon size={14} />, count: task?.todos.length || undefined, foot: true },
-    { id: "plugins", label: "Plugins", icon: <PlugIcon size={14} />, foot: true },
+    ...(task?.agent === "local" || row?.provider === "local" ? [] : [{ id: "plugins" as const, label: "Plugins", icon: <PlugIcon size={14} />, foot: true }]),
     { id: "cost", label: "Cost", icon: <GaugeIcon size={14} />, foot: true },
   ];
   const tabButton = (t: (typeof tabs)[number]) => (

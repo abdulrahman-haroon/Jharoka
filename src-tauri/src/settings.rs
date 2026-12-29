@@ -297,6 +297,7 @@ pub struct Settings {
     pub packs: PackSettings,
     pub remote_control: bool,
     pub undo_snapshots: bool,
+    pub local_models: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

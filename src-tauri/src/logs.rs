@@ -350,7 +350,11 @@ impl FileData {
         self.ingest_checks(line, fallback_session);
         if line.contains("\"type\":\"user\"") {
             if let Some((session, at, text, version)) = crate::transcript::claude_prompt(line) {
-                self.start_turn(session.as_deref().unwrap_or(fallback_session), at, &text, &version);
+                let session = session.as_deref().unwrap_or(fallback_session);
+                if !text.trim().is_empty() {
+                    self.titles.entry(session.to_string()).or_insert_with(|| prompt_title(&text));
+                }
+                self.start_turn(session, at, &text, &version);
             }
         }
         // Cheap skip: most lines are large records with no usage, title or prompt summary.
@@ -850,6 +854,15 @@ pub mod tests {
         assert_eq!(d.requests[0].output, 500);
         assert_eq!(d.requests[0].project, "demo");
         assert_eq!(d.requests[0].session, "s1");
+    }
+
+    #[test]
+    fn a_chat_without_a_written_title_is_named_after_its_first_prompt() {
+        let mut d = FileData::default();
+        for text in ["Hi there", "And again"] {
+            d.ingest(&serde_json::json!({"type":"user","sessionId":"s1","timestamp":"2026-01-01T00:00:00Z","message":{"content":text}}).to_string(), "f");
+        }
+        assert_eq!(d.titles.get("s1").map(String::as_str), Some("Hi there"));
     }
 
     #[test]

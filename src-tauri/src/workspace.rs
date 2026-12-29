@@ -150,6 +150,7 @@ pub struct Task {
     #[serde(skip)]
     interrupting: bool,
     pub allow_all: bool,
+    pub local: bool,
     pub remote: bool,
     pub effort: String,
     pub worktree: Option<crate::isolation::Worktree>,
@@ -322,6 +323,7 @@ impl Task {
             stopped_by_user: false,
             interrupting: false,
             allow_all: false,
+            local: false,
             remote: false,
             effort: String::new(),
             worktree: None,
@@ -600,7 +602,7 @@ impl Task {
         let tools = std::mem::take(&mut self.tools_seen);
         packs::usage::record(&mut self.turns, v, self.cost_usd, self.resumed.is_some(), tools);
         self.advice = packs::usage::advice(&self.turns, self.context_pct);
-        self.cost_usd = v["total_cost_usd"].as_f64().or(self.cost_usd);
+        self.cost_usd = v["total_cost_usd"].as_f64().filter(|_| !self.local).or(self.cost_usd);
         self.pending.clear();
         let silent_command = self.items.last().is_some_and(|i| i.kind == "you" && i.text.trim_start().starts_with('/'));
         if self.interrupting && v["subtype"] == "error_during_execution" {
@@ -773,8 +775,14 @@ impl Tasks {
         if prompt.is_empty() {
             return Err("The task must be between 1 and 20,000 characters.".into());
         }
+        let local = model.is_some_and(|m| crate::local::name_of(m).is_some());
+        if local && images.iter().any(|i| i.media_type == "application/pdf") {
+            return Err("Local models can't read PDF files.".into());
+        }
+        let effort = effort.filter(|_| !local);
         let id = self.next_id()?;
         let mut task = Task::new(id.clone(), project.to_string(), folder)?;
+        task.local = local;
         task.effort = effort.unwrap_or("").to_string();
         task.lean = lean;
         task.resumed = resume.map(|(id, _)| id.to_string());
@@ -1042,6 +1050,9 @@ impl Tasks {
     }
 
     pub fn allow_all(&self, id: &str) -> Result<(), String> {
+        if self.with(id, |e| e.task.local)? {
+            return Err("A chat on a local model always asks first.".into());
+        }
         let (lines, stdin) = self.with(id, |e| (e.task.enable_allow_all(), e.stdin.clone()))?;
         lines.iter().try_for_each(|line| write_line(&stdin, line))
     }
@@ -1050,6 +1061,9 @@ impl Tasks {
         let (line, stdin) = self.with(id, |e| {
             if e.task.agent != "claude" || matches!(e.task.status, Status::Error | Status::Stopped) {
                 return Err("Remote Control works on a running Claude chat.".to_string());
+            }
+            if on && e.task.local {
+                return Err("Remote Control goes through Anthropic, so it is off for local models.".to_string());
             }
             if !on {
                 e.task.remote = false;
@@ -1074,6 +1088,9 @@ impl Tasks {
     }
 
     pub fn set_model(&self, id: &str, model: &str) -> Result<(), String> {
+        if self.with(id, |e| e.task.local)? {
+            return Err("This chat runs on a local model. Start a new chat to use another one.".into());
+        }
         let (line, stdin) = self.with(id, |e| e.task.set_model_line(model).map(|l| (l, e.stdin.clone())))??;
         write_line(&stdin, &line)
     }

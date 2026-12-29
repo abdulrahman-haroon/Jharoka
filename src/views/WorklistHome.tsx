@@ -1,10 +1,11 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { voiceSurface, type AgentTask, type Dashboard, type DayActivity } from "../api";
+import { sessionHistory, voiceSurface, type AgentTask, type Dashboard, type DayActivity, type SessionRow } from "../api";
 import { CheckIcon, ChevronIcon, CloseIcon } from "../components/Icons";
 import { Mark } from "../components/ide/Mark";
 import { providerName } from "../components/Agents";
 import { DayStrip, spanTotal } from "../components/worklist/DayStrip";
 import { ProjectMark } from "../components/ProjectMark";
+import { NO_PROJECT } from "../features/projectOptions";
 import { DecisionPanel } from "../components/worklist/DecisionPanel";
 import { TaskBox } from "../components/worklist/TaskBox";
 import { askOf, isCommand, wants } from "../features/ask";
@@ -14,7 +15,7 @@ import { useResize } from "../features/useResize";
 import { useDayActivity } from "../features/useDayActivity";
 import { useReviewed } from "../features/reviewed";
 import type { VoiceInfo } from "../features/voice";
-import { hourTicks, lastActive, selected, stripStart, workingSince, worklist, type Entry, type Item, type Pick, type Section } from "../features/worklist";
+import { hourTicks, lastActive, past, selected, stripStart, workingSince, worklist, type Entry, type Item, type Pick, type Section } from "../features/worklist";
 import { duration } from "../format";
 import { AgentIcon } from "../components/Agents";
 
@@ -32,9 +33,12 @@ type Props = {
 };
 
 const EARLIER_SHOWN = 8;
+const PAST_STEP = 25;
 const ORDER = ["need", "review", "work", "earlier"] as const;
 const LABEL: Record<Section, string> = { need: "Needs you", review: "Ready to review", work: "Working", earlier: "Earlier today" };
 const TONE: Record<Section, Tone> = { need: "need", review: "done", work: "work", earlier: "idle" };
+
+const dayOf = (at: string, label: string) => label === "Earlier today" || label === "Yesterday" ? clock(Date.parse(at)) : new Date(at).toLocaleDateString(undefined, { day: "numeric", month: "short" });
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
@@ -119,6 +123,15 @@ export function WorklistHome({ data, tasks, projects, voice, onTask, onChat, onP
   const [panel, panelHandle] = useResize("agentpulse.panelWidth", 364, 290, 900, "right");
   const [wide, setWide] = useStored("agentpulse.panelWide", "");
   const loaded = useDayActivity();
+  const [history, setHistory] = useState<SessionRow[]>([]);
+  const [limit, setLimit] = useState(PAST_STEP);
+  const changes = `${tasks.map((t) => t.status).join()}|${data?.sessions.map((s) => s.state).join()}`;
+  useEffect(() => {
+    const load = () => { sessionHistory().then(setHistory).catch(() => {}); };
+    load();
+    const timer = setInterval(load, 60_000);
+    return () => clearInterval(timer);
+  }, [changes]);
   const days = loaded ?? {};
   useEffect(() => { voiceSurface(true).catch(() => {}); return () => { voiceSurface(false).catch(() => {}); }; }, []);
 
@@ -126,6 +139,9 @@ export function WorklistHome({ data, tasks, projects, voice, onTask, onChat, onP
   const lists = worklist({ tasks, sessions: data?.sessions ?? [], approvals: data?.approvals ?? [], unchecked: data?.unchecked ?? [], days }, reviewed, now);
   const shown = { ...lists, earlier: lists.earlier.slice(0, EARLIER_SHOWN) };
   const start = stripStart(days, now);
+  const listed = new Set([...Object.values(lists).flat().map((i) => i.session), ...tasks.map((t) => t.session_id), ...(data?.sessions ?? []).filter((s) => s.background.length > 0).map((s) => s.id)].filter((id): id is string => !!id));
+  const known = new Set([NO_PROJECT, ...projects.map((p) => p.name)]);
+  const older = past(history.filter((r) => known.has(r.project)), listed, limit, now);
   const background = (data?.sessions ?? []).flatMap((s) => s.background.map((c) => ({ s, c })));
   const entries: Entry[] = ORDER.flatMap((section) => shown[section].map((item) => ({ item, section })));
   const current = selected(entries, pick);
@@ -137,7 +153,8 @@ export function WorklistHome({ data, tasks, projects, voice, onTask, onChat, onP
   useEffect(() => {
     if (currentId && currentSection && settled) setPick({ id: currentId, section: currentSection });
   }, [currentId, currentSection, settled]);
-  const visible = ORDER.filter((section) => shown[section].length > 0);
+  const today = older.periods.find((p) => p.label === "Earlier today")?.rows ?? [];
+  const visible = ORDER.filter((section) => shown[section].length > 0 || (section === "earlier" && today.length > 0));
   const position = entries.findIndex((e) => e.item.id === currentId);
   const choose = (e: Entry) => setPick({ id: e.item.id, section: e.section });
 
@@ -158,6 +175,16 @@ export function WorklistHome({ data, tasks, projects, voice, onTask, onChat, onP
       </button>
     );
   };
+
+  const pastRow = (r: SessionRow, period: string) => (
+    <button key={r.id} type="button" className="wl-row" onClick={() => onChat(r.project, r.id)}>
+      <Mark tone="idle" />
+      <span className="wl-what"><b>{r.marks.name || r.title}</b><span>{r.last_prompt}</span></span>
+      <span className="wl-project">{r.project}</span>
+      <span className="wl-agent"><AgentIcon provider={r.provider} size={12} />{providerName(r.provider)}</span>
+      <span className="wl-time">{dayOf(r.last_active, period)}</span>
+    </button>
+  );
 
   return (
     <div className={`wl ${current ? "" : "wl-solo"}`} style={{ "--wl-panel": wide ? "58%" : `${panel}px` } as React.CSSProperties}>
@@ -197,11 +224,20 @@ export function WorklistHome({ data, tasks, projects, voice, onTask, onChat, onP
           )}
           {visible.map((section) => (
             <details key={section} className="wl-section" open>
-              <summary><ChevronIcon size={13} /><h2>{LABEL[section]}</h2><span>{lists[section].length}</span></summary>
-              <div className="wl-list">{shown[section].map((item) => row(item, section))}</div>
+              <summary><ChevronIcon size={13} /><h2>{LABEL[section]}</h2><span>{lists[section].length + (section === "earlier" ? today.length : 0)}</span></summary>
+              <div className="wl-list">{shown[section].map((item) => row(item, section))}{section === "earlier" && today.map((r) => pastRow(r, "Earlier today"))}</div>
               {section === "earlier" && lists.earlier.length > EARLIER_SHOWN && <button type="button" className="sh-link" onClick={onAllSessions}>{lists.earlier.length - EARLIER_SHOWN} more in Sessions</button>}
             </details>
           ))}
+          {older.periods.filter((p) => p.label !== "Earlier today").map((period) => (
+            <details key={period.label} className="wl-section" open>
+              <summary><ChevronIcon size={13} /><h2>{period.label}</h2><span>{period.rows.length}</span></summary>
+              <div className="wl-list">
+                {period.rows.map((r) => pastRow(r, period.label))}
+              </div>
+            </details>
+          ))}
+          {older.left > 0 && <button type="button" className="sh-link wl-older" onClick={() => setLimit(limit + PAST_STEP)}>Show older chats ({older.left})</button>}
         </div>
         {timeline === "on"
           ? <Timeline entries={entries} days={days} start={start} now={now} selected={currentId} onPick={choose} onOpen={openChat} onClose={() => setTimeline("off")} />

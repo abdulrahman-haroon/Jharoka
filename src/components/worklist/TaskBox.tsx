@@ -8,13 +8,15 @@ import { MicButton, type VoiceInfo } from "../../features/voice";
 import { ClipIcon, PlusIcon } from "../Icons";
 import { SearchSelect } from "../SearchSelect";
 import { AgentModel } from "../AgentModel";
-import { useProjectOptions } from "../../features/projectOptions";
+import { NO_PROJECT, useChatOptions } from "../../features/projectOptions";
 import { VoicePics } from "../VoicePics";
 import { VoiceStatus } from "../VoiceStatus";
 import { AgentIcon, providerName } from "../Agents";
 import { useStudioAsk } from "../studio/useStudioAsk";
+import { localChoice, useLocalModels } from "../../features/localModels";
+import { LocalMissing } from "../LocalMissing";
 
-type Agent = AgentTask["agent"];
+type Agent = Exclude<AgentTask["agent"], "local">;
 type Props = { projects: ProjectInfo[]; voice: VoiceInfo; onStarted: (taskId: string) => void; onAdd: () => void };
 
 export function TaskBox({ projects, voice, onStarted, onAdd }: Props) {
@@ -30,9 +32,11 @@ export function TaskBox({ projects, voice, onStarted, onAdd }: Props) {
   const [copilotModel, setCopilotModel] = useStored("agentpulse.copilotModel", "fusion");
   const [codexModel, setCodexModel] = useStored("agentpulse.codexModel", "");
   const [effort, setEffort] = useState("");
-  const known = projects.some((p) => p.name === project);
-  const options = useProjectOptions(projects.map((p) => p.name));
+  const [needModel, setNeedModel] = useState(false);
+  const known = project === NO_PROJECT || projects.some((p) => p.name === project);
+  const options = useChatOptions(projects.map((p) => p.name));
   const studio = useStudioAsk();
+  const local = localChoice(agent, claudeModel, useLocalModels());
   const picked = useRef({ agent, model: "", effort });
   picked.current = { agent, model: agent === "copilot" ? copilotModel : agent === "claude" ? claudeModel : codexModel, effort };
 
@@ -52,7 +56,7 @@ export function TaskBox({ projects, voice, onStarted, onAdd }: Props) {
       const { agent, model, effort } = picked.current;
       return taskStartWithFiles(project, better ?? text.trim(), model || null, agent, effort || null, agent === "claude" ? tools : null, plain);
     };
-    studio.ask({ project, text: text.trim(), go })
+    (project === NO_PROJECT ? go(null, true) : studio.ask({ project, text: text.trim(), go }))
       .then((id) => { setText(""); setPics([]); setFilesOpen(false); onStarted(id); })
       .catch((e) => setError(e ? String(e) : ""))
       .finally(() => setBusy(false));
@@ -63,7 +67,7 @@ export function TaskBox({ projects, voice, onStarted, onAdd }: Props) {
     start();
   };
 
-  const agentPick = <SearchSelect className="wl-select" label="Agent" value={agent} onChange={(v) => { setAgent(v as Agent); setEffort(""); }} options={(["claude", ...others] as Agent[]).map((id) => ({ value: id, label: providerName(id), icon: <AgentIcon provider={id} /> }))} />;
+  const agentPick = <SearchSelect className="wl-select" label="Agent" value={local.value} onChange={(v) => { setNeedModel(v === "local" && local.empty); setAgent(local.pick(v, setClaudeModel) as Agent); setEffort(""); }} options={(["claude", ...others, ...local.ids] as (Agent | "local")[]).map((id) => ({ value: id, label: providerName(id), icon: <AgentIcon provider={id} /> }))} />;
   const modelPick = <AgentModel agent={agent} claude={claudeModel} onClaude={setClaudeModel} copilot={copilotModel} onCopilot={setCopilotModel} codex={codexModel} onCodex={setCodexModel} effort={effort} onEffort={setEffort} />;
 
   return (
@@ -71,11 +75,8 @@ export function TaskBox({ projects, voice, onStarted, onAdd }: Props) {
       <textarea rows={1} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onKeyDown} onPaste={(e) => take(e.clipboardData.files, e)} placeholder="What should an agent work on?" aria-label="Describe a task" spellCheck />
       {studio.card(<><span className="sh-cap">Agent</span>{agentPick}<span className="sh-cap">Model and effort</span>{modelPick}</>, agent, () => setClaudeModel("sonnet"))}
       <div className="wl-ask-row">
-        {projects.length === 0 ? (
-          <button type="button" className="sh-btn" onClick={onAdd}><PlusIcon size={13} />Add a project</button>
-        ) : (
-          <SearchSelect className="wl-select" label="Project" value={known ? project : ""} onChange={setProject} options={options} />
-        )}
+        <SearchSelect className="wl-select" label="Project" value={known ? project : ""} onChange={setProject} options={options} />
+        {projects.length === 0 && <button type="button" className="sh-btn" onClick={onAdd}><PlusIcon size={13} />Add a project</button>}
         {agentPick}
         {modelPick}
         <span className="sh-grow" />
@@ -83,6 +84,7 @@ export function TaskBox({ projects, voice, onStarted, onAdd }: Props) {
         <MicButton voice={voice} onError={setError} size={16} />
         <button type="submit" className="sh-btn sh-pri" disabled={!ready}>{busy ? "Starting…" : "Start"}</button>
       </div>
+      {needModel && local.empty && <LocalMissing />}
       {(filesOpen || pics.length > 0) && <VoicePics pics={pics} onPics={setPics} onError={setError} />}
       {voice.view && voice.view.phase !== "idle" && <VoiceStatus voice={voice} onError={setError} />}
       {error && <p className="sh-error" role="alert">{error}<button type="button" className="sh-link" onClick={() => setError("")}>Dismiss</button></p>}

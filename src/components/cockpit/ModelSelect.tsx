@@ -2,8 +2,9 @@ import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { EFFORTS, catalog, choiceFor, effortName, modelName, older } from "../../features/models";
 import { CheckIcon, ChevronIcon } from "../Icons";
 import { AgentIcon } from "../Agents";
-import type { ClaudeModelInfo } from "../../api";
+import { getSettings, localWarm, type ClaudeModelInfo } from "../../api";
 import { usePopSide } from "../../features/popSide";
+import { LocalMissing } from "../LocalMissing";
 
 export const ModelCatalog = createContext<string[]>([]);
 /** Claude Code's own model list (what its picker shows), once the app has read it. */
@@ -16,6 +17,7 @@ type Props = {
   picked: string;
   disabled?: boolean;
   allowDefault?: boolean;
+  local?: boolean;
   up?: boolean;
   label?: string;
   effort?: string;
@@ -45,7 +47,7 @@ export function useClaudeModelName() {
   };
 }
 
-export function ModelSelect({ model, picked, disabled, allowDefault, up = true, label = "Model and effort", effort = "", pickedEffort = "", effortNote, onPick, onEffort }: Props) {
+export function ModelSelect({ model, picked, disabled, allowDefault, local, up = true, label = "Model and effort", effort = "", pickedEffort = "", effortNote, onPick, onEffort }: Props) {
   const { entries, earlier } = useClaudeModels();
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
@@ -58,16 +60,29 @@ export function ModelSelect({ model, picked, disabled, allowDefault, up = true, 
     return () => { document.removeEventListener("mousedown", away); document.removeEventListener("keydown", esc); };
   }, [open]);
 
+  const [locals, setLocals] = useState<string[]>([]);
+  useEffect(() => {
+    if (open && local) getSettings().then((s) => setLocals(s.local_models ?? []), () => {});
+  }, [open, local]);
+  const onLocal = picked.startsWith("local:") ? picked.slice(6) : "";
+  const [tab, setTab] = useState<"claude" | "local">("claude");
+  const tabbed = !!local;
+  const shown = tabbed ? tab : "claude";
+
   const want = picked || model;
   // A saved "opus" or a session's own id counts as the entry it stands for.
-  const current = entries.some((e) => e.id === want) || earlier.some((e) => e.id === want) ? want : want ? entries.find((e) => e.id === choiceFor(want) || e.label.toLowerCase() === choiceFor(want))?.id ?? "" : "";
+  const current = onLocal ? picked : entries.some((e) => e.id === want) || earlier.some((e) => e.id === want) ? want : want ? entries.find((e) => e.id === choiceFor(want) || e.label.toLowerCase() === choiceFor(want))?.id ?? "" : "";
   const { up: openUp, ...fit } = usePopSide(open, box, up);
   const entry = entries.find((e) => e.id === current);
-  const name = entry ? `${entry.label} ${entry.version}` : model ? modelName(model) : "Default model";
+  const name = onLocal ? `${onLocal.split("/").pop()} (local)` : entry ? `${entry.label} ${entry.version}` : model ? modelName(model) : "Default model";
   const shownEffort = pickedEffort || effort;
   const [showOld, setShowOld] = useState(false);
   const oldOpen = showOld || earlier.some((e) => e.id === current);
-  const choose = (id: string) => { onPick(id); setOpen(false); };
+  const choose = (id: string) => {
+    onPick(id);
+    setOpen(false);
+    if (id.startsWith("local:")) localWarm(id.slice(6)).catch(() => {});
+  };
   const card = (id: string, title: string, version: string, hint: string, wide = false) => (
     <button key={id || "default"} type="button" role="radio" aria-checked={current === id} className={`mp-card ${wide ? "mp-card-wide" : ""} ${current === id ? "mp-card-on" : ""}`} onClick={() => choose(id)}>
       <span className="mp-card-top"><b>{title}</b>{version && <i>{version}</i>}{current === id && <CheckIcon size={13} />}</span>
@@ -76,15 +91,24 @@ export function ModelSelect({ model, picked, disabled, allowDefault, up = true, 
   );
   return (
     <div className="mp" ref={box}>
-      <button type="button" className="mp-btn" disabled={disabled} aria-haspopup="dialog" aria-expanded={open} aria-label={label} onClick={() => setOpen((o) => !o)}>
+      <button type="button" className="mp-btn" disabled={disabled} aria-haspopup="dialog" aria-expanded={open} aria-label={label} onClick={() => { setTab(onLocal ? "local" : "claude"); setOpen((o) => !o); }}>
         <span className="mp-name">{name}</span>
-        {shownEffort && <span className="mp-eff">{effortName(shownEffort)}</span>}
+        {shownEffort && !onLocal && <span className="mp-eff">{effortName(shownEffort)}</span>}
         <ChevronIcon size={11} />
       </button>
       {open && (
         <div className={`mp-pop ${openUp ? "mp-up" : "mp-down"}`} style={fit} role="dialog" aria-label={label}>
-          <p className="mp-head"><AgentIcon provider="claude" size={14} />Claude model</p>
+          {tabbed ? (
+            <div className="mp-seg mp-tabs" role="tablist" aria-label="Where the model runs">
+              {([["claude", "Claude"], ["local", "On this computer"]] as const).map(([id, name]) => <button key={id} type="button" role="tab" aria-selected={shown === id} className={`mp-seg-btn ${shown === id ? "mp-seg-on" : ""}`} onClick={() => setTab(id)}>{name}</button>)}
+            </div>
+          ) : <p className="mp-head"><AgentIcon provider="claude" size={14} />Claude model</p>}
           <div className="mp-scroll">
+            {shown === "local" && !locals.length ? <LocalMissing /> : shown === "local" ? (
+              <div className="mp-grid" role="radiogroup" aria-label="Local models">
+                {locals.map((n) => { const [title, tag = ""] = n.split("/").pop()!.split(":"); return card(`local:${n}`, title, tag, "Runs on your computer. Nothing goes to Anthropic.", true); })}
+              </div>
+            ) : (<>
             <div className="mp-grid" role="radiogroup" aria-label="Model">
               {allowDefault && card("", "Default", "", "Whatever Claude Code uses for you.", true)}
               {entries.map((e) => card(e.id, e.label, e.version, e.hint))}
@@ -99,8 +123,9 @@ export function ModelSelect({ model, picked, disabled, allowDefault, up = true, 
                 </div>}
               </>
             )}
+            </>)}
           </div>
-          {onEffort && <EffortBar shown={shownEffort} note={effortNote} onEffort={onEffort} />}
+          {onEffort && shown === "claude" && !onLocal && <EffortBar shown={shownEffort} note={effortNote} onEffort={onEffort} />}
         </div>
       )}
     </div>

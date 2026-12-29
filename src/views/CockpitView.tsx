@@ -27,7 +27,9 @@ import { busyText, isBusy, sameProject, taskActivity, taskTitle, taskTone, type 
 import type { VoiceInfo } from "../features/voice";
 import { duration, since } from "../format";
 import { SearchSelect } from "../components/SearchSelect";
-import { useProjectOptions } from "../features/projectOptions";
+import { NO_PROJECT, useChatOptions } from "../features/projectOptions";
+import { localChoice, useLocalModels } from "../features/localModels";
+import { LocalMissing } from "../components/LocalMissing";
 
 export type CockpitTarget = { project: string; task: string | null; session: string | null; fresh?: boolean; seq: number };
 type Selection = { kind: "task"; id: string } | { kind: "session"; id: string } | { kind: "new" };
@@ -185,7 +187,9 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
     projectBranch(project).then(setBranch).catch(() => {});
   }, [project]);
 
-  const projectOptions = useProjectOptions(projects.map((p) => p.name));
+  const projectOptions = useChatOptions(projects.map((p) => p.name));
+  const local = localChoice(newAgent, newModel, useLocalModels());
+  const [needModel, setNeedModel] = useState(false);
   const [find, setFind] = useState("");
   useEffect(() => setFind(""), [project]);
   const needle = find.trim().toLowerCase();
@@ -279,7 +283,8 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
   const studio = useStudioAsk();
   const startTask = (name: string, text: string, resume: string | null, images: Parameters<typeof taskStart>[3], tools: string[] | null = null, plain = false) => {
     const fresh = sel.kind === "new";
-    const agent: TaskAgent = resume ? row?.provider ?? task?.agent ?? "claude" : fresh ? newAgent : "claude";
+    const previous = row?.provider ?? task?.agent ?? "claude";
+    const agent: TaskAgent = resume ? (previous === "local" ? "claude" : previous) : fresh ? newAgent : "claude";
     const chosen = fresh ? (agent === "copilot" ? copilotModel.trim() : agent === "codex" ? codexModel : newModel) : modelPick;
     const effort = fresh ? newEffort : effortPick;
     return taskStart(name, text, resume, images, chosen || null, effort || null, fresh && newIsolate && !resume, fresh && newLean && !resume && agent === "claude", agent, tools, plain).then((id) => {
@@ -298,12 +303,11 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
   latest.current = startTask;
   const runFields = (
     <>
-      {(copilotReady || codexReady) && (
-        <label className="ck-new-field">
-          <span className="sh-cap">Agent</span>
-          <SearchSelect className="sh-input" label="Agent" value={newAgent} onChange={(v) => { setNewAgent(v as TaskAgent); setNewEffort(""); }} options={[{ value: "claude", label: "Claude Code", icon: <AgentIcon provider="claude" /> }, ...(codexReady ? [{ value: "codex", label: "Codex (preview)", icon: <AgentIcon provider="codex" /> }] : []), ...(copilotReady ? [{ value: "copilot", label: "GitHub Copilot (preview)", icon: <AgentIcon provider="copilot" /> }] : [])]} />
-        </label>
-      )}
+      <label className="ck-new-field">
+        <span className="sh-cap">Agent</span>
+        <SearchSelect className="sh-input" label="Agent" value={local.value} onChange={(v) => { setNeedModel(v === "local" && local.empty); setNewAgent(local.pick(v, setNewModel) as TaskAgent); setNewEffort(""); }} options={[{ value: "claude", label: "Claude Code", icon: <AgentIcon provider="claude" /> }, ...(codexReady ? [{ value: "codex", label: "Codex (preview)", icon: <AgentIcon provider="codex" /> }] : []), ...(copilotReady ? [{ value: "copilot", label: "GitHub Copilot (preview)", icon: <AgentIcon provider="copilot" /> }] : []), ...local.ids.map((id) => ({ value: id, label: "Local model", icon: <AgentIcon provider="local" /> }))]} />
+      </label>
+      {needModel && local.empty && <LocalMissing />}
       {newAgent === "copilot" && <div className="ck-new-field">
         <span className="sh-cap">Copilot model</span>
         <CopilotModelSelect value={copilotModel} seen={copilotSeen} effort={newEffort} onEffort={setNewEffort} onPick={(m) => { setCopilotModel(m); localStorage.setItem("agentpulse.copilotModel", m); }} />
@@ -314,16 +318,16 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
       </div>}
       {newAgent === "claude" && <div className="ck-new-field">
         <span className="sh-cap">Model and effort</span>
-        <ModelSelect model="" picked={newModel} allowDefault effort={newEffort} pickedEffort={newEffort} onPick={setNewModel} onEffort={setNewEffort} />
+        <ModelSelect model="" picked={newModel} allowDefault local effort={newEffort} pickedEffort={newEffort} onPick={setNewModel} onEffort={setNewEffort} />
       </div>}
     </>
   );
   const startNew = (text: string, images: Parameters<typeof taskStart>[3]) =>
-    studio.ask({ project: newProject, text, go: (tools, plain, better) => latest.current(newProject, better ?? text, null, images, newLean && newAgent === "claude" ? null : tools, plain) });
+    newProject === NO_PROJECT ? latest.current(newProject, text, null, images, null, true) : studio.ask({ project: newProject, text, go: (tools, plain, better) => latest.current(newProject, better ?? text, null, images, newLean && newAgent === "claude" ? null : tools, plain) });
   const followUp = (chat: AgentTask, text: string, images: Parameters<typeof taskStart>[3]) => {
     const send = (words = text) => taskSend(chat.id, words, images).then(onChange);
     const session = chat.session_id;
-    if (!session) return send();
+    if (!session || chat.agent === "local") return send();
     return studio.ask({
       project: chat.project, text, session, loaded: chat.workflow?.tools ?? [], context: chat.context_tokens,
       go: (tools, _plain, better) => (tools && chat.agent === "claude" ? taskDismiss(chat.id).then(() => latest.current(chat.project, better ?? text, session, images, tools)) : send(better).then(() => chat.id)),
@@ -341,7 +345,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
   };
   const run = (work: Promise<unknown>) => { setError(""); work.then(onChange).catch((e) => setError(String(e))); };
   const live = task && (task.status === "working" || task.status === "waiting");
-  const resumable = row && !row.saved && (row.provider === "claude" || (row.provider === "codex" && codexReady) || (row.provider === "copilot" && copilotReady && row.entrypoint !== "visual-studio"));
+  const resumable = row && !row.saved && (row.provider === "claude" || row.provider === "local" || (row.provider === "codex" && codexReady) || (row.provider === "copilot" && copilotReady && row.entrypoint !== "visual-studio"));
 
   const chats = (
     <div className="ck-list" aria-label="Conversations">
@@ -437,8 +441,8 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
           <div className="ck-feed ck-new">
             <div className="ck-new-inner">
               <div className="ck-new-mark" aria-hidden="true"><Logo size={56} bare /></div>
-              <h2 className="ck-new-title"><AgentIcon provider={newAgent} size={17} /> What should {providerName(newAgent)} do?</h2>
-              <p className="sh-t2">{newAgent === "codex" ? "Codex works in the project's own folder, read-only. It asks here before it writes, uses the network or runs anything that needs more." : `${providerName(newAgent)} works in the project's own folder. Edits inside it happen on their own; commands and anything outside wait for your OK here.`}</p>
+              <h2 className="ck-new-title"><AgentIcon provider={local.name ? "local" : newAgent} size={17} /> What should {local.name ?? providerName(newAgent)} do?</h2>
+              <p className="sh-t2">{local.name ? (newProject === NO_PROJECT ? "A chat on this computer. It can't read your files or run commands." : "Runs on this computer and works in the project's folder. Commands wait for your OK here.") : newAgent === "codex" ? "Codex works in the project's own folder, read-only. It asks here before it writes, uses the network or runs anything that needs more." : `${providerName(newAgent)} works in the project's own folder. Edits inside it happen on their own; commands and anything outside wait for your OK here.`}</p>
               <div className="ck-new-row">
                 <label className="ck-new-field">
                   <span className="sh-cap">Project</span>
@@ -496,17 +500,18 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
         <div className="ck-compose-wrap">
           {studio.card(sel.kind === "new" ? runFields : <p className="sh-s sh-t2">This chat keeps {task?.model ? modelName(task.model) : "its model"}. Change it under the message box.</p>, sel.kind === "new" ? newAgent : task?.agent ?? "claude", sel.kind === "new" ? () => setNewModel("sonnet") : undefined)}
           {sel.kind === "new" && (
-            <Composer key={`new-${project}`} imageKey={`new:${project}`} label="The task" placeholder={newProject ? `Ask ${providerName(newAgent)} in ${newProject} to …` : "Add a project first"} canSend={!!newProject} working={false} commands={commands} voice={voice} sendLabel="Start" autoFocus onError={setError}
+            <Composer key={`new-${project}`} imageKey={`new:${project}`} label="The task" placeholder={newProject ? `Ask ${local.name ?? providerName(newAgent)} in ${newProject} to …` : "Add a project first"} canSend={!!newProject} working={false} commands={commands} voice={voice} sendLabel="Start" autoFocus onError={setError}
               onSend={startNew} />
           )}
           {task && task.agent !== "claude" && task.context_pct != null && <ContextWarning used={task.context_tokens} pct={task.context_pct} busy={!(task.status === "idle" || ((task.status === "error" || task.status === "stopped") && !!task.session_id))} onCompact={() => (task.status === "idle" ? run(taskSend(task.id, "/compact", []).then(onChange)) : run(startTask(task.project, "/compact", task.session_id, [])))} />}
           {task && task.agent === "copilot" && task.status === "idle" && !!task.session_id && <div className="ck-strip sh-s" aria-label="Session"><span className="ck-strip-item" title="Copilot fixes the model when a chat starts, so a new choice restarts this chat on the same conversation when you send your next message"><CopilotModelSelect was={copilotRowModel ?? ""} value={modelPick} seen={copilotSeen} effort={effortPick} onEffort={setEffortPick} onPick={setModelPick} /><span className="sh-t3">{modelPick ? "restarts the chat on your next message" : copilotRowModel ?? "Copilot's default"}</span></span><PermissionSelect key={task.id} task={task} onDone={onChange} onError={setError} /></div>}
           {task && task.agent === "codex" && task.status === "idle" && !!task.session_id && <div className="ck-strip sh-s" aria-label="Session"><span className="ck-strip-item" title="A new choice restarts this chat on the same conversation when you send your next message"><CopilotModelSelect agent="codex" was={task.model || ""} value={modelPick} seen={[]} effort={effortPick} onEffort={setEffortPick} onPick={setModelPick} /><span className="sh-t3">{modelPick || effortPick ? "restarts the chat on your next message" : task.model}</span></span><PermissionSelect key={task.id} task={task} onDone={onChange} onError={setError} /></div>}
           {task && briefFor === task.id && task.session_id && <div className="ck-brief"><button type="button" className="sh-link sh-s" onClick={() => setBriefFor("")}>Close</button><HandoffPanel id={task.session_id} onStart={task.agent === "claude" ? (brief) => run(startFresh(task.project, brief)) : undefined} /></div>}
+          {(task?.agent === "local" || (row && resumable && row.provider === "local" && !runningElsewhere)) && <div className="ck-strip sh-s" aria-label="Session"><span className="ck-strip-item"><AgentIcon provider="local" size={13} />{task ? task.model || "Local model" : row?.model}</span><span className="ck-strip-item sh-t3">Runs on this computer{task?.project === NO_PROJECT || (!task && row?.project === NO_PROJECT) ? " · chat only, no files or commands" : " · always asks before commands"}</span></div>}
           {task && task.agent === "claude" && <SessionStrip permission={<PermissionSelect key={task.id} task={task} onDone={onChange} onError={setError} />} onHandoff={task.session_id ? () => setBriefFor(briefFor === task.id ? "" : task.id) : undefined} model={task.model} picked={liveTask ? "" : modelPick} context={task.context_pct} contextTokens={task.context_tokens} cacheUntil={task.cache_until} mode={task.details.permission_mode} applies={liveTask ? "now" : "next"} effort={task.effort} pickedEffort={liveTask ? "" : effortPick} effortLocked={liveTask} onPick={pickModel} onEffort={setEffortPick} onPlugins={() => setPluginsOpen(true)} />}
           {row && resumable && row.provider === "copilot" && !runningElsewhere && <div className="ck-strip sh-s" aria-label="Session"><span className="ck-strip-item" title="Used when you continue this conversation"><CopilotModelSelect was={row.model && row.model !== "copilot" ? row.model : ""} value={modelPick} seen={copilotSeen} effort={effortPick} onEffort={setEffortPick} onPick={setModelPick} /><span className="sh-t3">{modelPick ? "when you continue" : row.model && row.model !== "copilot" ? row.model : "Copilot's default"}</span></span><span className="ck-strip-item" title="Copilot decides what to ask about">Asks before commands</span></div>}
           {row && resumable && row.provider === "codex" && !runningElsewhere && <div className="ck-strip sh-s" aria-label="Session"><span className="ck-strip-item" title="Used when you continue this conversation"><CopilotModelSelect agent="codex" was={row.model ?? ""} value={modelPick} seen={[]} effort={effortPick} onEffort={setEffortPick} onPick={setModelPick} /><span className="sh-t3">{modelPick ? "when you continue" : row.model ?? "Codex's default"}</span></span></div>}
-          {row && resumable && row.provider === "claude" && !runningElsewhere && <SessionStrip permission={<PermissionSelect onDone={onChange} onError={setError} />} model={row.model} picked={modelPick} context={null} contextTokens={null} mode="default" applies="next" pickedEffort={effortPick} onPick={pickModel} onEffort={setEffortPick} onPlugins={() => setPluginsOpen(true)} />}
+          {row && resumable && row.provider === "claude" && !runningElsewhere && <SessionStrip permission={<PermissionSelect onDone={onChange} onError={setError} />} model={row.model} picked={modelPick} context={null} contextTokens={null} mode="default" applies="next" local pickedEffort={effortPick} onPick={pickModel} onEffort={setEffortPick} onPlugins={() => setPluginsOpen(true)} />}
           {task && (
             <Composer key={task.id} imageKey={task.id} label="Your next message" voice={voice} commands={commands} onError={setError}
               placeholder={task.status === "idle" ? "Reply, or give the next step" : task.status === "waiting" ? `${providerName(task.agent)} is waiting for your answer above` : live ? `${providerName(task.agent)} is working. ${task.agent === "claude" ? "Type your next message. Ctrl+Enter queues it." : "Ctrl+Enter queues a message for later."}` : task.session_id ? "Continue this conversation" : "This task can't be continued"}

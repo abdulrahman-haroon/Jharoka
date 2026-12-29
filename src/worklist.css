@@ -46,7 +46,7 @@
 .wl-bar-work { background: var(--wl-work); }
 .wl-bar-wait { background: var(--wl-wait); }
 
-.wl-row { display: grid; grid-template-columns: 16px minmax(0, 1fr) minmax(0, 140px) 64px 64px; align-items: center; gap: 12px; width: 100%; height: 30px; padding: 0 18px 0 32px; border: 0; background: transparent; color: var(--sh-t1); text-align: left; cursor: pointer; }
+.wl-row { display: grid; grid-template-columns: 16px minmax(0, 1fr) minmax(0, 140px) 96px 64px; align-items: center; gap: 12px; width: 100%; height: 30px; padding: 0 18px 0 32px; border: 0; background: transparent; color: var(--sh-t1); text-align: left; cursor: pointer; }
 .wl-row:hover { background: var(--sh-hover); }
 .wl-row[aria-pressed="true"] { background: var(--sh-raise); }
 .wl-what { display: flex; gap: 10px; min-width: 0; white-space: nowrap; }
@@ -130,3 +130,4 @@
 .wl-thread .ck-feed { overflow-x: hidden; }
 .wl-thread .ck-feed-inner > * { min-width: 0; max-width: 100%; }
 .wl-thread img { max-width: 100%; height: auto; }
+.wl-older { display: block; margin: 8px 0 16px 36px; }

@@ -257,7 +257,7 @@ export function TaskThread({ t, onChange, onError }: { t: AgentTask; onChange: (
               <Steps steps={b.steps} />
             </div>
           )))}
-      {t.status === "working" && t.pending.length === 0 && <div className="ck-typing sh-s sh-t3" role="status"><span className="ck-pulse" aria-hidden="true" />{providerName(t.agent)} is working</div>}
+      {t.status === "working" && t.pending.length === 0 && <div className="ck-typing sh-s sh-t3" role="status"><span className="ck-pulse" aria-hidden="true" />{providerName(t.agent)} is working{t.agent === "local" && !t.items.some((i) => i.kind === "agent") ? ". The first reply waits for the model to load into memory, which can take a minute." : ""}</div>}
       {t.pending.map((r) => (r.kind === "question"
         ? <QuestionCard key={r.request_id} taskId={t.id} r={r} onDone={onChange} onError={onError} />
         : <Approval key={r.request_id} taskId={t.id} agent={t.agent} allowAll={t.allow_all} r={r} onDone={onChange} onError={onError} />))}

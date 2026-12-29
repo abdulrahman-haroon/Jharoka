@@ -22,6 +22,7 @@ mod intent;
 mod isolation;
 mod library;
 mod links;
+mod local;
 mod limits;
 mod logs;
 mod groups;
@@ -181,6 +182,7 @@ fn get_settings(state: TauriState<'_, AppState>) -> Result<settings::Settings, S
 
 #[tauri::command]
 fn save_settings(app: AppHandle, state: TauriState<'_, AppState>, settings: settings::Settings) -> Result<settings::Settings, String> {
+    let settings = settings::Settings { local_models: state.settings.lock().map_err(|e| e.to_string())?.local_models.clone(), ..settings };
     settings::save(&state.settings_path, &settings)?;
     *state.settings.lock().map_err(|e| e.to_string())? = settings.clone();
     apply_voice_hotkey(&app)?;
@@ -472,6 +474,9 @@ fn push_details(app: &AppHandle, session: &str, with_reply: bool) -> push::Detai
     let meta = cache.meta();
     let m = meta.get(session);
     let costs: Vec<f64> = cache.requests().filter(|r| r.session == session).filter_map(|r| r.cost).collect();
+    if local::chat_model(None, m.and_then(|m| m.model.as_deref())).is_some() {
+        return push::Details { agent: "Local model".into(), ..push::Details::default() };
+    }
     push::Details {
         agent: m.map_or(Provider::Claude, |m| m.provider).label().to_string(),
         session_title: cache.titles().get(session).map(|t| t.to_string()).unwrap_or_default(),
@@ -1063,9 +1068,87 @@ async fn send_reply(app: AppHandle, id: String, message: String, mode: String) -
         if running {
             return Err("This session is busy. Wait until it's done.".into());
         }
+        if local::chat_model(None, m.model.as_deref()).is_some() {
+            return Err("This chat ran on a local model. Continue it from the Workspace.".into());
+        }
         actions::start_reply(&s.replies, &id, &m.cwd, m.model.as_deref(), &message, &mode)
     })
     .await
+}
+
+#[derive(serde::Serialize)]
+struct LocalView {
+    #[serde(flatten)]
+    status: local::Status,
+    shown: Vec<String>,
+}
+
+fn show_local(state: &AppState, name: &str, on: bool) -> Result<(), String> {
+    let mut settings = state.settings.lock().map_err(|e| e.to_string())?;
+    let mut next = settings.clone();
+    next.local_models.retain(|n| n != name);
+    if on {
+        next.local_models.push(name.to_string());
+    }
+    settings::save(&state.settings_path, &next)?;
+    *settings = next;
+    Ok(())
+}
+
+#[tauri::command]
+async fn local_status(state: TauriState<'_, AppState>) -> Result<LocalView, String> {
+    let shown = state.settings.lock().map_err(|e| e.to_string())?.local_models.clone();
+    Ok(LocalView { status: local::status().await, shown })
+}
+
+#[tauri::command]
+async fn local_search(query: String) -> Result<Vec<local::Found>, String> {
+    local::search(&query).await
+}
+
+#[tauri::command]
+fn local_pull(app: AppHandle, name: String) -> Result<(), String> {
+    local::begin_pull(&name)?;
+    tauri::async_runtime::spawn(async move {
+        if local::run_pull(name.clone()).await {
+            let _ = show_local(&app.state::<AppState>(), &name, true);
+        }
+    });
+    Ok(())
+}
+
+#[tauri::command]
+fn local_cancel(pause: bool) {
+    local::stop_pull(pause);
+}
+
+#[tauri::command]
+async fn local_show(app: AppHandle, name: String, on: bool) -> Result<(), String> {
+    if on {
+        local::prepare(&name).await?;
+    }
+    show_local(&app.state::<AppState>(), &name, on)
+}
+
+#[tauri::command]
+async fn local_load(name: String, on: bool) -> Result<(), String> {
+    local::load(&name, on).await
+}
+
+#[tauri::command]
+async fn local_warm(name: String) -> Result<(), String> {
+    local::warm(&name).await
+}
+
+#[tauri::command]
+async fn local_remove(app: AppHandle, name: String) -> Result<(), String> {
+    local::remove(&name).await?;
+    show_local(&app.state::<AppState>(), &name, false)
+}
+
+#[tauri::command]
+async fn local_open(app: AppHandle, library: bool) -> Result<(), String> {
+    blocking(app, move |_| actions::open_ollama(library)).await
 }
 
 #[tauri::command]
@@ -3275,6 +3358,15 @@ pub fn run() {
             dismiss_reply,
             task_start,
             task_start_with_files,
+            local_status,
+            local_search,
+            local_pull,
+            local_cancel,
+            local_show,
+            local_load,
+            local_warm,
+            local_remove,
+            local_open,
             studio_view,
             studio_save,
             studio_get,

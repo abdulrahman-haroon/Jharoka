@@ -28,6 +28,7 @@ type Props = {
   cacheUntil?: number;
   mode: string;
   applies: "now" | "next";
+  local?: boolean;
   effort?: string;
   pickedEffort?: string;
   effortLocked?: boolean;
@@ -38,11 +39,11 @@ type Props = {
   permission?: ReactNode;
 };
 
-export function SessionStrip({ model, picked, context, contextTokens, cacheUntil, mode, applies, effort, pickedEffort, effortLocked, onPick, onEffort, onPlugins, onHandoff, permission }: Props) {
+export function SessionStrip({ model, picked, context, contextTokens, cacheUntil, mode, applies, local, effort, pickedEffort, effortLocked, onPick, onEffort, onPlugins, onHandoff, permission }: Props) {
   return (
     <div className="ck-strip sh-s" aria-label="Session">
       <span className="ck-strip-item" title={applies === "now" ? "Applies from your next message" : "Used when you continue this conversation"}>
-        <ModelSelect model={model} picked={picked} effort={effort} pickedEffort={pickedEffort} onPick={onPick} onEffort={effortLocked ? undefined : onEffort} effortNote={effortLocked ? "Effort is set when a chat starts or is continued." : undefined} />
+        <ModelSelect model={model} picked={picked} local={local} effort={effort} pickedEffort={pickedEffort} onPick={onPick} onEffort={effortLocked ? undefined : onEffort} effortNote={effortLocked ? "Effort is set when a chat starts or is continued." : undefined} />
         {picked || pickedEffort ? <span className="sh-t3">{applies === "now" ? "model: next message" : "when you continue"}</span> : null}
       </span>
       {context != null && (

@@ -17,7 +17,7 @@ type Props = {
 };
 
 export function AgentModel({ agent, claude, onClaude, copilot, onCopilot, codex, onCodex, effort, onEffort, seen = [], up = false }: Props) {
-  if (agent === "claude") return <ModelSelect model="" picked={claude} allowDefault up={up} effort={effort} pickedEffort={effort} onPick={onClaude} onEffort={onEffort} />;
+  if (agent === "claude") return <ModelSelect model="" picked={claude} allowDefault local up={up} effort={effort} pickedEffort={effort} onPick={onClaude} onEffort={onEffort} />;
   if (agent === "copilot") return <CopilotModelSelect value={copilot} seen={seen} up={up} effort={effort} onEffort={onEffort} onPick={onCopilot} />;
   return <CopilotModelSelect agent="codex" value={codex} seen={[]} up={up} effort={effort} onEffort={onEffort} onPick={onCodex} />;
 }

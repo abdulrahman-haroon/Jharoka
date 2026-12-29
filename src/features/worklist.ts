@@ -1,4 +1,4 @@
-import type { AgentTask, Approval, DayActivity, Provider, Session, Span } from "../api";
+import type { AgentTask, Approval, DayActivity, Provider, Session, SessionRow, Span } from "../api";
 import { moonsOf, reviewQueue } from "./workspace.ts";
 
 export type Source = { kind: "task"; task: AgentTask } | { kind: "session"; session: Session } | { kind: "approval"; approval: Approval };
@@ -132,4 +132,22 @@ export function hourTicks(start: number, now: number): Tick[] {
   const out: Tick[] = [];
   for (let at = start; at < now; at += step) out.push({ at, left: ((at - start) / (now - start)) * 100 });
   return out;
+}
+
+const PERIODS: [string, number][] = [["Earlier today", 0], ["Yesterday", 1], ["Last 7 days", 6], ["Last 30 days", 29], ["Older", Infinity]];
+
+export type Period = { label: string; rows: SessionRow[] };
+
+export function past(rows: SessionRow[], skip: ReadonlySet<string>, limit: number, now = Date.now()): { periods: Period[]; left: number } {
+  const midnight = (at: number) => new Date(at).setHours(0, 0, 0, 0);
+  const all = rows.filter((r) => !r.saved && !r.marks.archived && !skip.has(r.id)).sort((a, b) => Date.parse(b.last_active) - Date.parse(a.last_active));
+  const periods: Period[] = [];
+  for (const row of all.slice(0, limit)) {
+    const days = Math.round((midnight(now) - midnight(Date.parse(row.last_active))) / (24 * HOUR_MS));
+    const label = PERIODS.find(([, max]) => days <= max)![0];
+    const open = periods[periods.length - 1];
+    if (open?.label === label) open.rows.push(row);
+    else periods.push({ label, rows: [row] });
+  }
+  return { periods, left: Math.max(0, all.length - limit) };
 }

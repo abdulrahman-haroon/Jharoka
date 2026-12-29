@@ -65,7 +65,14 @@ export function ProjectTree({ projects, groups, tasks, sessions, active, onProje
     setToggled((t) => (kept.toggled = { ...t, [`p:${activeProject.name}`]: true, [`g:${activeGroup}`]: true }));
   }, [activeChat, activeProject?.name, activeGroup]);
 
-  const collapseAll = () => setToggled((t) => (kept.toggled = { ...t, ...Object.fromEntries(projects.map((p) => [`p:${p.name}`, false])) }));
+
+  const openProject = (p: ProjectInfo) => isOpen(`p:${p.name}`, chatsOf(p.name, tasks, sessions, past ?? [], active).some((c) => c.tone !== "idle"));
+  const allClosed = !projects.some(openProject) && !shown.some((g) => isOpen(`g:${g.key}`, true) && shown.length > 1);
+  const toggleAll = () => setToggled((t) => (kept.toggled = {
+    ...t,
+    ...Object.fromEntries(projects.map((p) => [`p:${p.name}`, false])),
+    ...Object.fromEntries(shown.map((g) => [`g:${g.key}`, allClosed])),
+  }));
 
   const projectRow = (p: ProjectInfo) => {
     const chats = chatsOf(p.name, tasks, sessions, past ?? [], active);
@@ -108,7 +115,7 @@ export function ProjectTree({ projects, groups, tasks, sessions, active, onProje
     <section className="ide-projects" aria-label="Projects">
       <div className="ide-head">
         <span>Projects</span>
-        <button type="button" className="ide-tool" aria-label="Collapse all projects" title="Collapse all projects" onClick={collapseAll}><ChevronIcon size={13} up /></button>
+        <button type="button" className="ide-tool" aria-label={allClosed ? "Expand all groups" : "Collapse all"} title={allClosed ? "Expand all groups" : "Collapse all"} onClick={toggleAll}><ChevronIcon size={13} up={!allClosed} /></button>
         <button type="button" className="ide-tool" aria-label="Add or clone a project" title="Add or clone a project" onClick={onAdd}><PlusIcon size={14} /></button>
         <button type="button" className="ide-tool" aria-label="Refresh" title="Refresh" onClick={() => { if (past) loadPast(); onRefresh(); }}><RefreshIcon size={13} /></button>
       </div>

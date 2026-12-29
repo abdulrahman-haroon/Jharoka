@@ -1629,6 +1629,14 @@ pub fn open_github(url: &str) -> Result<(), String> {
     if !valid_github_url(url) {
         return Err("Only github.com pages can be opened from here.".into());
     }
+    open_web(url)
+}
+
+pub fn open_ollama(library: bool) -> Result<(), String> {
+    open_web(if library { "https://ollama.com/search" } else { "https://ollama.com/download" })
+}
+
+fn open_web(url: &str) -> Result<(), String> {
     #[cfg(windows)]
     let program = "explorer.exe";
     #[cfg(target_os = "macos")]
@@ -1727,7 +1735,11 @@ pub fn task_args(resume: Option<(&str, bool)>, model: Option<&str>, effort: Opti
         }
     }
     if let Some(model) = model {
-        if !valid_model_alias(model) {
+        let (model, ok) = match crate::local::name_of(model) {
+            Some(name) => (name, crate::local::valid_name(name)),
+            None => (model, valid_model_alias(model)),
+        };
+        if !ok {
             return Err("That isn't a model name.".into());
         }
         args.extend(["--model".into(), model.into()]);
@@ -1759,6 +1771,12 @@ pub fn spawn_claude_task(dir: &Path, resume: Option<(&str, bool)>, model: Option
         cmd.arg("--plugin-dir").arg(dir);
     }
     cmd.env("JHAROKA_TASK", "1");
+    if let Some(name) = model.and_then(crate::local::name_of) {
+        cmd.envs(crate::local::env(name));
+        if dir.file_name().is_some_and(|n| n == crate::local::NO_PROJECT) {
+            cmd.args(crate::local::CHAT_ONLY).env("MAX_THINKING_TOKENS", "0");
+        }
+    }
     for folder in extra.iter().filter(|f| f.is_dir() && f.as_path() != dir) {
         cmd.arg("--add-dir").arg(folder);
     }

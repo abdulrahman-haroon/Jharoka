@@ -120,6 +120,18 @@ This is a small test. Identical runs differed by up to 40% in cost, and your pro
 
 Windows only for now. The installer is not code-signed; in-app updates are signed and verified.
 
+## Local models
+
+You can run chats on a model on your own computer, for example when you reach a Claude limit. Claude Code still runs the chat, and the model answers through [Ollama](https://ollama.com).
+
+1. Install Claude Code and [Ollama](https://ollama.com/download), and keep Ollama running.
+2. To store models on another drive, change "Model location" in Ollama's settings.
+3. In Jharoka, open Settings > Local models and check that the safety checks pass.
+4. Download a model. Jharoka also raises its context to 64K so a coding agent can use it.
+5. Start a chat and pick "Local model" as the agent. Choose "No project" to just talk, with no files or commands.
+
+Expect much weaker results than Claude and a slow first reply while the model loads. Local chats always ask before running commands. Anthropic does not support other models in Claude Code, so a Claude Code update could break this. A local model does not make a chat offline: commands you allow can still reach the internet.
+
 ## Privacy
 
 Everything runs on your computer. There is no telemetry and no Jharoka server. Network use is limited to update checks and features you turn on. See [SECURITY.md](SECURITY.md).
