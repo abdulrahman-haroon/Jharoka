@@ -623,7 +623,7 @@ export const voiceConfirm = (project: string | null) => invoke("voice_confirm", 
 export const voiceOverlayHeight = (height: number) => invoke("voice_overlay_height", { height });
 
 export type Plugin = { id: string; name: string; marketplace: string; version: string; description: string; enabled: boolean; skills: number; commands: number; agents: number; hooks: boolean; mcp: boolean };
-export type AgentCli = { id: "claude" | "codex" | "copilot"; label: string; installed: boolean; install_url: string };
+export type AgentCli = { id: "claude" | "codex" | "copilot"; label: string; installed: boolean; problem: string; install_url: string };
 export const claudePlugins = () => invoke<Plugin[]>("claude_plugins");
 export const agentClis = () => invoke<AgentCli[]>("agent_clis");
 export type AvailablePlugin = { id: string; name: string; marketplace: string; description: string; category: string; installed: boolean };

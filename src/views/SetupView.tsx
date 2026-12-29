@@ -56,7 +56,15 @@ export function SetupView({ onGuide, initialTab = "agents", status, setStatus, r
   const [tab, setTab] = useState<Tab>(initialTab);
   const [clis, setClis] = useState<AgentCli[]>([]);
   const [setupError, setSetupError] = useState("");
-  const loadClis = () => agentClis().then(setClis).catch(() => setClis([]));
+  const [checking, setChecking] = useState(false);
+  const [checkedAt, setCheckedAt] = useState("");
+  const loadClis = () => {
+    setChecking(true);
+    return agentClis()
+      .then((found) => { setClis(found); setSetupError(""); setCheckedAt(new Date().toLocaleTimeString()); })
+      .catch((e) => setSetupError(`The check failed: ${String(e)}`))
+      .finally(() => setChecking(false));
+  };
   useEffect(() => { void loadClis(); }, []);
   const [codex, setCodex] = useState<HookStatus | null>(null);
   useEffect(() => { hookStatus("codex").then(setCodex).catch(() => {}); }, []);
@@ -114,8 +122,9 @@ export function SetupView({ onGuide, initialTab = "agents", status, setStatus, r
         <section className="card">
           <div className="card-head">
             <h2 className="card-title">Agents</h2>
-            <button type="button" className="ghost" onClick={() => void loadClis()}>Check again</button>
+            <button type="button" className="ghost" disabled={checking} onClick={() => void loadClis()}>{checking ? "Checking…" : "Check again"}</button>
           </div>
+          {checkedAt && <p className="muted" role="status">Last checked at {checkedAt}.</p>}
           <p className="muted">Jharoka reads each agent's session logs on its own. To start or continue chats here, the agent's command-line tool must also be installed and signed in.</p>
           <ul className="agent-rows">
             {AGENTS.map((a) => {
@@ -128,6 +137,8 @@ export function SetupView({ onGuide, initialTab = "agents", status, setStatus, r
                   <span className="agent-main">
                     <strong>{a.label}</strong>
                     <span className="muted">{a.note}</span>
+                    {cli?.problem && <span className="agent-problem">{cli.problem}</span>}
+                    {cli?.problem && <span className="muted">Fix that, then press Check again. If you just installed it, restart Jharoka. Disconnecting hooks does not change this: hooks only watch chats.</span>}
                   </span>
                   <span className="agent-status">
                     <span className={`pill ${seen ? "pill-ok" : "pill-off"}`}>{seen ? <><CheckIcon /> Sessions seen</> : "No sessions yet"}</span>

@@ -98,6 +98,13 @@ fn find_on_path(names: &[&str]) -> Option<PathBuf> {
     std::env::split_paths(&path).flat_map(|dir| names.iter().map(move |n| dir.join(n))).find(|p| p.is_file())
 }
 
+fn powershell() -> Option<PathBuf> {
+    std::env::var_os("SystemRoot")
+        .map(|root| Path::new(&root).join(r"System32\WindowsPowerShell\v1.0\powershell.exe"))
+        .filter(|p| p.is_file())
+        .or_else(|| find_on_path(&["powershell.exe"]))
+}
+
 /// VS Code's launcher: on PATH, else where its installers put it. An app started from the Start menu
 /// or at login keeps the PATH Windows gave the session, which may predate the VS Code install.
 fn find_code() -> Option<PathBuf> {
@@ -434,7 +441,7 @@ ConvertTo-Json -InputObject $results -Compress
         return Ok(Vec::new());
     }
     let input = serde_json::to_string(&shortcuts_found.iter().map(|(name, path)| serde_json::json!({ "name": name, "path": path })).collect::<Vec<_>>()).map_err(|e| e.to_string())?;
-    let powershell = find_on_path(&["powershell.exe"]).ok_or("PowerShell is required to discover installed editor shortcuts.")?;
+    let powershell = powershell().ok_or("PowerShell is required to discover installed editor shortcuts.")?;
     let result = run_with_input(&powershell, &["-NoProfile", "-NonInteractive", "-Command", SCRIPT], Path::new("."), &input, std::time::Duration::from_secs(15))?;
     if !result.ok {
         return Err(format!("Couldn't discover installed editors: {}", result.stderr.trim()));
@@ -589,7 +596,7 @@ pub fn open_terminal(cwd: &str) -> Result<(), String> {
             flags(&mut cmd, 0).spawn().map(|_| ()).map_err(|e| format!("Couldn't open a terminal: {e}"))
         }
         None => {
-            let mut cmd = command(Path::new("powershell.exe"));
+            let mut cmd = command(&powershell().unwrap_or_else(|| "powershell.exe".into()));
             cmd.arg("-NoLogo").current_dir(dir);
             flags(&mut cmd, CREATE_NEW_CONSOLE).spawn().map(|_| ()).map_err(|e| format!("Couldn't open a terminal: {e}"))
         }
@@ -802,7 +809,7 @@ pub fn is_agent_process(pid: u32) -> bool {
 /// first. Used for sessions Jharoka launched but has no recorded process for.
 #[cfg(windows)]
 pub fn launched_agents() -> Vec<u32> {
-    let Some(exe) = find_on_path(&["powershell.exe"]) else { return vec![] };
+    let Some(exe) = powershell() else { return vec![] };
     let script = format!("Get-CimInstance Win32_Process -Filter \"Name='claude.exe' OR Name='node.exe'\" | Where-Object {{ $_.CommandLine -like '*{}*' }} | Sort-Object CreationDate -Descending | ForEach-Object {{ $_.ProcessId }}", crate::starter::BRIEF_FILE);
     let Ok((true, out, _)) = capture(&exe, &["-NoProfile", "-NonInteractive", "-Command", &script], None, std::time::Duration::from_secs(20)) else { return vec![] };
     out.lines().filter_map(|l| l.trim().parse::<u32>().ok()).collect()
@@ -1068,7 +1075,7 @@ const VOICES_SCRIPT: &str = "Add-Type -AssemblyName System.Speech; (New-Object S
 
 #[cfg(windows)]
 pub fn spawn_speech(text: &str, voice: &str, rate: i32, volume: i32) -> Result<Child, String> {
-    let exe = find_on_path(&["powershell.exe"]).ok_or("PowerShell isn't available.")?;
+    let exe = powershell().ok_or("PowerShell isn't available.")?;
     let mut cmd = command(&exe);
     cmd.args(["-NoProfile", "-NonInteractive", "-Command", SPEAK_SCRIPT])
         .env("JHAROKA_SAY", text)
@@ -1090,7 +1097,7 @@ pub fn spawn_speech(_text: &str, _voice: &str, _rate: i32, _volume: i32) -> Resu
 /// script printed. The file is read and deleted at once.
 #[cfg(windows)]
 fn png_from_script(script: &str, extra: &[(&str, &str)]) -> Result<(Vec<u8>, String), String> {
-    let exe = find_on_path(&["powershell.exe"]).ok_or("PowerShell isn't available.")?;
+    let exe = powershell().ok_or("PowerShell isn't available.")?;
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     let out = std::env::temp_dir().join(format!("jharoka-pic-{nanos}.png"));
     let mut cmd = command(&exe);
@@ -1132,7 +1139,7 @@ pub fn clipboard_image() -> Result<Vec<u8>, String> {
 
 #[cfg(windows)]
 pub fn installed_voices() -> Vec<String> {
-    let Some(exe) = find_on_path(&["powershell.exe"]) else { return Vec::new() };
+    let Some(exe) = powershell() else { return Vec::new() };
     let Ok((true, out, _)) = capture(&exe, &["-NoProfile", "-NonInteractive", "-Command", VOICES_SCRIPT], None, std::time::Duration::from_secs(20)) else { return Vec::new() };
     out.lines().map(str::trim).filter(|l| !l.is_empty()).take(30).map(String::from).collect()
 }
@@ -1195,7 +1202,7 @@ const PLAY_SCRIPT: &str = "(New-Object System.Media.SoundPlayer $env:JHAROKA_WAV
 
 #[cfg(windows)]
 pub fn play_wav(path: &Path) -> Result<Child, String> {
-    let exe = find_on_path(&["powershell.exe"]).ok_or("PowerShell isn't available.")?;
+    let exe = powershell().ok_or("PowerShell isn't available.")?;
     let mut cmd = command(&exe);
     cmd.args(["-NoProfile", "-NonInteractive", "-Command", PLAY_SCRIPT]).env("JHAROKA_WAV", path).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     flags(&mut cmd, CREATE_NO_WINDOW).spawn().map_err(|e| e.to_string())
@@ -1211,6 +1218,7 @@ pub struct AgentCli {
     pub id: &'static str,
     pub label: &'static str,
     pub installed: bool,
+    pub problem: String,
     pub install_url: &'static str,
 }
 
@@ -1230,12 +1238,34 @@ pub fn agent_exe(agent: &str) -> Option<PathBuf> {
 /// Which agents' command-line tools can be started from here. Copilot's is only counted when it
 /// answers `--version`: Visual Studio Code leaves a stand-in on PATH that just says it is missing.
 pub fn agent_clis() -> Vec<AgentCli> {
-    let works = |agent: &str| agent_exe(agent).is_some_and(|exe| capture(&exe, &["--version"], None, std::time::Duration::from_secs(8)).is_ok_and(|(ok, _, _)| ok));
+    let claude = match agent_exe("claude") {
+        Some(_) => String::new(),
+        None => "The `claude` command wasn't found. Install Claude Code, then restart Jharoka.".into(),
+    };
+    let codex = match find_codex() {
+        Ok(exe) => version_problem(&exe, capture(&exe, &["--version"], None, std::time::Duration::from_secs(8))),
+        Err(problem) => problem,
+    };
+    let copilot = match agent_exe("copilot") {
+        Some(exe) => version_problem(&exe, capture(&exe, &["--version"], None, std::time::Duration::from_secs(8))),
+        None => "The `copilot` command wasn't found. Press Set up, or run: npm install -g @github/copilot".into(),
+    };
+    let cli = |id, label, problem: String, install_url| AgentCli { id, label, installed: problem.is_empty(), problem, install_url };
     vec![
-        AgentCli { id: "claude", label: "Claude Code", installed: agent_exe("claude").is_some(), install_url: "https://docs.claude.com/en/docs/claude-code/setup" },
-        AgentCli { id: "codex", label: "Codex", installed: codex_exe().is_some_and(|exe| capture(&exe, &["--version"], None, std::time::Duration::from_secs(8)).is_ok_and(|(ok, _, _)| ok)), install_url: "https://developers.openai.com/codex/cli" },
-        AgentCli { id: "copilot", label: "GitHub Copilot", installed: works("copilot"), install_url: "https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli" },
+        cli("claude", "Claude Code", claude, "https://docs.claude.com/en/docs/claude-code/setup"),
+        cli("codex", "Codex", codex, "https://developers.openai.com/codex/cli"),
+        cli("copilot", "GitHub Copilot", copilot, "https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli"),
     ]
+}
+
+fn version_problem(exe: &Path, answer: Result<(bool, String, String), String>) -> String {
+    let why = match answer {
+        Ok((true, _, _)) => return String::new(),
+        Ok((false, out, err)) => if err.trim().is_empty() { out } else { err },
+        Err(e) => e,
+    };
+    let why: String = why.trim().lines().next().unwrap_or("no reason given").chars().take(200).collect();
+    format!("Found {}, but it didn't start: {why}", exe.display())
 }
 
 pub fn valid_assistant_model(model: &str) -> bool {
@@ -1335,17 +1365,27 @@ fn claude_ask(model: &str, system: &str, input: &str, tools: &str, timeout: std:
 }
 
 fn codex_exe() -> Option<PathBuf> {
+    find_codex().ok()
+}
+
+fn find_codex() -> Result<PathBuf, String> {
+    const MISSING: &str = "Codex wasn't found. Install the ChatGPT desktop app, or run: npm install -g @openai/codex";
     static PACKAGED: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
-    agent_exe("codex").or_else(|| {
-        let mut found_before = PACKAGED.lock().ok()?;
-        if let Some(exe) = found_before.as_ref().filter(|p| p.is_file()) {
-            return Some(exe.clone());
-        }
-        let script = "(Get-AppxPackage OpenAI.Codex).InstallLocation";
-        let found = run_with_input(Path::new("powershell"), &["-NoProfile", "-Command", script], &std::env::temp_dir(), "", std::time::Duration::from_secs(20)).ok()?;
-        *found_before = Some(Path::new(found.stdout.trim()).join("app").join("resources").join("codex.exe")).filter(|p| p.is_absolute() && p.is_file());
-        found_before.clone()
-    })
+    if let Some(exe) = agent_exe("codex") {
+        return Ok(exe);
+    }
+    if !cfg!(windows) {
+        return Err(MISSING.into());
+    }
+    let mut found_before = PACKAGED.lock().map_err(|e| e.to_string())?;
+    if let Some(exe) = found_before.as_ref().filter(|p| p.is_file()) {
+        return Ok(exe.clone());
+    }
+    let shell = powershell().ok_or("Windows PowerShell wasn't found, so Jharoka couldn't look for the ChatGPT app.")?;
+    let script = "(Get-AppxPackage OpenAI.Codex).InstallLocation";
+    let found = run_with_input(&shell, &["-NoProfile", "-Command", script], &std::env::temp_dir(), "", std::time::Duration::from_secs(20)).map_err(|e| format!("Couldn't ask Windows where the ChatGPT app is: {e}"))?;
+    *found_before = Some(Path::new(found.stdout.trim()).join("app").join("resources").join("codex.exe")).filter(|p| p.is_absolute() && p.is_file());
+    found_before.clone().ok_or_else(|| MISSING.into())
 }
 
 pub fn codex_usage(timeout: std::time::Duration) -> Result<String, String> {
@@ -2009,6 +2049,14 @@ mod tests {
         assert!(select_installed_editor(editors(), "C:\\other.exe").is_err());
     }
 
+    #[test]
+    fn a_program_that_does_not_start_says_why() {
+        let exe = Path::new("codex");
+        assert_eq!(version_problem(exe, Ok((true, "1.0".into(), String::new()))), "");
+        assert_eq!(version_problem(exe, Ok((false, String::new(), "denied\nmore".into()))), "Found codex, but it didn't start: denied");
+        assert_eq!(version_problem(exe, Err("timed out".into())), "Found codex, but it didn't start: timed out");
+    }
+
     #[cfg(windows)]
     #[test]
     fn editor_shortcuts_are_resolved_and_their_targets_checked() {
@@ -2018,7 +2066,7 @@ mod tests {
         let target = dir.join("Cursor.exe");
         let shortcut = dir.join("Cursor.lnk");
         std::fs::write(&target, b"").unwrap();
-        let powershell = find_on_path(&["powershell.exe"]).unwrap();
+        let powershell = powershell().unwrap();
         let input = serde_json::json!({ "link": shortcut, "target": target }).to_string();
         let script = "$ErrorActionPreference='Stop'; $v=[Console]::In.ReadToEnd() | ConvertFrom-Json; $s=(New-Object -ComObject WScript.Shell).CreateShortcut($v.link); $s.TargetPath=$v.target; $s.Save()";
         assert!(run_with_input(&powershell, &["-NoProfile", "-NonInteractive", "-Command", script], &dir, &input, std::time::Duration::from_secs(15)).unwrap().ok);
