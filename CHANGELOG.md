@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.18.0
+
+- **Chat groups:** put several chats in one tab as a grid, from the same project or different ones. Name the group, drag chats to reorder them, double-click to maximise, and pick a grid size up to what your window fits. Each chat keeps its own reply box, permissions, changes and cost.
+- **Page tabs:** pages you visit, such as GitHub or History, stay open as tabs.
+- **Workspace:** search projects and chats, a + after the tabs starts a new chat, and a dot on a folded group shows that something inside is working or needs you.
+- **Fixed:** "New task" tabs no longer disappear when you switch project, and there is only one empty one.
+- Clicking a project in the list now opens or folds it instead of starting a chat.
+- The Changes view no longer lists the comparison with your main branch.
+- The widget's usage, CPU and memory bars are coloured by how full they are.
+
 ## 0.16.0
 
 - **Timeline:** every turn from all three agents with files changed, cost and the result of the checks the agent ran, plus search across them. **Chat** opens the chat itself.
