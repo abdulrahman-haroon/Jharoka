@@ -18,6 +18,7 @@ type Props = {
   onAdd: (chat: ChatTab) => void;
   onLeave: (pane: Pane) => void;
   onFocus: (project: string) => void;
+  reveal: { id: string; seq: number } | null;
 };
 
 const chatTarget = (pane: Pane, live: boolean): CockpitTarget => ({ project: pane.project, task: live ? pane.task : null, session: pane.session, fresh: !pane.session && !(live && pane.task), seq: 0 });
@@ -93,7 +94,7 @@ function AddChat({ grid, shared, onPick, onClose }: { grid: Grid; shared: Shared
   );
 }
 
-export function GridView({ grid, shared, onChange, onAdd, onLeave, onFocus }: Props) {
+export function GridView({ grid, shared, onChange, onAdd, onLeave, onFocus, reveal }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const [area, setArea] = useState<[number, number]>([0, 0]);
   const [maxed, setMaxed] = useState("");
@@ -101,12 +102,26 @@ export function GridView({ grid, shared, onChange, onAdd, onLeave, onFocus }: Pr
   const [sizing, setSizing] = useState(false);
   const [hover, setHover] = useState<[number, number]>([0, 0]);
   useEffect(() => {
+    if (!reveal) return;
+    setMaxed((m) => (m === reveal.id ? m : ""));
+    let tries = 0;
+    const timer = setInterval(() => {
+      const cell = document.querySelector<HTMLElement>(`[data-pane="${reveal.id}"]`);
+      const box = cell?.querySelector("textarea");
+      if (!box && ++tries < 20) return;
+      clearInterval(timer);
+      cell?.scrollIntoView({ block: "nearest" });
+      box?.focus({ preventScroll: true });
+    }, 100);
+    return () => clearInterval(timer);
+  }, [reveal]);
+  useEffect(() => {
     const el = box.current!;
     const measure = () => setArea([el.clientWidth, el.clientHeight]);
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);
-    return () => ro.disconnect();
+  return () => ro.disconnect();
   }, []);
   const one = grid.panes.some((p) => p.id === maxed) ? maxed : "";
   useEffect(() => {

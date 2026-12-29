@@ -28,6 +28,7 @@ type Props = {
 };
 
 const MAX_HEIGHT = 220;
+let voiceOwner: string | null = null;
 
 export function Composer({ placeholder, canSend, working, commands, voice, label, imageKey, sendLabel = "Send", autoFocus, onSend, onStop, onReadAloud, onError, queued, onQueue, onSteer, onInterrupt, onUnqueue }: Props) {
   const [text, setText] = useDraft(imageKey);
@@ -39,7 +40,9 @@ export function Composer({ placeholder, canSend, working, commands, voice, label
   const file = useRef<HTMLInputElement>(null);
   const attachments = useAttachments();
   const drop = useImageDrop(attachments.add);
-  const phase = voice.view?.phase ?? "idle";
+  const root = useRef<HTMLDivElement>(null);
+  const mine = voice.view?.dictation_target === imageKey;
+  const phase = mine ? voice.view!.phase : "idle";
 
   useLayoutEffect(() => {
     const el = area.current;
@@ -51,8 +54,24 @@ export function Composer({ placeholder, canSend, working, commands, voice, label
   const canQueue = working && !!onQueue;
   const canSteer = working && !!onSteer;
   useEffect(() => {
-    voiceDictation(imageKey).catch(() => {});
-    return () => { voiceDictation(null).catch(() => {}); };
+    const cell = root.current!.closest<HTMLElement>(".grid-cell");
+    const scope = cell ?? root.current!;
+    const claim = () => {
+      voiceOwner = imageKey;
+      document.querySelectorAll<HTMLElement>(".grid-cell[data-voice]").forEach((other) => delete other.dataset.voice);
+      if (cell) cell.dataset.voice = "";
+      voiceDictation(imageKey).catch(() => {});
+    };
+    if (!cell || !voiceOwner) claim();
+    scope.addEventListener("pointerdown", claim, true);
+    scope.addEventListener("focusin", claim);
+    return () => {
+      scope.removeEventListener("pointerdown", claim, true);
+      scope.removeEventListener("focusin", claim);
+      if (voiceOwner !== imageKey) return;
+      voiceOwner = null;
+      voiceDictation(null).catch(() => {});
+    };
   }, [imageKey]);
   const heard = voice.view;
   useEffect(() => {
@@ -103,7 +122,7 @@ export function Composer({ placeholder, canSend, working, commands, voice, label
   };
 
   return (
-    <div className={`ck-composer ${drop.over ? "drop-over" : ""}`} {...drop.handlers}>
+    <div ref={root} className={`ck-composer ${drop.over ? "drop-over" : ""}`} {...drop.handlers}>
       {menu && (
         <ul className="ck-slash sh-glass" role="listbox" id="ck-slash" aria-label="Commands">
           {matches.map((c, i) => (
@@ -137,7 +156,6 @@ export function Composer({ placeholder, canSend, working, commands, voice, label
       )}
       <textarea
         ref={area}
-        onFocus={() => { voiceDictation(imageKey).catch(() => {}); }}
         rows={1}
         value={text}
        
@@ -158,7 +176,7 @@ export function Composer({ placeholder, canSend, working, commands, voice, label
         </div>
       )}
       <div className="ck-tools">
-        <MicButton voice={voice} onError={onError} />
+        <MicButton voice={mine ? voice : { ...voice, view: null }} onError={onError} />
         {phase === "listening" ? (
           <span className="ck-listen"><Level level={voice.view?.level ?? 0} bars={8} /><span className="sh-accent-t sh-s">Listening</span>{voice.settings?.mode === "toggle" && <span className="sh-s sh-t3">press {hotkeyLabel(voice.settings.hotkey)} to stop</span>}</span>
         ) : (

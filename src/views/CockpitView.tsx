@@ -1,3 +1,5 @@
+import { ChatTitle } from "../components/cockpit/ChatTitle";
+import { markedId, useMarks } from "../features/marks";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { sessionToPhone, taskRemote, agentClis, taskInterrupt, taskQueue, taskSteer, taskUnqueue, getSettings, projectBranch, saveSettings, sessionHistory, taskDismiss, taskReadAloud, taskSend, taskSetModel, taskStart, type TaskAgent, taskStop, workspaceForgetFolder, type Agent, type AgentCli, type AgentTask, type Dashboard, type Project, type Session, type SessionRow  } from "../api";
 import { AgentIcon, AgentName, providerName } from "../components/Agents";
@@ -200,7 +202,9 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
   const taskSessions = new Set(own.flatMap((t) => [t.session_id, t.resumed]).filter(Boolean));
   const liveElsewhere = (data?.sessions ?? []).filter((s) => sameProject(s.project, project) && (isBusy(s) || s.background.length > 0) && !taskSessions.has(s.id));
   const liveIds = new Set(liveElsewhere.map((s) => s.id));
-  const earlier = history.filter((s) => sameProject(s.project, project) && !taskSessions.has(s.id) && !liveIds.has(s.id) && matches(s.marks.name, s.title, s.last_prompt, s.provider, s.marks.tags.join(" "))).slice(0, 40);
+  const marks = useMarks();
+  const pinnedFirst = (id: string) => Number(!!marks[id]?.pinned);
+  const earlier = history.filter((s) => sameProject(s.project, project) && !taskSessions.has(s.id) && !liveIds.has(s.id) && matches(marks[s.id]?.name, s.title, s.last_prompt, s.provider, s.marks.tags.join(" "))).sort((a, b) => pinnedFirst(b.id) - pinnedFirst(a.id)).slice(0, 40);
 
   useEffect(() => {
     setError("");
@@ -225,7 +229,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
     load();
     const t = setInterval(load, 8000);
     return () => { live = false; clearInterval(t); };
-  }, [project]);
+  }, [project, marks]);
 
   const selKey = sel.kind === "new" ? "new" : `${sel.kind}:${sel.id}`;
   useEffect(() => { setModelPick(""); setEffortPick(""); }, [selKey, project]);
@@ -240,8 +244,9 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
   const liveSession = data?.sessions.find((s) => s.id === (task?.session_id ?? (sel.kind === "session" ? sel.id : undefined))) ?? null;
   const runningElsewhere = sel.kind === "session" && !!liveSession && isBusy(liveSession);
   const sessionProvider = row?.provider ?? liveSession?.provider ?? null;
-  const sessionTitle = row ? row.marks.name || row.title || row.last_prompt || "Conversation" : liveSession?.title || "Conversation";
-  const titleOf = (t: AgentTask) => (t.resumed ? history.find((r) => r.id === t.resumed) : undefined)?.marks.name || (t.resumed ? history.find((r) => r.id === t.resumed)?.title : "") || taskTitle(t);
+  const nameOf = (...ids: (string | null | undefined)[]) => marks[markedId(marks, ids) ?? ""]?.name;
+  const sessionTitle = nameOf(sel.kind === "session" ? sel.id : null) || (row ? row.title || row.last_prompt || "Conversation" : liveSession?.title || "Conversation");
+  const titleOf = (t: AgentTask) => nameOf(t.session_id, t.resumed) || (t.resumed ? history.find((r) => r.id === t.resumed)?.title : "") || taskTitle(t);
   const title = task ? titleOf(task) : sel.kind === "session" ? sessionTitle : sel.kind === "new" ? "New task" : "";
   const openTask = sel.kind === "task" ? sel.id : null;
   const openSession = sel.kind === "session" ? sel.id : null;
@@ -388,7 +393,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
           {earlier.map((s) => (
             <button key={s.id} type="button" className={`ck-conv ${sel.kind === "session" && sel.id === s.id ? "ck-conv-on" : ""}`} aria-current={sel.kind === "session" && sel.id === s.id ? "true" : undefined} onClick={() => setSel({ kind: "session", id: s.id })}>
               <span className="sh-dot sh-idle" aria-hidden="true" />
-              <span className="ck-conv-title">{s.marks.name || s.title || s.last_prompt || "Untitled"}</span>
+              <span className="ck-conv-title">{marks[s.id]?.name || s.title || s.last_prompt || "Untitled"}</span>
               <span className="ck-conv-time">{since(s.last_active)}</span>
               <span className="ck-conv-meta"><AgentName provider={s.provider} /> · {s.saved ? "saved copy" : `${duration(s.active_secs * 1000)} active`}</span>
             </button>
@@ -421,7 +426,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
       <main className="ck-thread" aria-label={title || "Conversation"}>
         <header className="ck-head">
           {lead}
-          <h2 className="ck-title" title={title}>{title}</h2>
+          <ChatTitle id={markedId(marks, task ? [task.session_id, task.resumed] : [openSession])} title={title} onError={setError} />
           {task && <span className={`ck-state ck-state-${taskTone(task.status)} sh-s`}><span className={`sh-dot sh-${taskTone(task.status)}`} aria-hidden="true" />{STATUS_TEXT[task.status]}</span>}
           {sel.kind === "session" && runningElsewhere && liveSession && <span className="ck-state ck-state-live ck-state-work sh-s"><span className="sh-dot sh-work" aria-hidden="true" />{liveSession.state === "needs_you" ? "Waiting for you" : liveSession.state === "working" ? "Working" : "Agents working"} in <EditorIcon name={where(liveSession.entrypoint)} size={12} />{where(liveSession.entrypoint)} · live view</span>}
           {row && !runningElsewhere && <span className="ck-state sh-s sh-t3">Read only{resumable ? " · reply to continue it" : ""}</span>}

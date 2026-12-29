@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { publishMarks, publishRows } from "./features/marks";
 
 // Mirrors stats::Dashboard in src-tauri/src/stats.rs.
 export type NameValue = { name: string; cost: number; tokens: number };
@@ -130,7 +131,7 @@ export type SessionRow = {
 export type Marks = { name: string; note: string; tags: string[]; pinned: boolean; archived: boolean };
 export type Message = { role: "you" | "agent"; text: string; at: string };
 let history: Promise<SessionRow[]> | null = null;
-export const sessionHistory = () => (history ??= invoke<SessionRow[]>("session_history").then((list) => list.map(shownAs)).finally(() => { history = null; }));
+export const sessionHistory = () => (history ??= invoke<SessionRow[]>("session_history").then((list) => { const rows = list.map(shownAs); publishRows(rows); return rows; }).finally(() => { history = null; }));
 export const lastReply = (id: string) => invoke<string>("last_reply", { id });
 export type ThreadMessage = Message & { steps: string[]; images: number };
 export type ChatPath = { project: string | null; file: string | null; media: string | null };
@@ -143,7 +144,8 @@ export const readAgentThread = (session: string, agent: string) => invoke<{ mess
 export const readSession = (id: string) => invoke<{ messages: Message[]; hidden: number }>("read_session", { id });
 export const searchConversations = (query: string) => invoke<{ id: string; snippet: string }[]>("search_conversations", { query });
 export const handoff = (id: string) => invoke<string>("handoff", { id });
-export const setMarks = (id: string, marks: Marks) => invoke<Marks>("set_marks", { id, marks });
+export const setMarks = (id: string, marks: Marks) => invoke<Marks>("set_marks", { id, marks }).then((saved) => { publishMarks(id, saved); return saved; });
+export const saveMarks = (id: string, patch: Partial<Marks>) => sessionHistory().then((rows) => setMarks(id, { ...(rows.find((r) => r.id === id)?.marks ?? { name: "", note: "", tags: [], pinned: false, archived: false }), ...patch }));
 /** key: "session:<id>" or "project:<name>". minutes: 0 = until unmuted, null = unmute. */
 export const setMute = (key: string, minutes: number | null) => invoke("set_mute", { key, minutes });
 export const sessionChanges = (id: string) => invoke<string[]>("session_changes", { id });

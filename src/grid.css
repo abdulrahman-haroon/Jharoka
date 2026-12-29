@@ -12,6 +12,7 @@
 .grid-cell[hidden] { display: none; }
 .grid-cell-need { box-shadow: inset 0 0 0 2px var(--sh-need); padding: 2px; }
 .grid-cell .ck-head { cursor: grab; user-select: none; }
+.grid-cell[data-voice] .ck-head { box-shadow: inset 0 2px 0 var(--sh-accent); }
 .grid-cell .ck-title { min-width: 40px; font-size: 13px; }
 .grid-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; border: 0; background: var(--sh-bg); color: var(--sh-t3); font: 13px var(--sh-font); cursor: pointer; }
 .grid-empty:hover { background: var(--sh-hover); color: var(--sh-t1); }

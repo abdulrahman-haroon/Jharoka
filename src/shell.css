@@ -1129,3 +1129,7 @@ b.sh-lvl-ok { color: var(--sh-done); }
 .grp-find { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 16px; padding: 12px 14px; border: 1px solid var(--sh-hair2); border-radius: 8px; }
 .grp-find p { margin: 0; }
 .grp-find button, .grp-new button { flex: none; white-space: nowrap; }
+.ck-marks { display: inline-flex; margin-left: -8px; }
+.ck-marks .sh-icon-btn[aria-pressed="true"] { color: var(--sh-accent); }
+.ck-head > .ck-rename { flex: 1 1 240px; min-width: 0; max-width: 420px; }
+.ide-pin { flex: none; display: inline-flex; color: var(--sh-t3); }

@@ -1,8 +1,9 @@
+import { markedId, useMarks } from "./features/marks";
 import { TimelineView } from "./views/TimelineView";
 import { StudioView } from "./views/StudioView";
 import { STUDIO_EVENT } from "./features/studio";
 import "./studio.css";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Activity, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { gigabytes, useMachine } from "./features/machine";
 import { hubOf, PAGES, TAB_LABELS, type PageId } from "./features/pages";
 import { useStored } from "./features/useStored";
@@ -153,10 +154,11 @@ export default function Dashboard() {
       setTarget(n);
       setOpenSessionId(null);
       setMenu(false);
-      if (n.page === "compare") setPage("compare");
-      else openCockpit(n.project, { task: n.task || null, session: n.session || null });
+      if (n.page === "compare") { remount("compare"); setPage("compare"); }
+      else revealRef.current(n);
     }).catch(() => {});
-  }, [openCockpit]);
+  }, []);
+  const revealRef = useRef<(n: Nav) => void>(() => {});
   useEffect(() => {
     const tick = () => backgroundTasks().then((t) => setTasks(t ?? [])).catch(() => {});
     tick();
@@ -252,9 +254,6 @@ export default function Dashboard() {
 
   const navigate = (id: string) => {
     setMenu(false);
-    setProject("");
-    setQuery("");
-    setOpenProject(null);
     setOpenSessionId(null);
     if (id === "setup") setSetupTab("agents");
     if (id === "cockpit") { openCockpit(cockpit.project || infos[0]?.name || "", cockpit); return; }
@@ -322,6 +321,7 @@ export default function Dashboard() {
     openCockpit(tab.project, { task, session: tab.session, fresh: !task && !tab.session });
   };
   const [closing, setClosing] = useState<ChatTab | null>(null);
+  const [shownPane, setShownPane] = useState<{ id: string; seq: number } | null>(null);
   const here = page === "cockpit" && !openSessionId ? chats.find((t) => tabKey(t) === selected) : undefined;
   const hereKey = openSessionId ? `session:${openSessionId}` : page !== "cockpit" ? page : here ? `chat:${here.session ?? tabKey(here)}` : "";
   useBackForward(hereKey, { page, session: openSessionId, chat: here ?? null }, (to) => {
@@ -353,7 +353,21 @@ export default function Dashboard() {
   };
 
   const saveGrids = (next: Grid[]) => setGridsJson(JSON.stringify(next));
-  const openGrid = (id: string) => { setMenu(false); setOpenSessionId(null); setGridId(id); setPage("grid"); };
+  const openGrid = (id: string) => { setMenu(false); setOpenSessionId(null); setGridId(id); setShownPane(null); setPage("grid"); };
+  revealRef.current = (n) => {
+    const task = agentTasks.find((t) => t.id === n.task) ?? agentTasks.find((t) => !!n.session && t.session_id === n.session);
+    const ids = [n.session, task?.session_id, task?.resumed].filter(Boolean);
+    const same = (t: ChatTab) => (!!task && t.task === task.id) || (!!t.session && ids.includes(t.session));
+    for (const g of grids) {
+      const pane = g.panes.find(same);
+      if (!pane) continue;
+      openGrid(g.id);
+      setShownPane((last) => ({ id: pane.id, seq: (last?.seq ?? 0) + 1 }));
+      return;
+    }
+    const tab = chats.find(same);
+    openCockpit(n.project, { task: task?.id ?? (n.task || null), session: tab?.session ?? (n.session || null) });
+  };
   const keepChats = (list: ChatTab[]) => setChats((all) => [...all, ...list.filter((c) => (c.task || c.session) && !all.some((t) => sameChat(t, c)))].slice(-MAX_TABS));
   const intoGrid = (id: string, chat: ChatTab, list: Grid[] = grids) => {
     const pane: Pane = { ...chat, id: crypto.randomUUID() };
@@ -380,14 +394,31 @@ export default function Dashboard() {
     const { id: _, ...chat } = pane;
     keepChats([chat]);
   };
-  const pageTabs = readList(pageTabsJson).filter((id) => PAGES.some((p) => p.id === id));
+  const sameHub = (a: string, b: string) => hubOf(a) === hubOf(b);
+  const pageTabs = readList(pageTabsJson).filter((id, i, all) => PAGES.some((p) => p.id === id) && !all.slice(i + 1).some((later) => sameHub(later, id)));
+  const hubTab = (id: string) => `page:${hubOf(id)!.pages[0]}`;
+  const lastIn = (id: string) => pageTabs.find((p) => sameHub(p, id)) ?? id;
+  const [visited, setVisited] = useState<string[]>([]);
+  const [fresh, setFresh] = useState<Record<string, number>>({});
+  const remount = (id: string) => setFresh((f) => ({ ...f, [id]: (f[id] ?? 0) + 1 }));
   useEffect(() => {
-    if (openSessionId || page === "home" || page === "cockpit" || page === "code" || page === "grid" || pageTabs.includes(page)) return;
-    setPageTabs(JSON.stringify([...pageTabs, page]));
+    if (openSessionId || page === "home" || page === "cockpit" || page === "code" || page === "grid") return;
+    if (!visited.includes(page)) setVisited([...visited, page]);
+    if (pageTabs.includes(page)) return;
+    setPageTabs(JSON.stringify(pageTabs.some((p) => sameHub(p, page)) ? pageTabs.map((p) => (sameHub(p, page) ? page : p)) : [...pageTabs, page]));
   }, [page, openSessionId]);
-  const closePage = (id: string) => {
-    setPageTabs(JSON.stringify(pageTabs.filter((p) => p !== id)));
-    if (page === id && !openSessionId) navigate("home");
+  const dropPages = (tabs: Set<string>) => {
+    const gone = (id: string) => tabs.has(hubTab(id));
+    if (!pageTabs.some(gone)) return;
+    setPageTabs(JSON.stringify(pageTabs.filter((p) => !gone(p))));
+    setVisited((all) => all.filter((p) => !gone(p)));
+    if (gone("sessions")) { setProject(""); setQuery(""); }
+    if (gone("projects")) setOpenProject(null);
+  };
+  const closePage = (tab: string) => {
+    const here = !openSessionId && page !== "grid" && hubTab(page) === tab;
+    dropPages(new Set([tab]));
+    if (here) navigate("home");
   };
   const gridDot = (g: Grid) => {
     const states = g.panes.map((p) => {
@@ -401,11 +432,14 @@ export default function Dashboard() {
   const pinnedTabs = readList(pins);
   const openOrder = readList(tabOrder);
   const agentOf = (t: ChatTab) => agentTasks.find((a) => a.id === t.task)?.agent ?? data?.sessions.find((s) => s.id === t.session)?.provider ?? t.agent;
+  const marks = useMarks();
+  const nameOf = (t: ChatTab) => marks[markedId(marks, [agentTasks.find((a) => a.id === t.task)?.session_id, t.session]) ?? ""]?.name || t.title;
   const candidates: TabItem[] = [
     ...pageTabs.map((id) => {
       const p = PAGES.find((x) => x.id === id)!;
       const home = hubOf(id)!;
-      return { id: `page:${id}`, label: home.pages[0] === id ? home.label : p.label, title: `${home.label}: ${p.label}`, icon: p.icon };
+      const inHome = home.label === "Home";
+      return { id: hubTab(id), label: inHome ? p.label : home.label, title: `${home.label}: ${p.label}`, icon: inHome ? p.icon : PAGES.find((x) => x.id === home.pages[0])!.icon };
     }),
     ...grids.map((g) => {
       const dot = gridDot(g);
@@ -413,7 +447,7 @@ export default function Dashboard() {
     }),
     ...chats.map((t) => (!t.task && !t.session
       ? { id: tabKey(t), label: "New task", title: "New task", icon: null }
-      : { id: tabKey(t), draggableInto: true, label: t.title, title: `${t.project}: ${t.title}`, icon: <><ProjectMark project={t.project} />{agentOf(t) && <span className="tab-agent" role="img" aria-label={providerName(agentOf(t)!)}><AgentIcon provider={agentOf(t)!} /></span>}</> })),
+      : { id: tabKey(t), draggableInto: true, label: nameOf(t), title: `${t.project}: ${nameOf(t)}`, icon: <><ProjectMark project={t.project} />{agentOf(t) && <span className="tab-agent" role="img" aria-label={providerName(agentOf(t)!)}><AgentIcon provider={agentOf(t)!} /></span>}</> })),
     ...(openSessionId ? [detailsTab(details.id === openSessionId ? details.title : "")] : []),
   ];
   const tabIds = arrange(candidates.map((t) => t.id), openOrder, pinnedTabs);
@@ -427,14 +461,14 @@ export default function Dashboard() {
     setPins(JSON.stringify(readList(pins).map((id) => (id === from ? to : id))));
   };
   const openTab = (id: string) => {
-    if (id.startsWith("page:")) return navigate(id.slice(5));
+    if (id.startsWith("page:")) return navigate(lastIn(id.slice(5)));
     if (id.startsWith("grid:")) return openGrid(id.slice(5));
     const chat = chats.find((t) => tabKey(t) === id);
     if (chat) (inCode ? chatInCode : openChat)(chat);
   };
   const closeTab = (id: string) => {
     if (pinnedTabs.includes(id)) setPins(JSON.stringify(pinnedTabs.filter((p) => p !== id)));
-    if (id.startsWith("page:")) return closePage(id.slice(5));
+    if (id.startsWith("page:")) return closePage(id);
     const chat = chats.find((t) => tabKey(t) === id);
     if (chat) closeChat(chat);
     else setOpenSessionId(null);
@@ -442,7 +476,7 @@ export default function Dashboard() {
   const closeMany = (ids: string[], keep: string) => {
     const gone = new Set(ids.filter((id) => !chats.some((t) => tabKey(t) === id && draftKeys(t).some(hasDraft))));
     const shown = activeTab;
-    if ([...gone].some((id) => id.startsWith("page:"))) setPageTabs(JSON.stringify(pageTabs.filter((p) => !gone.has(`page:${p}`))));
+    dropPages(gone);
     setChats((all) => all.filter((t) => !gone.has(tabKey(t))));
     if (gone.has("session")) setOpenSessionId(null);
     if (gone.has(shown)) openTab(keep);
@@ -453,7 +487,7 @@ export default function Dashboard() {
     if (!chat || !(chat.task || chat.session)) return [];
     return [...grids.map((g) => ({ label: `Add to ${g.name}`, run: () => intoGrid(g.id, chat) })), { label: "Add to new group", run: () => makeGrid(chat) }];
   };
-  const activeTab = openSessionId ? "session" : page === "grid" ? `grid:${grid?.id}` : page === "cockpit" || page === "code" ? selected : `page:${page}`;
+  const activeTab = openSessionId ? "session" : page === "grid" ? `grid:${grid?.id}` : page === "cockpit" || page === "code" ? selected : hubTab(page);
   const pinTab = (id: string) => setPins(JSON.stringify(pinnedTabs.includes(id) ? pinnedTabs.filter((p) => p !== id) : [...pinnedTabs, id]));
   const moveTab = (id: string, target: string) => setTabOrder(JSON.stringify(moveTo(tabIds, id, target)));
   const newTask = () => {
@@ -478,6 +512,74 @@ export default function Dashboard() {
   const badges: Record<string, number | "dot" | undefined> = { home: live, live, review: data?.unchecked.length || undefined, cockpit: taskPending || undefined, setup: setupNeeded ? "dot" as const : undefined, updates: update?.available ? "dot" as const : undefined };
   const refreshAll = () => { reload(); loadAgentTasks(); };
 
+  const pageBody = (id: PageId, session: string | null) => {
+    const shownPage = PAGES.find((p) => p.id === id)!;
+    const shownHub = hubOf(id)!;
+    return (
+        <main className="content sh-page">
+          <header className="page-head">
+            <div>
+              <h1>{session ? "Chat details" : shownHub.label === "Home" ? shownPage.label : shownHub.label}</h1>
+              {!session && <p className="muted">{shownPage.subtitle}</p>}
+            </div>
+          </header>
+          {!session && shownHub.label !== "Home" && shownHub.pages.length > 1 && (
+            <nav className="hub-tabs" aria-label={shownHub.label}>
+              {shownHub.pages.map((other) => (
+                <button key={other} type="button" aria-current={id === other ? "page" : undefined} onClick={() => navigate(other)}>
+                  {TAB_LABELS[other] ?? PAGES.find((p) => p.id === other)!.label}
+                  {typeof badges[other] === "number" && <span className="ide-badge">{badges[other]}</span>}
+                  {badges[other] === "dot" && <span className="ide-dot" role="img" aria-label="needs attention" />}
+                </button>
+              ))}
+            </nav>
+          )}
+          {error && <p className="callout callout-error" role="alert">Couldn't read usage: {error}</p>}
+          {session ? (
+            <SessionPage onTitle={onDetails} id={session} data={data} onBack={() => setOpenSessionId(null)} />
+          ) : id === "setup" ? (
+            <SetupView onGuide={() => setWizard(0)} initialTab={setupTab} status={hooks} setStatus={setHooks} recheck={recheck} sources={data?.sources ?? []} />
+          ) : id === "local" ? (
+            <LocalView />
+          ) : id === "updates" ? (
+            <UpdatesCard initial={update} />
+          ) : id === "sessions" ? (
+            <SessionsView initialProject={project} initialQuery={query} onOpen={setOpenSessionId} />
+          ) : id === "graph" ? (
+            <GraphView data={data} onProject={(name) => { setOpenProject(name); setPage("projects"); }} onSession={setOpenSessionId} />
+          ) : id === "start" ? (
+            <StartView />
+          ) : id === "timeline" ? (
+            <TimelineView onOpenChat={(project, session) => openCockpit(project, { session })} onSearchChats={(q) => { setProject(""); setQuery(q); remount("sessions"); setPage("sessions"); }} />
+          ) : id === "studio" ? (
+            <StudioView />
+          ) : id === "github" ? (
+            <GithubView />
+          ) : id === "compare" ? (
+            <CompareView prefill={target} />
+          ) : id === "recap" ? (
+            <RecapView />
+          ) : id === "report" ? (
+            <ReportView />
+          ) : id === "projects" ? (
+            <ProjectsView onAdd={() => setAdding("add")} data={data} selected={openProject} onSelect={setOpenProject} onOpenSession={setOpenSessionId} />
+          ) : !data ? (
+            <PageSkeleton />
+          ) : id === "review" ? (
+            <ReviewView data={data} onReload={reload} />
+          ) : id === "overview" ? (
+            <HomeView data={data} onNavigate={navigate} onOpenSession={setOpenSessionId} />
+          ) : id === "live" ? (
+            <LiveView data={data} hooksMissing={!!hooks && hooks.missing.some((m) => m !== "StatusLine")} statusLineOn={!!hooks && !hooks.missing.includes("StatusLine")} onSettings={() => { setSetupTab("agents"); remount("setup"); setPage("setup"); }} onRefresh={reload} onOpenSession={setOpenSessionId} />
+          ) : id === "insights" ? (
+            <InsightsView data={data} onOpenGithub={() => navigate("github")} />
+          ) : (
+            <HistoryView data={data} onOpenGithub={() => navigate("github")} />
+          )}
+        </main>
+    );
+  };
+
   return (
     <ProjectGroupLabel.Provider value={groupLabelOf}><ModelCatalog.Provider value={seenModels}><ClaudeCatalog.Provider value={catalog}>
     <div className={`shell ${collapsed ? "side-off" : ""}`}>
@@ -497,7 +599,7 @@ export default function Dashboard() {
         pages={PAGES}
         current={openSessionId ? "" : current.id}
         badges={badges}
-        onPage={(id) => (id === "cockpit" && workMode === "code" ? showCode() : navigate(id))}
+        onPage={(id) => (id === "cockpit" && workMode === "code" ? showCode() : navigate(id === "home" || id === "cockpit" ? id : lastIn(id)))}
         onWidget={() => toggleWidget()}
       />
       <div className="sh-slot"><SetupBar setup={setup} onOpen={setWizard} /></div>
@@ -593,71 +695,13 @@ export default function Dashboard() {
           onAdd={(chat) => intoGrid(grid.id, chat)}
           onLeave={leaveGrid}
           onFocus={setGridProject}
+          reveal={shownPane}
         />
       )}
-      {!fullBleed && (
-        <main className="content sh-page">
-          <header className="page-head">
-            <div>
-              <h1>{openSessionId ? "Chat details" : hub.label === "Home" ? current.label : hub.label}</h1>
-              {!openSessionId && <p className="muted">{current.subtitle}</p>}
-            </div>
-          </header>
-          {!openSessionId && hub.label !== "Home" && hub.pages.length > 1 && (
-            <nav className="hub-tabs" aria-label={hub.label}>
-              {hub.pages.map((id) => (
-                <button key={id} type="button" aria-current={page === id ? "page" : undefined} onClick={() => navigate(id)}>
-                  {TAB_LABELS[id] ?? PAGES.find((p) => p.id === id)!.label}
-                  {typeof badges[id] === "number" && <span className="ide-badge">{badges[id]}</span>}
-                  {badges[id] === "dot" && <span className="ide-dot" role="img" aria-label="needs attention" />}
-                </button>
-              ))}
-            </nav>
-          )}
-          {error && <p className="callout callout-error" role="alert">Couldn't read usage: {error}</p>}
-          {openSessionId ? (
-            <SessionPage onTitle={onDetails} id={openSessionId} data={data} onBack={() => setOpenSessionId(null)} />
-          ) : page === "setup" ? (
-            <SetupView onGuide={() => setWizard(0)} initialTab={setupTab} status={hooks} setStatus={setHooks} recheck={recheck} sources={data?.sources ?? []} />
-          ) : page === "local" ? (
-            <LocalView />
-          ) : page === "updates" ? (
-            <UpdatesCard initial={update} />
-          ) : page === "sessions" ? (
-            <SessionsView initialProject={project} initialQuery={query} onOpen={setOpenSessionId} />
-          ) : page === "graph" ? (
-            <GraphView data={data} onProject={(name) => { setOpenProject(name); setPage("projects"); }} onSession={setOpenSessionId} />
-          ) : page === "start" ? (
-            <StartView />
-          ) : page === "timeline" ? (
-            <TimelineView onOpenChat={(project, session) => openCockpit(project, { session })} onSearchChats={(q) => { setProject(""); setQuery(q); setPage("sessions"); }} />
-          ) : page === "studio" ? (
-            <StudioView />
-          ) : page === "github" ? (
-            <GithubView />
-          ) : page === "compare" ? (
-            <CompareView prefill={target} />
-          ) : page === "recap" ? (
-            <RecapView />
-          ) : page === "report" ? (
-            <ReportView />
-          ) : page === "projects" ? (
-            <ProjectsView onAdd={() => setAdding("add")} data={data} selected={openProject} onSelect={setOpenProject} onOpenSession={setOpenSessionId} />
-          ) : !data ? (
-            <PageSkeleton />
-          ) : page === "review" ? (
-            <ReviewView data={data} onReload={reload} />
-          ) : page === "overview" ? (
-            <HomeView data={data} onNavigate={navigate} onOpenSession={setOpenSessionId} />
-          ) : page === "live" ? (
-            <LiveView data={data} hooksMissing={!!hooks && hooks.missing.some((m) => m !== "StatusLine")} statusLineOn={!!hooks && !hooks.missing.includes("StatusLine")} onSettings={() => { setSetupTab("agents"); setPage("setup"); }} onRefresh={reload} onOpenSession={setOpenSessionId} />
-          ) : page === "insights" ? (
-            <InsightsView data={data} onOpenGithub={() => navigate("github")} />
-          ) : (
-            <HistoryView data={data} onOpenGithub={() => navigate("github")} />
-          )}
-        </main>
-      )}
+      {(fullBleed || openSessionId || visited.includes(page) ? visited : [...visited, page]).map((id) => (
+        <Activity key={`${id}:${fresh[id] ?? 0}`} mode={!openSessionId && page === id ? "visible" : "hidden"}>{pageBody(id as PageId, null)}</Activity>
+      ))}
+      {!!openSessionId && pageBody(current.id, openSessionId)}
 
         </div>
       </div>
@@ -693,7 +737,7 @@ export default function Dashboard() {
             <span>{pluginCount} Claude plugin{pluginCount === 1 ? "" : "s"}</span>
           </button>
         )}
-        <button type="button" className={`sh-chip ${micChip.cls}`} title={micChip.title} onClick={() => { if (!voiceSettings?.enabled) { setSetupTab("voice"); navigate("setup"); } }} aria-label={`Voice: ${micChip.text}`}>
+        <button type="button" className={`sh-chip ${micChip.cls}`} title={micChip.title} onClick={() => { if (!voiceSettings?.enabled) { navigate("setup"); setSetupTab("voice"); remount("setup"); } }} aria-label={`Voice: ${micChip.text}`}>
           <span className="sh-dot sh-mic-dot" aria-hidden="true" />
           <span className="sh-wide">{micChip.text}</span>
         </button>

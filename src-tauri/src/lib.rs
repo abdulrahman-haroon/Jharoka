@@ -1746,7 +1746,7 @@ async fn studio_improve(app: AppHandle, project: String, prompt: String, agent: 
         };
         let mut input = format!(
             "Request:\n{}\n\nProject:\n{about}\n\nThe user's standing rules, sent separately so do not repeat them:\n{}",
-            prompt.chars().take(2000).collect::<String>(),
+            prompt.chars().take(packs::studio::MAX_BRIEF_CHARS).collect::<String>(),
             studio.rules.chars().take(1000).collect::<String>(),
         );
         if claude {
@@ -1762,12 +1762,14 @@ async fn studio_improve(app: AppHandle, project: String, prompt: String, agent: 
         let always = catalog.iter().filter(|t| studio.tools.contains(&t.id)).map(|t| t.name.as_str()).collect::<Vec<_>>().join(", ");
         input.push_str(&format!("\n\nTools the user always adds, include each in your tools:\n{always}\n\nTools:\n{}", packs::studio::listing(&catalog)));
         let wait = std::time::Duration::from_secs(120);
+        let long = prompt.chars().count() > packs::studio::LONG_REQUEST;
+        let system = if long { packs::studio::IMPROVE_LONG_SYSTEM } else { packs::studio::IMPROVE_SYSTEM };
         let (reply, used) = if claude {
-            actions::claude_counted(&model, packs::studio::IMPROVE_SYSTEM, &input, wait)?
+            actions::claude_counted(&model, system, &input, wait)?
         } else {
-            (actions::agent_oneshot(&agent, &model, packs::studio::IMPROVE_SYSTEM, &input, wait)?, 0)
+            (actions::agent_oneshot(&agent, &model, system, &input, wait)?, 0)
         };
-        packs::studio::better(&catalog, &reply, used)
+        packs::studio::better(&catalog, &reply, used, long.then_some(prompt.as_str()))
     })
     .await
 }
@@ -3192,6 +3194,22 @@ fn tray_status(live: &HashMap<String, events::Live>, logs: &HashMap<String, stat
     (color, tip, unchecked)
 }
 
+/// Chats started in the app run with the hooks off, so their end is noticed here: ids that were
+/// busy at the last look and no longer are.
+fn newly_finished<'a>(busy: &mut HashSet<String>, tasks: impl Iterator<Item = (&'a str, workspace::Status)>) -> Vec<(&'a str, workspace::Status)> {
+    let mut next = HashSet::new();
+    let mut ended = Vec::new();
+    for (id, status) in tasks {
+        if matches!(status, workspace::Status::Working | workspace::Status::Waiting) {
+            next.insert(id.to_string());
+        } else if busy.contains(id) && matches!(status, workspace::Status::Idle | workspace::Status::Error) {
+            ended.push((id, status));
+        }
+    }
+    *busy = next;
+    ended
+}
+
 /// Every 2 s: refresh all agent logs (agents without hooks only show up there), alert when a
 /// log-only session finishes its turn, and keep the tray light and badge current. The first pass
 /// also parses the whole history, so the first dashboard call is fast.
@@ -3201,8 +3219,20 @@ fn spawn_monitor(app: AppHandle) {
         // Plus whether the dashboard was visible: Windows drops a taskbar overlay when the window
         // hides, so it's set again when the window comes back.
         let mut shown: Option<(TrayLook, bool)> = None;
+        let mut busy: HashSet<String> = HashSet::new();
         loop {
             let state = app.state::<AppState>();
+            let tasks = state.tasks.list();
+            for (id, status) in newly_finished(&mut busy, tasks.iter().map(|t| (t.id.as_str(), t.status))) {
+                let Some(t) = tasks.iter().find(|t| t.id == id) else { continue };
+                if t.items.last().is_some_and(|i| i.text.starts_with("Interrupted.")) {
+                    continue;
+                }
+                let failed = status == workspace::Status::Error;
+                let what = if failed { "stopped with an error" } else { "finished" };
+                let body = if failed { t.error.clone() } else { "Task complete.".into() };
+                on_alert(&app, &events::Alert { kind: AlertKind::Done, project: t.project.clone(), title: format!("{}: {what}", t.project), body, session: t.session_id.clone().unwrap_or_default(), took_secs: None });
+            }
             let snapshot = state.cache.lock().ok().map(|mut cache| {
                 refresh(&state, &mut cache);
                 let now = Timestamp::now();
@@ -3762,5 +3792,19 @@ mod tests {
         assert_eq!((color, tip.as_str(), badge), (NEEDS_YOU, "Jharoka: 1 needs you, 2 finished, not checked yet, 1 working, 1 sub-agent running", 2));
         assert_eq!(tray_status(&HashMap::new(), &HashMap::new(), &[], 0), (QUIET, "Jharoka: all quiet".to_string(), 0));
         assert_eq!(tray_status(&HashMap::new(), &HashMap::new(), &["s".into()], 0).0, WORKING);
+    }
+}
+
+#[cfg(test)]
+mod finished_tests {
+    use super::*;
+    use workspace::Status;
+
+    #[test]
+    fn an_in_app_chat_alerts_once_when_its_turn_ends() {
+        let mut busy = HashSet::new();
+        let mut look = |s| newly_finished(&mut busy, [("t1", s)].into_iter()).len();
+        let seen = [Status::Idle, Status::Working, Status::Waiting, Status::Idle, Status::Idle, Status::Working, Status::Error, Status::Working, Status::Stopped].map(&mut look);
+        assert_eq!(seen, [0, 0, 0, 1, 0, 0, 1, 0, 0]);
     }
 }

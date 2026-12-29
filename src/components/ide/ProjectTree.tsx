@@ -1,13 +1,14 @@
 import { useEffect, useState } from "react";
-import { sessionHistory, type AgentTask, type Session, type SessionRow } from "../../api";
+import { markedId, useMarks } from "../../features/marks";
+import { sessionHistory, type AgentTask, type Marks, type Session, type SessionRow } from "../../api";
 import { buildGroups, type GroupInfo } from "../../features/groups";
 import type { ProjectInfo, Tone } from "../../features/projects";
 import { duration } from "../../format";
-import { ChevronIcon, FolderIcon, PlusIcon, RefreshIcon, SearchIcon } from "../Icons";
+import { ChevronIcon, FolderIcon, PlusIcon, PushPinIcon, RefreshIcon, SearchIcon } from "../Icons";
 import { Mark } from "./Mark";
 import { AgentIcon, providerName } from "../Agents";
 
-type Chat = { key: string; title: string; tone: Tone; at: number; agent: Session["provider"]; task?: string; session?: string; sid?: string | null };
+type Chat = { key: string; title: string; tone: Tone; at: number; agent: Session["provider"]; task?: string; session?: string; sid?: string | null; pinned?: boolean };
 
 export type TreeProps = {
   projects: ProjectInfo[];
@@ -30,7 +31,7 @@ const toneOf = (s: Session): Tone => (s.state === "needs_you" ? "need" : running
 const reveal = (el: HTMLElement | null) => el?.scrollIntoView({ block: "nearest" });
 const isOn = (c: Chat, active: TreeProps["active"]) => !!active && ((!!c.task && active.task === c.task) || (!!c.sid && active.session === c.sid));
 
-function chatsOf(project: string, tasks: AgentTask[], sessions: Session[], past: SessionRow[], active: TreeProps["active"], needle = ""): Chat[] {
+function chatsOf(project: string, tasks: AgentTask[], sessions: Session[], past: SessionRow[], active: TreeProps["active"], marks: Record<string, Marks>, needle = ""): Chat[] {
   const own = tasks.filter((t) => t.project === project && t.status !== "stopped");
   const taken = new Set(own.flatMap((t) => [t.session_id, t.resumed]));
   const recent = new Set(sessions.map((s) => s.id));
@@ -41,19 +42,23 @@ function chatsOf(project: string, tasks: AgentTask[], sessions: Session[], past:
       return { key: t.id, task: t.id, sid, title: t.items.find((i) => i.kind === "you")?.text ?? "New chat", agent: t.agent, tone: elsewhere ? "work" : TASK_TONE[t.status], at: Date.parse(t.started) };
     }),
     ...sessions.filter((s) => s.project === project && !taken.has(s.id)).map((s): Chat => ({ key: s.id, session: s.id, sid: s.id, title: s.title || "Untitled", agent: s.provider, tone: toneOf(s), at: Date.parse(s.last_active) })),
-    ...past.filter((s) => s.project === project && !taken.has(s.id) && !recent.has(s.id)).map((s): Chat => ({ key: s.id, session: s.id, sid: s.id, title: s.marks.name || s.title || s.last_prompt || "Untitled", agent: s.provider, tone: "idle", at: Date.parse(s.last_active) })),
-  ].sort((a, b) => b.at - a.at);
+    ...past.filter((s) => s.project === project && !taken.has(s.id) && !recent.has(s.id)).map((s): Chat => ({ key: s.id, session: s.id, sid: s.id, title: s.title || s.last_prompt || "Untitled", agent: s.provider, tone: "idle", at: Date.parse(s.last_active) })),
+  ].map((c: Chat): Chat => {
+    const mine = marks[markedId(marks, [tasks.find((x) => x.id === c.task)?.session_id, c.sid]) ?? ""];
+    return mine ? { ...c, title: mine.name || c.title, pinned: mine.pinned } : c;
+  }).sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || b.at - a.at);
   if (needle) return all.filter((c) => c.title.toLowerCase().includes(needle)).slice(0, 20);
-  return all.filter((c, i) => i < PER_PROJECT || isOn(c, active));
+  return all.filter((c, i) => c.pinned || i < PER_PROJECT || isOn(c, active));
 }
 
 export function ProjectTree({ projects, groups, tasks, sessions, active, onProject, onChat, onAdd, onRefresh }: TreeProps) {
   const [toggled, setToggled] = useState(kept.toggled);
   const [past, setPast] = useState(kept.past);
   const [find, setFind] = useState("");
+  const marks = useMarks();
   const needle = find.trim().toLowerCase();
   const loadPast = () => { sessionHistory().then((rows) => setPast((kept.past = rows))).catch(() => setPast([])); };
-  useEffect(loadPast, [tasks.length, sessions.length]);
+  useEffect(loadPast, [tasks.length, sessions.length, marks]);
   const isOpen = (key: string, byDefault: boolean) => toggled[key] ?? byDefault;
   const toggle = (key: string, byDefault: boolean) => {
     setToggled((t) => (kept.toggled = { ...t, [key]: !(t[key] ?? byDefault) }));
@@ -69,7 +74,7 @@ export function ProjectTree({ projects, groups, tasks, sessions, active, onProje
   }, [activeChat, activeProject?.name, activeGroup]);
 
 
-  const openProject = (p: ProjectInfo) => isOpen(`p:${p.name}`, chatsOf(p.name, tasks, sessions, past ?? [], active).some((c) => c.tone !== "idle"));
+  const openProject = (p: ProjectInfo) => isOpen(`p:${p.name}`, chatsOf(p.name, tasks, sessions, past ?? [], active, marks).some((c) => c.tone !== "idle"));
   const allClosed = !projects.some(openProject) && !shown.some((g) => isOpen(`g:${g.key}`, true) && shown.length > 1);
   const toggleAll = () => setToggled((t) => (kept.toggled = {
     ...t,
@@ -78,9 +83,9 @@ export function ProjectTree({ projects, groups, tasks, sessions, active, onProje
   }));
 
   const dotOf = (p: ProjectInfo, chats: Chat[]): Tone => (p.tone !== "need" && chats.some((c) => c.tone === "work") ? "work" : p.tone);
-  const found = (p: ProjectInfo) => !needle || p.name.toLowerCase().includes(needle) || chatsOf(p.name, tasks, sessions, past ?? [], active, needle).length > 0;
+  const found = (p: ProjectInfo) => !needle || p.name.toLowerCase().includes(needle) || chatsOf(p.name, tasks, sessions, past ?? [], active, marks, needle).length > 0;
   const projectRow = (p: ProjectInfo) => {
-    const chats = chatsOf(p.name, tasks, sessions, past ?? [], active, p.name.toLowerCase().includes(needle) ? "" : needle);
+    const chats = chatsOf(p.name, tasks, sessions, past ?? [], active, marks, p.name.toLowerCase().includes(needle) ? "" : needle);
     const live = chats.some((c) => c.tone !== "idle");
     const dot = dotOf(p, chats);
     const key = `p:${p.name}`;
@@ -105,6 +110,7 @@ export function ProjectTree({ projects, groups, tasks, sessions, active, onProje
                 <button type="button" ref={isOn(c, active) ? reveal : undefined} aria-current={isOn(c, active) || undefined} className={`ide-row ide-row-chat ${isOn(c, active) ? "ide-row-on" : ""}`} onClick={() => onChat(p.name, { task: c.task, session: c.session })}>
                   <span className="ide-mark" role="img" aria-label={providerName(c.agent)} title={providerName(c.agent)}><AgentIcon provider={c.agent} size={13} /></span>
                   <span className="ide-row-name">{c.title}</span>
+                  {c.pinned && <span className="ide-pin" role="img" aria-label="pinned"><PushPinIcon size={11} /></span>}
                   {c.tone !== "idle" && <Mark tone={c.tone} />}
                   <span className="ide-row-time">{duration(Date.now() - c.at)}</span>
                 </button>
@@ -137,7 +143,7 @@ export function ProjectTree({ projects, groups, tasks, sessions, active, onProje
         const open = !!needle || isOpen(key, true);
         const mine = projects.filter((p) => (shown.length === 1 || (p.group || "other") === g.key) && found(p));
         if (needle && mine.length === 0) return null;
-        const dots = mine.map((p) => dotOf(p, chatsOf(p.name, tasks, sessions, past ?? [], active)));
+        const dots = mine.map((p) => dotOf(p, chatsOf(p.name, tasks, sessions, past ?? [], active, marks)));
         const dot = dots.includes("need") ? "need" : dots.includes("work") ? "work" : "";
         return (
           <div key={g.key}>

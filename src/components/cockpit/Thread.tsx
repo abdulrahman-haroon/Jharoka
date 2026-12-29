@@ -68,13 +68,15 @@ export function Feed({ children, follow }: { children: ReactNode; follow: unknow
   const box = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
+  const lastTop = useRef(0);
   const [away, setAway] = useState({ top: false, bottom: false });
 
   const measure = () => {
     const el = box.current;
     if (!el) return;
     const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
-    pinned.current = gap < 80;
+    pinned.current = gap < 80 || (pinned.current && el.scrollTop >= lastTop.current);
+    lastTop.current = el.scrollTop;
     const next = { top: el.scrollTop > 600, bottom: gap > 240 };
     setAway((cur) => (cur.top === next.top && cur.bottom === next.bottom ? cur : next));
   };
@@ -90,6 +92,7 @@ export function Feed({ children, follow }: { children: ReactNode; follow: unknow
     toBottom();
     const watch = new ResizeObserver(() => { if (pinned.current) toBottom(); measure(); });
     watch.observe(content);
+    watch.observe(box.current!);
     return () => watch.disconnect();
   }, []);
 
@@ -292,9 +295,9 @@ export function SessionThread({ id, provider, running, agent }: { id: string; pr
   const [error, setError] = useState("");
   const paths = usePaths(id);
   const { lightbox } = paths;
+  useEffect(() => { setData(null); }, [id, agent]);
   useEffect(() => {
     let alive = true;
-    setData(null);
     setError("");
     const load = () => (agent ? readAgentThread(id, agent) : readSessionThread(id)).then((d) => alive && setData(d)).catch((e) => alive && setError(String(e)));
     load();
