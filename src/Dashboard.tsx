@@ -109,7 +109,10 @@ export default function Dashboard() {
   const [target, setTarget] = useState<Nav | null>(null);
   const [gridProject, setGridProject] = useState("");
 
-  const openCockpit = useCallback((name: string, target: { task?: string | null; session?: string | null; fresh?: boolean } = {}) => {
+  const routeChat = useRef((target: { task?: string | null; session?: string | null; fresh?: boolean }): typeof target | null => target);
+  const openCockpit = useCallback((name: string, wanted: { task?: string | null; session?: string | null; fresh?: boolean } = {}, stay = false) => {
+    const target = stay ? wanted : routeChat.current(wanted);
+    if (!target) return;
     setOpenSessionId(null);
     setMenu(false);
     setCockpit((c) => ({ project: name, task: target.task ?? null, session: target.session ?? null, fresh: target.fresh, seq: c.seq + 1 }));
@@ -256,7 +259,7 @@ export default function Dashboard() {
     setMenu(false);
     setOpenSessionId(null);
     if (id === "setup") setSetupTab("agents");
-    if (id === "cockpit") { openCockpit(cockpit.project || infos[0]?.name || "", cockpit); return; }
+    if (id === "cockpit") { openCockpit(cockpit.project || infos[0]?.name || "", cockpit, true); return; }
     setPage(id as PageId);
   };
 
@@ -354,20 +357,20 @@ export default function Dashboard() {
 
   const saveGrids = (next: Grid[]) => setGridsJson(JSON.stringify(next));
   const openGrid = (id: string) => { setMenu(false); setOpenSessionId(null); setGridId(id); setShownPane(null); setPage("grid"); };
-  revealRef.current = (n) => {
-    const task = agentTasks.find((t) => t.id === n.task) ?? agentTasks.find((t) => !!n.session && t.session_id === n.session);
-    const ids = [n.session, task?.session_id, task?.resumed].filter(Boolean);
-    const same = (t: ChatTab) => (!!task && t.task === task.id) || (!!t.session && ids.includes(t.session));
+  routeChat.current = (target) => {
+    const task = agentTasks.find((t) => t.id === target.task) ?? agentTasks.find((t) => !!target.session && (t.session_id === target.session || t.resumed === target.session));
+    const ids = [target.session, task?.session_id, task?.resumed].filter(Boolean);
+    const same = (t: ChatTab) => (!!target.task && t.task === target.task) || (!!task && t.task === task.id) || (!!t.session && ids.includes(t.session));
     for (const g of grids) {
       const pane = g.panes.find(same);
       if (!pane) continue;
       openGrid(g.id);
       setShownPane((last) => ({ id: pane.id, seq: (last?.seq ?? 0) + 1 }));
-      return;
+      return null;
     }
-    const tab = chats.find(same);
-    openCockpit(n.project, { task: task?.id ?? (n.task || null), session: tab?.session ?? (n.session || null) });
+    return task ? { ...target, task: task.id } : target;
   };
+  revealRef.current = (n) => openCockpit(n.project, { task: n.task || null, session: chats.find((t) => !!n.session && t.session === n.session)?.session ?? n.session });
   const keepChats = (list: ChatTab[]) => setChats((all) => [...all, ...list.filter((c) => (c.task || c.session) && !all.some((t) => sameChat(t, c)))].slice(-MAX_TABS));
   const intoGrid = (id: string, chat: ChatTab, list: Grid[] = grids) => {
     const pane: Pane = { ...chat, id: crypto.randomUUID() };
