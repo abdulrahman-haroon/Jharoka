@@ -299,7 +299,7 @@ function TurnTable({ task }: { task: AgentTask }) {
   );
 }
 
-function CostTab({ task, row }: { task: AgentTask | null; row: SessionRow | null }) {
+function CostTab({ task, row, whole }: { task: AgentTask | null; row: SessionRow | null; whole?: number }) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     if (task?.status !== "working" && task?.status !== "waiting") return;
@@ -310,7 +310,10 @@ function CostTab({ task, row }: { task: AgentTask | null; row: SessionRow | null
   if (task) {
     const started = Date.parse(task.started);
     rows.push(["Model", task.model || "Claude"]);
-    rows.push(["Cost at API prices", task.cost_usd != null ? money(task.cost_usd) : "Not reported yet"]);
+    if (whole) {
+      rows.push(["Whole chat, at API prices", money(whole)]);
+      if (task.cost_usd != null) rows.push(["Since it was opened here", money(task.cost_usd)]);
+    } else rows.push(["Cost at API prices", task.cost_usd != null ? money(task.cost_usd) : "Not reported yet"]);
     if (Number.isFinite(started)) {
       rows.push(["Started", clock(started)]);
       rows.push([task.status === "working" || task.status === "waiting" ? "Running for" : "Since start", duration(now - started)]);
@@ -334,7 +337,7 @@ function CostTab({ task, row }: { task: AgentTask | null; row: SessionRow | null
   );
 }
 
-export function Inspector({ chats, project, task, row, wide, picked, canSwitchNow, onPickModel, onWide, onClose }: { chats: React.ReactNode; project: string; task: AgentTask | null; row: SessionRow | null; wide: boolean; picked: string; canSwitchNow: boolean; onPickModel: (id: string) => void; onWide: () => void; onClose: () => void }) {
+export function Inspector({ chats, project, task, row, whole, wide, picked, canSwitchNow, onPickModel, onWide, onClose }: { chats: React.ReactNode; project: string; task: AgentTask | null; row: SessionRow | null; whole?: number; wide: boolean; picked: string; canSwitchNow: boolean; onPickModel: (id: string) => void; onWide: () => void; onClose: () => void }) {
   const [tab, setTab] = useState<Tab>("chats");
   const changes = useChanges(task, row);
   const changed = changes.files.length + (changes.changes?.untracked.length ?? 0);
@@ -376,7 +379,7 @@ export function Inspector({ chats, project, task, row, wide, picked, canSwitchNo
         {tab === "session" && <SessionTab task={task} row={row} picked={picked} canSwitchNow={canSwitchNow} onPickModel={onPickModel} />}
         {tab === "plan" && <PlanTab task={task} />}
         {tab === "plugins" && <PluginsTab task={task} row={row} />}
-        {tab === "cost" && <CostTab task={task} row={row} />}
+        {tab === "cost" && <CostTab task={task} row={row} whole={whole} />}
       </div>
       <div className="ck-tabs ck-tabs-foot" role="tablist" aria-label="Chat details" onKeyDown={onTabKey}>
         {tabs.filter((t) => t.foot).map(tabButton)}

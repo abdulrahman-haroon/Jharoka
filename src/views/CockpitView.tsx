@@ -562,7 +562,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
       {inspector && (
         <>
           {!side && <div className="ck-resizer" role="separator" aria-orientation="vertical" aria-label="Resize the inspector" aria-valuenow={insp} aria-valuemin={MIN_INSPECTOR} aria-valuemax={maxInspector} tabIndex={0} onPointerDown={dragInspector} onKeyDown={nudgeInspector} onDoubleClick={() => setWide((w) => !w)} style={{ right: insp - 3 }} />}
-          <Inspector chats={chats} project={project} task={task} row={row} wide={wide} picked={liveTask ? "" : modelPick} canSwitchNow={liveTask} onPickModel={pickModel} onWide={() => setWide((w) => !w)} onClose={toggleInspector} />
+          <Inspector chats={chats} project={project} task={task} row={row} whole={task?.agent === "claude" ? liveSession?.cost ?? history.find((s) => s.id === task.session_id)?.cost : undefined} wide={wide} picked={liveTask ? "" : modelPick} canSwitchNow={liveTask} onPickModel={pickModel} onWide={() => setWide((w) => !w)} onClose={toggleInspector} />
         </>
       )}
       {pluginsOpen && <PluginsModal onClose={() => setPluginsOpen(false)} />}
