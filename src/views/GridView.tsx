@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { markSessionChecked, sessionHistory, type SessionRow } from "../api";
-import { AgentIcon } from "../components/Agents";
+import { AgentIcon, providerName } from "../components/Agents";
 import { CloseIcon, GridIcon, PlusIcon } from "../components/Icons";
 import { ProjectMark } from "../components/ProjectMark";
 import type { ChatTab } from "../components/ide/Tabs";
 import { CockpitView, type CockpitTarget } from "./CockpitView";
 import { fits, layout, MIN_PANE_H, sameChat, type Grid, type Pane } from "../features/grids";
+import { since } from "../format";
 import "../code.css";
 import "../grid.css";
 
@@ -62,33 +63,55 @@ function Cell({ pane, shared, maxed, hidden, onUpdate, onLeave, onMax, onMove, o
   );
 }
 
+const plain = (title: string) => title.replace(/^[#>\s-]+/, "").replace(/\*\*|`/g, "").replace(/\s+/g, " ").trim() || "Untitled";
+
 function AddChat({ grid, shared, onPick, onClose }: { grid: Grid; shared: Shared; onPick: (chat: ChatTab) => void; onClose: () => void }) {
   const [query, setQuery] = useState("");
   const [past, setPast] = useState<SessionRow[]>([]);
   useEffect(() => { sessionHistory().then(setPast).catch(() => {}); }, []);
   const live = shared.tasks.filter((t) => t.status !== "stopped");
   const taken = new Set(live.flatMap((t) => [t.session_id, t.resumed]));
-  const all: ChatTab[] = [
-    ...live.map((t) => ({ project: t.project, task: t.id, session: t.resumed ?? t.session_id, title: t.items.find((i) => i.kind === "you")?.text ?? "New chat", agent: t.agent })),
-    ...past.filter((s) => !s.saved && !taken.has(s.id)).map((s) => ({ project: s.project, task: null, session: s.id, title: s.marks.name || s.title || s.last_prompt || "Untitled", agent: s.provider })),
+  const all: (ChatTab & { at: string })[] = [
+    ...live.map((t) => ({ project: t.project, task: t.id, session: t.resumed ?? t.session_id, title: t.items.find((i) => i.kind === "you")?.text ?? "New chat", agent: t.agent, at: t.started })),
+    ...past.filter((s) => !s.saved && !taken.has(s.id)).map((s) => ({ project: s.project, task: null, session: s.id, title: s.marks.name || s.title || s.last_prompt || "Untitled", agent: s.provider, at: s.last_active })),
   ];
   const needle = query.trim().toLowerCase();
   const match = (text: string) => !needle || text.toLowerCase().includes(needle);
   const chats = all.filter((c) => !grid.panes.some((p) => sameChat(p, c)) && match(`${c.project} ${c.title}`)).slice(0, 40);
   const projects = shared.projects.filter((p) => match(p.name)).slice(0, needle ? 8 : 4);
   return (
-    <div className="code-quick-back" onMouseDown={(e) => e.target === e.currentTarget && onClose()} onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); onClose(); } }}>
-      <div className="code-quick grid-pick" role="dialog" aria-label="Add a chat">
-        <input className="sh-input code-input" autoFocus value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search chats or projects" aria-label="Search chats or projects" />
-        <ul>
-          {projects.map((p) => (
-            <li key={`new:${p.name}`}><button type="button" className="code-row" onClick={() => onPick({ project: p.name, task: null, session: null, title: "New task" })}><PlusIcon size={13} /><span className="code-name">New task<small>{p.name}</small></span></button></li>
-          ))}
-          {chats.map((c) => (
-            <li key={c.task ?? c.session}><button type="button" className="code-row" onClick={() => onPick(c)}><ProjectMark project={c.project} />{c.agent && <AgentIcon provider={c.agent} size={13} />}<span className="code-name">{c.title}<small>{c.project}</small></span></button></li>
-          ))}
-          {projects.length === 0 && chats.length === 0 && <li className="code-empty">No chat or project matches.</li>}
-        </ul>
+    <div className="code-quick-back add-chat-back" onMouseDown={(e) => e.target === e.currentTarget && onClose()} onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); onClose(); } }}>
+      <div className="add-chat" role="dialog" aria-label="Add a chat">
+        <header>
+          <h2>Add a chat to {grid.name}</h2>
+          <button type="button" className="sh-icon-btn" aria-label="Close" title="Close (Esc)" onClick={onClose}><CloseIcon size={12} /></button>
+        </header>
+        <input className="sh-input" autoFocus value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search chats or projects" aria-label="Search chats or projects" />
+        <div className="add-chat-body">
+          {projects.length > 0 && <>
+            <h3>Start a new chat</h3>
+            <div className="add-chat-new">
+              {projects.map((p) => (
+                <button key={p.name} type="button" title={`New task in ${p.name}`} onClick={() => onPick({ project: p.name, task: null, session: null, title: "New task" })}><ProjectMark project={p.name} /><span>{p.name}</span><PlusIcon size={12} /></button>
+              ))}
+            </div>
+          </>}
+          {chats.length > 0 && <>
+            <h3>{needle ? "Matching chats" : "Recent chats"}</h3>
+            <ul>
+              {chats.map((c) => (
+                <li key={c.task ?? c.session}>
+                  <button type="button" onClick={() => onPick({ project: c.project, task: c.task, session: c.session, title: c.title, agent: c.agent })}>
+                    <ProjectMark project={c.project} />
+                    <span className="add-chat-text"><b>{plain(c.title)}</b><small>{c.agent && <><AgentIcon provider={c.agent} size={12} /> {providerName(c.agent)} · </>}{c.project}</small></span>
+                    <time>{c.task ? "Open now" : `${since(c.at)} ago`}</time>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </>}
+          {projects.length === 0 && chats.length === 0 && <p className="sh-s sh-t3">No chat or project matches.</p>}
+        </div>
       </div>
     </div>
   );
@@ -152,6 +175,8 @@ export function GridView({ grid, shared, onChange, onAdd, onLeave, onFocus, reve
       <div className="grid-bar">
         <GridIcon size={14} />
         <input className="grid-name" key={grid.id} defaultValue={grid.name} maxLength={30} aria-label="Group name" title="Rename this group" onBlur={(e) => { const name = e.target.value.trim(); if (name && name !== grid.name) onChange({ ...grid, name }); else e.target.value = grid.name; }} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} />
+        <span className="sh-grow" />
+        <span className="sh-s sh-t3 grid-hint">{one ? "Press Esc to go back to the grid" : "Drag a chat's title bar to move it, double-click to maximise"}</span>
         <div className="grid-size" onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setSizing(false); }} onKeyDown={(e) => { if (e.key === "Escape") setSizing(false); }}>
           <button type="button" className="sh-btn" aria-expanded={sizing} title="Columns × rows" onClick={() => setSizing(!sizing)}>{grid.size ? `${grid.size[0]} × ${grid.size[1]}` : "Auto size"}</button>
           {sizing && (
@@ -169,8 +194,6 @@ export function GridView({ grid, shared, onChange, onAdd, onLeave, onFocus, reve
           )}
         </div>
         <button type="button" className="sh-btn" onClick={() => setAdding(true)}><PlusIcon size={13} />Add chat</button>
-        <span className="sh-grow" />
-        <span className="sh-s sh-t3 grid-hint">{one ? "Press Esc to go back to the grid" : "Drag a chat's title bar to move it, double-click to maximise"}</span>
       </div>
       <div ref={box} className="grid-cells" style={{ gridTemplateColumns: `repeat(${one ? 1 : cols}, minmax(0, 1fr))`, gridAutoRows: one ? "100%" : `${rowHeight}px` }}>
         {grid.panes.map((p) => (
