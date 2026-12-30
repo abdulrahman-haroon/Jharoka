@@ -160,6 +160,8 @@ pub struct Task {
     pub allow_all: bool,
     pub local: bool,
     pub remote: bool,
+    #[serde(skip)]
+    pub agents_running: bool,
     pub effort: String,
     pub worktree: Option<crate::isolation::Worktree>,
     pub lean: bool,
@@ -333,6 +335,7 @@ impl Task {
             allow_all: false,
             local: false,
             remote: false,
+            agents_running: false,
             effort: String::new(),
             worktree: None,
             lean: false,
@@ -424,6 +427,9 @@ impl Task {
         match v["type"].as_str() {
             Some("system") if v["subtype"] == "init" => self.apply_init(&v),
             Some("system") if v["subtype"] == "context" => self.apply_context(&v),
+            Some("system") if v["subtype"] == "background_tasks_changed" => {
+                self.agents_running = v["tasks"].as_array().into_iter().flatten().any(|t| t["task_type"].as_str().is_some_and(|k| ["agent", "workflow", "teammate"].iter().any(|a| k.contains(a))));
+            }
             Some("system") if v["subtype"] == "bridge_state" => self.remote = v["state"] == "connected",
             Some("assistant") => {
                 self.apply_usage(&v);
@@ -459,9 +465,11 @@ impl Task {
     }
 
     fn apply_init(&mut self, v: &Value) {
-        if self.remote && self.status == Status::Idle {
+        if self.status == Status::Idle {
             self.status = Status::Working;
-            self.push("note", "Sent from your phone.".into());
+            if self.remote {
+                self.push("note", "Sent from your phone.".into());
+            }
         }
         if let Some(id) = v["session_id"].as_str() {
             self.session_id = Some(id.to_string());
@@ -791,6 +799,9 @@ impl Tasks {
         if local && images.iter().any(|i| i.media_type == "application/pdf") {
             return Err("Local models can't read PDF files.".into());
         }
+        if let Some(name) = model.and_then(crate::local::name_of).filter(|_| !images.is_empty()) {
+            crate::local::accepts_pictures(name)?;
+        }
         let effort = effort.filter(|_| !local);
         let id = self.next_id()?;
         let mut task = Task::new(id.clone(), project.to_string(), folder)?;
@@ -1041,6 +1052,12 @@ impl Tasks {
         if message.is_empty() {
             return Err("The message must be between 1 and 20,000 characters.".into());
         }
+        if !images.is_empty() {
+            let (local, model) = self.with(id, |e| (e.task.local, e.task.model.clone()))?;
+            if local {
+                crate::local::accepts_pictures(&model)?;
+            }
+        }
         let (line, stdin) = self.with(id, |e| {
             if e.task.status != Status::Idle {
                 return Err(format!("{} is still working on the last message.", agent_name(e.task.agent)));
@@ -1208,6 +1225,14 @@ mod tests {
         let dir = sandbox("init");
         let mut t = task(&dir);
         t.apply_line(r#"{"type":"system","subtype":"init","session_id":"abc"}"#);
+        t.apply_line(r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_type":"local_bash"}]}"#);
+        assert!(!t.agents_running);
+        t.apply_line(r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_type":"local_agent"}]}"#);
+        t.apply_line(r#"{"type":"result","subtype":"success","is_error":false,"result":"","session_id":"abc"}"#);
+        assert!(t.agents_running && t.status == Status::Idle);
+        t.apply_line(r#"{"type":"system","subtype":"background_tasks_changed","tasks":[]}"#);
+        t.apply_line(r#"{"type":"system","subtype":"init","session_id":"abc"}"#);
+        assert!(!t.agents_running && t.status == Status::Working);
         assert_eq!(t.session_id.as_deref(), Some("abc"));
         std::fs::remove_dir_all(dir).unwrap();
     }

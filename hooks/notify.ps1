@@ -74,6 +74,11 @@ try {
         $evt | Add-Member -NotePropertyName message -NotePropertyValue "Wants to use $($evt.tool_name)" -Force
     }
 
+    # Claude ends its turn while sub-agents still run and wakes itself when they finish: not done yet.
+    if ($evt.hook_event_name -eq 'Stop' -and @($evt.background_tasks | Where-Object { $_.type -in 'subagent', 'workflow', 'teammate', 'cloud session' -and $_.status -in 'running', 'pending' }).Count) {
+        $evt.hook_event_name = 'AgentsRunning'
+    }
+
     if ($evt.hook_event_name -eq 'PermissionRequest') {
         $settingsFile = Join-Path $dir 'settings.json'
         if (-not (Test-Path $settingsFile) -or -not (Test-AgentPulseRunning)) { exit 0 }

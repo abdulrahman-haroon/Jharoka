@@ -15,6 +15,7 @@ use tauri::AppHandle;
 const MAX_FILE_BYTES: u64 = 1024 * 1024;
 const REPLAY_BYTES: u64 = 256 * 1024;
 const MAX_TEXT_CHARS: usize = 200;
+const AGENTS_RUNNING: &str = "Waiting for sub-agents";
 
 #[derive(Clone, Copy, Serialize, PartialEq, Eq, Debug)]
 #[serde(rename_all = "snake_case")]
@@ -208,6 +209,14 @@ pub fn apply(store: &mut HashMap<String, Live>, e: &HookEvent, now: Timestamp) -
         "SessionStart" => (State::Done, None),
         "UserPromptSubmit" => (State::Working, None),
         "Stop" => (State::Done, alert(AlertKind::Done, format!("{agent} finished: {project}"), "Task complete.".into()).map(|a| Alert { took_secs: took, ..a })),
+        "AgentsRunning" => {
+            let since = store.get(&e.session_id).filter(|l| l.state == State::Working).map_or(since, |l| l.since);
+            if !e.session_id.is_empty() {
+                store.insert(e.session_id.clone(), Live { state: State::Working, since, project, message: AGENTS_RUNNING.into(), terminal, agent_pid });
+            }
+            return None;
+        }
+        "Notification" if e.notification_type == "idle_prompt" && store.get(&e.session_id).is_some_and(|l| l.state == State::Working && l.message == AGENTS_RUNNING) => return None,
         // Claude Code also sends an "idle" reminder after a finished turn; don't re-alert for it.
         "Notification" if e.notification_type == "idle_prompt" && prev == Some(State::Done) => (State::Done, None),
         "Notification" => (State::NeedsYou, alert(AlertKind::NeedsYou, format!("{agent} needs you: {project}"), message.clone())),
@@ -345,6 +354,10 @@ mod tests {
     #[test]
     fn codex_events_are_named_codex() {
         let mut s = HashMap::new();
+        assert!(apply(&mut s, &ev("AgentsRunning", "w"), Timestamp::now()).is_none());
+        assert!(apply(&mut s, &HookEvent { notification_type: "idle_prompt".into(), ..ev("Notification", "w") }, Timestamp::now()).is_none());
+        assert_eq!(s["w"].state, State::Working);
+        assert!(apply(&mut s, &ev("Stop", "w"), Timestamp::now()).is_some());
         let a = apply(&mut s, &HookEvent { agent: "codex".into(), ..ev("Stop", "c") }, Timestamp::now()).unwrap();
         assert_eq!(a.title, "Codex finished: demo");
         apply(&mut s, &ev("Interrupt", "c"), Timestamp::now());

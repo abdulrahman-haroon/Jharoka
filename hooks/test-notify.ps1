@@ -98,6 +98,14 @@ try {
     $ev = Get-Content (Join-Path $data 'events.jsonl') | Select-Object -Last 1 | ConvertFrom-Json
     Assert 'codex permission request: recorded as needs-you, never answered' (-not $out -and $ev.event -eq 'Notification' -and $ev.agent -eq 'codex') "$out $($ev | ConvertTo-Json -Compress)"
 
+    $null = '{"hook_event_name":"Stop","session_id":"a1","cwd":"C:\\code\\demo","background_tasks":[{"type":"subagent","status":"running"}]}' | powershell -NoProfile -ExecutionPolicy Bypass -File $script
+    $ev = Get-Content (Join-Path $data 'events.jsonl') | Select-Object -Last 1 | ConvertFrom-Json
+    Assert 'stop with a sub-agent still running: not recorded as finished' ($ev.event -eq 'AgentsRunning') "$($ev | ConvertTo-Json -Compress)"
+
+    $null = '{"hook_event_name":"Stop","session_id":"a1","cwd":"C:\\code\\demo","background_tasks":[{"type":"shell","status":"running"}]}' | powershell -NoProfile -ExecutionPolicy Bypass -File $script
+    $ev = Get-Content (Join-Path $data 'events.jsonl') | Select-Object -Last 1 | ConvertFrom-Json
+    Assert 'stop with only a background command: finished' ($ev.event -eq 'Stop') "$($ev | ConvertTo-Json -Compress)"
+
     $left = @(Get-ChildItem (Join-Path $data 'decisions')).Count
     Assert 'no leftover answer files' ($left -eq 0) "$left left"
 } finally {

@@ -3233,7 +3233,8 @@ fn spawn_monitor(app: AppHandle) {
         loop {
             let state = app.state::<AppState>();
             let tasks = state.tasks.list();
-            for (id, status) in newly_finished(&mut busy, tasks.iter().map(|t| (t.id.as_str(), t.status))) {
+            let held = |t: &workspace::Task| if t.agents_running && t.status == workspace::Status::Idle { workspace::Status::Working } else { t.status };
+            for (id, status) in newly_finished(&mut busy, tasks.iter().map(|t| (t.id.as_str(), held(t)))) {
                 let Some(t) = tasks.iter().find(|t| t.id == id) else { continue };
                 if t.items.last().is_some_and(|i| i.text.starts_with("Interrupted.")) {
                     continue;
