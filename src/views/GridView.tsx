@@ -50,7 +50,7 @@ function Cell({ pane, shared, maxed, hidden, onUpdate, onLeave, onMax, onMove, o
         onChat={open}
         onSelected={selected}
         draftKey={pane.id}
-        lead={<ProjectMark project={target.project} />}
+        lead={<><ProjectMark project={target.project} /><span className="grid-project" title={target.project}>{target.project}</span></>}
         side={<>
           <button type="button" className="sh-icon-btn" title={maxed ? "Back to the grid (Esc)" : "Maximise"} aria-label={maxed ? "Back to the grid" : "Maximise"} aria-pressed={maxed} onClick={onMax}>
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d={maxed ? "M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5" : "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"} /></svg>

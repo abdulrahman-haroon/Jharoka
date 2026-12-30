@@ -14,6 +14,7 @@
 .grid-cell .ck-head { cursor: grab; user-select: none; }
 .grid-cell[data-voice] .ck-head { box-shadow: inset 0 2px 0 var(--sh-accent); }
 .grid-cell .ck-title { min-width: 40px; font-size: 13px; }
+.grid-project { flex: 0 1 auto; min-width: 0; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; color: var(--sh-t2); }
 .grid-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; border: 0; background: var(--sh-bg); color: var(--sh-t3); font: 13px var(--sh-font); cursor: pointer; }
 .grid-empty:hover { background: var(--sh-hover); color: var(--sh-t1); }
 .grid-pick ul { max-height: 50vh; margin: 0; padding: 0; list-style: none; }
