@@ -179,6 +179,15 @@ pub async fn prepare(name: &str) -> Result<(), String> {
     call(reqwest::Method::POST, "/api/create", Some(json!({ "model": name, "from": name, "parameters": { "num_ctx": CONTEXT }, "stream": false })), 600).await.map(drop)
 }
 
+pub fn accepts_pictures(name: &str) -> Result<(), String> {
+    check(name)?;
+    let show = tauri::async_runtime::block_on(call(reqwest::Method::POST, "/api/show", Some(json!({ "model": name })), 10))?;
+    if show["capabilities"].as_array().is_some_and(|c| c.iter().any(|c| c == "vision")) {
+        return Ok(());
+    }
+    Err("This local model can't see pictures. Remove the picture, or pick a model that can.".into())
+}
+
 fn check(name: &str) -> Result<(), String> {
     valid_name(name).then_some(()).ok_or_else(|| "That isn't a model name Jharoka can use (cloud models are not allowed).".into())
 }
