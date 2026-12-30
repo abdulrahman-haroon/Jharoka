@@ -6,6 +6,7 @@ import { BellIcon, BellOffIcon, ChevronIcon, CloseIcon, ExternalIcon, GraphIcon,
 import { Graph } from "./components/Graph";
 import { AgentList, providerName } from "./components/Agents";
 import { ApprovalCard } from "./components/ApprovalCard";
+import { TaskAskCard } from "./components/TaskAskCard";
 import { Logo } from "./components/Logo";
 import { gigabytes, useMachine } from "./features/machine";
 import { ClosedChip, MuteControl } from "./components/SessionCard";
@@ -161,7 +162,7 @@ export default function Widget() {
   const [showLimits, setShowLimits] = useState(() => load(SHOW_LIMITS_KEY, true));
   const [failed, setFailed] = useState<{ id: string; error: string } | null>(null);
   const ref = useRef<HTMLDivElement>(null);
-  const pending = data?.approvals.length ?? 0;
+  const pending = (data?.approvals.length ?? 0) + (data?.asks.length ?? 0);
   useEffect(() => setFast(pending > 0), [pending]); // approvals count down: poll faster
 
   // Dismissed rows stay hidden until the session does something new (its last activity moves).
@@ -369,6 +370,7 @@ export default function Widget() {
 
       {/* Approvals are urgent: shown even when collapsed. */}
       {data?.approvals.map((a) => <ApprovalCard key={a.request_id} a={a} compact />)}
+      {data?.asks.map((a) => <TaskAskCard key={a.task + a.request_id} a={a} />)}
 
       {!shrunk && !data && (
         <div className="w-body w-loading" role="status" aria-live="polite">

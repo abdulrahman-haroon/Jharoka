@@ -227,6 +227,7 @@ pub struct Dashboard {
     pub replies: Vec<ReplyView>,
     /// Permission prompts waiting for an answer here (filled in by lib.rs).
     pub approvals: Vec<ApprovalView>,
+    pub asks: Vec<crate::workspace::Ask>,
     /// Sub-agents running across the sessions on the board.
     pub agents_running: usize,
     /// Plan usage the agents report about themselves (Codex), newest first.
@@ -460,6 +461,7 @@ pub fn build<'a>(
         working: 0,
         replies: vec![],
         approvals: vec![],
+        asks: vec![],
         agents_running: 0,
         limits: vec![],
         claude_status: None,

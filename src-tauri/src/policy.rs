@@ -118,13 +118,17 @@ fn deleting(words: &[String]) -> bool {
         || (has("git") && has("reset") && has("--hard"))
 }
 
-pub fn looks_destructive(command: &str) -> bool {
-    segments(command).iter().any(|w| deleting(w) || (w.first().is_some_and(|h| h == "git") && w.iter().any(|x| x == "push")))
+fn pushing(words: &[String]) -> bool {
+    let has = |w: &str| words.iter().any(|x| x == w);
+    words.first().is_some_and(|h| h == "git" || SHELLS.contains(&h.as_str())) && has("git") && has("push")
 }
 
-pub fn blocks_allow_all(command: &str, root: &Path) -> bool {
-    let forced_push = segments(command).iter().any(|w| w.first().is_some_and(|h| h == "git") && w.iter().any(|x| x == "push") && w.iter().any(|t| t.starts_with("--force") || t == "-f" || t == "--delete" || t.starts_with(':') || t.starts_with('+')));
-    forced_push || segments(command).iter().any(|w| deleting(w)) && leaves_project(command, root)
+pub fn looks_destructive(command: &str) -> bool {
+    segments(command).iter().any(|w| deleting(w) || pushing(w))
+}
+
+pub fn blocks_allow_all(command: &str) -> bool {
+    segments(command).iter().any(|w| pushing(w) && w.iter().any(|t| t.starts_with("--force") || t == "-f" || t == "--delete" || t.starts_with(':') || t.starts_with('+')))
 }
 
 pub fn deletes_outside(command: &str, root: &Path) -> bool {
@@ -200,9 +204,9 @@ mod tests {
     #[test]
     fn words_inside_a_script_being_written_or_a_message_are_not_commands() {
         let script = "cd /repo && cat > \"$TEMP/fix.py\" <<'EOF'\nimport os\ndef f(x):\n    del x\n    return 'a {}'.format(1)\nEOF\npython \"$TEMP/fix.py\"";
-        assert!(!looks_destructive(script) && !blocks_allow_all(script, Path::new(".")));
-        assert!(!blocks_allow_all("echo \"rm -rf is dangerous\" > notes.txt", Path::new(".")));
-        assert!(!blocks_allow_all("python - <<'EOF'\nopen('a','w').write('rm -rf x')\nEOF", Path::new(".")));
+        assert!(!looks_destructive(script) && !blocks_allow_all(script));
+        assert!(!blocks_allow_all("echo \"rm -rf is dangerous\" > notes.txt"));
+        assert!(!blocks_allow_all("python - <<'EOF'\nopen('a','w').write('rm -rf x')\nEOF"));
     }
 
     #[test]
@@ -244,16 +248,26 @@ mod tests {
     }
 
     #[test]
-    fn allow_all_only_stops_for_deletes_that_leave_the_project_and_forced_pushes() {
-        let sb = Sandbox::new("allow-all");
+    fn allow_all_only_stops_for_forced_pushes() {
+        for ok in ["git push origin main", "rm -rf build", "rm -rf ../outside", "rm -rf ~/x", "git -C .. clean -fd", "Remove-Item -Recurse src"] {
+            assert!(!blocks_allow_all(ok), "{ok}");
+        }
+        for stop in ["git push --force origin main", "git push -f", "git push origin --delete old", "git push origin :old", "git push origin +main", "bash -c \"git push -f\""] {
+            assert!(blocks_allow_all(stop), "{stop}");
+        }
+    }
+
+    #[test]
+    fn deletes_that_leave_the_project_are_still_marked() {
+        let sb = Sandbox::new("marked");
         let root = sb.root();
         let here = root.to_string_lossy().trim_start_matches(r"\\?\").replace('\\', "/");
         let cd = format!("cd \"{here}\" && rm -rf build");
-        for ok in ["git push origin main", "rm -rf build", "rm -f src/a.rs 2>/dev/null", cd.as_str(), "git clean -fd", "git reset --hard HEAD~1", "find . -name '*.o' -delete", "Remove-Item -Recurse src", "bash -c \"rm -rf build\""] {
-            assert!(!blocks_allow_all(ok, &root), "{ok}");
+        for inside in ["rm -rf build", cd.as_str(), "git clean -fd", "find . -name '*.o' -delete"] {
+            assert!(!deletes_outside(inside, &root), "{inside}");
         }
-        for stop in ["rm -rf ../outside", "cd .. && rm -rf outside", "rm -rf /tmp/x", "rm -rf ~/x", "rm -rf \"$DIR\"", "rm -rf .", "rm -rf .git", "bash -c \"rm -rf ../outside\"", "git -C .. clean -fd", "git push --force origin main", "git push -f", "git push origin --delete old", "git push origin :old", "git push origin +main"] {
-            assert!(blocks_allow_all(stop, &root), "{stop}");
+        for outside in ["rm -rf ../outside", "cd .. && rm -rf outside", "rm -rf ~/x", "rm -rf .git", "bash -c \"rm -rf ../outside\""] {
+            assert!(deletes_outside(outside, &root), "{outside}");
         }
     }
 

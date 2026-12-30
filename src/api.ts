@@ -97,6 +97,7 @@ export type Dashboard = {
   working: number;
   replies: Reply[];
   approvals: Approval[];
+  asks: (TaskRequest & { task: string; project: string })[];
   agents_running: number;
   limits: PlanLimit[];
   claude_calibrated: boolean;

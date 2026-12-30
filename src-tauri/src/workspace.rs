@@ -102,6 +102,14 @@ pub struct Pending {
     input: Value,
 }
 
+#[derive(Serialize, Debug)]
+pub struct Ask {
+    pub task: String,
+    pub project: String,
+    #[serde(flatten)]
+    pub request: Pending,
+}
+
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct Queued {
     pub text: String,
@@ -271,8 +279,8 @@ fn question_for(request_id: &str, input: &Value) -> Pending {
     Pending { request_id: request_id.to_string(), tool: "AskUserQuestion".into(), summary: "Claude has a question".into(), detail, destructive: false, outside: false, voice_ok: false, kind: "question", questions, input: input.clone() }
 }
 
-fn stops_allow_all(p: &Pending, root: &Path) -> bool {
-    p.tool.starts_with("mcp__higgsfield__") || p.destructive && p.input["command"].as_str().is_none_or(|c| policy::blocks_allow_all(c, root))
+fn stops_allow_all(p: &Pending) -> bool {
+    p.tool.starts_with("mcp__higgsfield__") || p.destructive && p.input["command"].as_str().is_none_or(policy::blocks_allow_all)
 }
 
 fn pending_for(request_id: &str, tool: &str, input: &Value) -> Pending {
@@ -583,7 +591,7 @@ impl Task {
             Verdict::Ask => {
                 let mut pending = pending_for(request_id, tool, input);
                 pending.outside = pending.destructive && input["command"].as_str().is_some_and(|c| policy::deletes_outside(c, &self.root));
-                if self.allow_all && !stops_allow_all(&pending, &self.root) {
+                if self.allow_all && !stops_allow_all(&pending) {
                     self.note_change(tool, input);
                     out.replies.push(allow_line(request_id, input));
                     return;
@@ -668,7 +676,7 @@ impl Task {
     /// for the requests already waiting.
     pub fn enable_allow_all(&mut self) -> Vec<String> {
         self.allow_all = true;
-        let waiting: Vec<String> = self.pending.iter().filter(|p| p.kind == "permission" && !stops_allow_all(p, &self.root)).map(|p| p.request_id.clone()).collect();
+        let waiting: Vec<String> = self.pending.iter().filter(|p| p.kind == "permission" && !stops_allow_all(p)).map(|p| p.request_id.clone()).collect();
         waiting.iter().filter_map(|id| self.decide(id, true).ok()).collect()
     }
 
@@ -751,6 +759,10 @@ impl Tasks {
     fn with<T>(&self, id: &str, f: impl FnOnce(&mut Entry) -> T) -> Result<T, String> {
         let mut inner = self.0.lock().map_err(|e| e.to_string())?;
         inner.entries.get_mut(id).map(f).ok_or_else(|| "Unknown task.".to_string())
+    }
+
+    pub fn asks(&self) -> Vec<Ask> {
+        self.list().into_iter().flat_map(|t| t.pending.into_iter().map(move |request| Ask { task: t.id.clone(), project: t.project.clone(), request })).collect()
     }
 
     pub fn list(&self) -> Vec<Task> {
@@ -1228,7 +1240,7 @@ mod tests {
     }
 
     #[test]
-    fn allow_all_for_a_chat_stops_only_for_deletes_outside_the_project() {
+    fn allow_all_for_a_chat_stops_only_for_forced_pushes() {
         let dir = sandbox("allowall");
         let mut t = task(&dir);
         let first = t.apply_line(&request("r1", "Bash", json!({ "command": "git diff --stat" })));
@@ -1242,7 +1254,7 @@ mod tests {
         assert!(next.asked.is_none());
         let inside = t.apply_line(&request("r4", "Bash", json!({ "command": "rm -rf build" })));
         assert_eq!(behavior(&inside.replies[0]), "allow");
-        let risky = t.apply_line(&request("r3", "Bash", json!({ "command": "rm -rf ../elsewhere" })));
+        let risky = t.apply_line(&request("r3", "Bash", json!({ "command": "git push --force" })));
         assert!(risky.replies.is_empty());
         assert!(risky.asked.is_some());
         std::fs::remove_dir_all(dir).unwrap();

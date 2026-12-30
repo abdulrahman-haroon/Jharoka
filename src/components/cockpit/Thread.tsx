@@ -137,7 +137,7 @@ export function Approval({ taskId, agent, allowAll, r, onDone, onError }: { task
         <button type="button" className="sh-btn" disabled={busy} onClick={() => decide(false)}>Deny</button>
         {allowAll
           ? <span className="sh-s sh-t3">Allow all is on. This one still needs your click.</span>
-          : <button type="button" className="sh-btn" disabled={busy} title="Stops asking for this chat. Deleting outside the project and forced pushes still ask." onClick={() => { setBusy(true); taskAllowAll(taskId).then(() => { setBusy(false); onDone(); }).catch((e) => { onError(String(e)); setBusy(false); }); }}>Allow all in this chat</button>}
+          : <button type="button" className="sh-btn" disabled={busy} title="Stops asking for this chat. Forced pushes and paid tools still ask." onClick={() => { setBusy(true); taskAllowAll(taskId).then(() => { setBusy(false); onDone(); }).catch((e) => { onError(String(e)); setBusy(false); }); }}>Allow all in this chat</button>}
       </div>
     </section>
   );

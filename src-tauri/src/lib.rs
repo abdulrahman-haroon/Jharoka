@@ -2106,6 +2106,7 @@ fn build_dashboard(state: &AppState) -> Result<stats::Dashboard, String> {
         d.sessions.retain(|s| !hidden::is_hidden(&hidden, &s.project));
     }
     d.limits = cache.limits(now.timestamp());
+    d.asks = state.tasks.asks();
     if let Ok(snap) = std::fs::read_to_string(&state.claude_limits_path) {
         d.limits.extend(limits::claude(&snap, now.timestamp()));
     }

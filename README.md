@@ -42,7 +42,7 @@ How this was measured, and its limits, is [below](#lower-cost-per-chat).
 | **"It said it was done, but was it?"** | Each turn shows whether the build or tests the agent ran passed or failed, and whether it edited again afterwards. |
 | **"My limit ran out and I don't know why."** | A warning when turns start using far more tokens after an agent update, with the chats that used the most. |
 | **"My chat disappeared."** | Search what you asked across Claude Code, Codex and Copilot, even if the agent's own list no longer shows the chat. Turn on Keep history to keep a copy after the agent deletes its own. |
-| **"It might delete something outside my project."** | In chats you start in Jharoka, the approval says when a command deletes outside the project folder, and it still asks when you chose Allow all. |
+| **"It might delete something outside my project."** | In chats you start in Jharoka, the approval says when a command deletes outside the project folder. If you choose Allow all, it is no longer asked: only forced pushes, paid tools and questions wait. |
 | **"Replying late costs more."** | A countdown under Claude chats shows how long the chat stays cached at the low price. |
 | **"Which agent is waiting for me?"** | One list, notifications and a floating widget for all your agents. |
 
