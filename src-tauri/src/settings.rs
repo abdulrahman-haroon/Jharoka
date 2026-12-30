@@ -60,11 +60,12 @@ pub struct VoiceSettings {
     pub assistant: String,
     /// The model for Copilot or Codex as that tool names it; empty uses the tool's own default.
     pub assistant_model_other: String,
+    pub assistant_effort: String,
 }
 
 impl Default for VoiceSettings {
     fn default() -> Self {
-        Self { enabled: false, hotkey: "Ctrl+Shift+Alt+Space".into(), model: "fast".into(), mode: "hold".into(), smart: false, auto_start: false, auto_end: false, follow_up: false, assistant_model: "haiku".into(), assistant: "claude".into(), assistant_model_other: String::new() }
+        Self { enabled: false, hotkey: "Ctrl+Shift+Alt+Space".into(), model: "fast".into(), mode: "hold".into(), smart: false, auto_start: false, auto_end: false, follow_up: false, assistant_model: "haiku".into(), assistant: "claude".into(), assistant_model_other: String::new(), assistant_effort: String::new() }
     }
 }
 
@@ -83,6 +84,9 @@ pub fn validate_voice(v: &VoiceSettings) -> Result<(), String> {
     }
     if v.assistant_model_other.len() > 40 || !v.assistant_model_other.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '-')) {
         return Err("That model name has characters a model name does not use.".into());
+    }
+    if !v.assistant_effort.is_empty() && !crate::actions::EFFORTS.contains(&v.assistant_effort.as_str()) {
+        return Err("That isn't an effort level.".into());
     }
     let parts: Vec<&str> = v.hotkey.split('+').collect();
     let modifiers = parts.iter().take(parts.len().saturating_sub(1)).filter(|p| matches!(p.to_ascii_lowercase().as_str(), "ctrl" | "control" | "alt" | "shift" | "super" | "win" | "cmd")).count();
@@ -392,7 +396,7 @@ mod tests {
 
     #[test]
     fn the_talk_key_needs_a_modifier_and_a_key() {
-        let voice = |hotkey: &str, model: &str| VoiceSettings { enabled: true, hotkey: hotkey.into(), model: model.into(), mode: "hold".into(), smart: false, auto_start: false, auto_end: false, follow_up: false, assistant_model: "haiku".into(), assistant: "claude".into(), assistant_model_other: String::new() };
+        let voice = |hotkey: &str, model: &str| VoiceSettings { enabled: true, hotkey: hotkey.into(), model: model.into(), mode: "hold".into(), smart: false, auto_start: false, auto_end: false, follow_up: false, assistant_model: "haiku".into(), assistant: "claude".into(), assistant_model_other: String::new(), assistant_effort: String::new() };
         for ok in ["Ctrl+Shift+Alt+Space", "Ctrl+Alt+V", "Alt+F9", "Shift+Ctrl+K"] {
             assert!(validate_voice(&voice(ok, "fast")).is_ok(), "{ok}");
         }

@@ -16,6 +16,9 @@ pub struct Bridge {
     turns: HashSet<u64>,
     thread: Option<String>,
     turn: Option<String>,
+    steers: HashMap<u64, Vec<Value>>,
+    skills: HashMap<String, String>,
+    skills_request: Option<u64>,
     queued: Vec<Vec<Value>>,
     asked: HashMap<String, Value>,
     changes: HashMap<String, Value>,
@@ -77,6 +80,7 @@ fn tool_of(item: &Value) -> Option<(String, Value)> {
             Some(path) => ("Edit".into(), json!({ "file_path": path })),
             None => ("ApplyPatch".into(), json!({ "paths": paths_of(&item["changes"]) })),
         },
+        "collabAgentToolCall" if item["tool"] == "spawnAgent" => ("Agent".into(), json!({ "description": item["prompt"].as_str().unwrap_or("sub-agent").lines().next().unwrap_or("sub-agent").chars().take(120).collect::<String>() })),
         "webSearch" => ("WebSearch".into(), json!({ "query": item["query"] })),
         "mcpToolCall" => (format!("mcp__{}__{}", item["server"].as_str().unwrap_or(""), item["tool"].as_str().unwrap_or("")), item["arguments"].clone()),
         _ => return None,
@@ -95,6 +99,9 @@ impl Bridge {
             turns: HashSet::new(),
             thread: None,
             turn: None,
+            steers: HashMap::new(),
+            skills: HashMap::new(),
+            skills_request: None,
             queued: Vec::new(),
             asked: HashMap::new(),
             changes: HashMap::new(),
@@ -145,6 +152,28 @@ impl Bridge {
         step.to_agent.push(request(id, "turn/start", params));
     }
 
+    fn run_command(&mut self, input: &mut Vec<Value>, step: &mut Step) -> bool {
+        let Some(thread) = self.thread.clone() else { return false };
+        let Some(text) = input.first().and_then(|i| i["text"].as_str()).map(String::from) else { return false };
+        let Some(rest) = text.strip_prefix('/') else { return false };
+        let name = rest.split_whitespace().next().unwrap_or("");
+        let (method, params) = match name {
+            "compact" => ("thread/compact/start", json!({ "threadId": thread })),
+            "review" => ("review/start", json!({ "threadId": thread, "target": { "type": "uncommittedChanges" } })),
+            _ => {
+                if let Some(path) = self.skills.get(name) {
+                    input[0]["text"] = json!(format!("${rest}"));
+                    input.insert(0, json!({ "type": "skill", "name": name, "path": path }));
+                }
+                return false;
+            }
+        };
+        let id = self.id();
+        self.turns.insert(id);
+        step.to_agent.push(request(id, method, params));
+        true
+    }
+
     fn open_thread(&mut self, step: &mut Step) {
         let id = self.id();
         self.thread_request = Some(id);
@@ -183,6 +212,22 @@ impl Bridge {
             for input in std::mem::take(&mut self.queued) {
                 self.start_turn(input, step);
             }
+            let skills = self.id();
+            self.skills_request = Some(skills);
+            step.to_agent.push(request(skills, "skills/list", json!({ "cwds": [self.cwd.clone()] })));
+        } else if self.skills_request == Some(id) {
+            let mut commands = vec![json!({ "name": "compact", "description": "Summarise the chat to free up context" }), json!({ "name": "review", "description": "Review the uncommitted changes" })];
+            for skill in v["result"]["data"].as_array().into_iter().flatten().flat_map(|d| d["skills"].as_array().into_iter().flatten()).filter(|s| s["enabled"] != false) {
+                if let (Some(name), Some(path)) = (skill["name"].as_str(), skill["path"].as_str()) {
+                    self.skills.insert(name.to_string(), path.to_string());
+                    commands.push(json!({ "name": name, "description": skill["description"] }));
+                }
+            }
+            step.to_task.push(json!({ "type": "control_response", "response": { "response": { "commands": commands } } }).to_string());
+        } else if let Some(input) = self.steers.remove(&id) {
+            if error.is_some() {
+                self.start_turn(input, step);
+            }
         } else if self.turns.remove(&id) {
             match error {
                 Some(e) => self.finish(Some(e), step),
@@ -193,6 +238,9 @@ impl Bridge {
 
     fn notification(&mut self, method: &str, params: &Value, step: &mut Step) {
         let item = &params["item"];
+        if self.thread.as_deref().zip(params["threadId"].as_str()).is_some_and(|(mine, from)| mine != from) {
+            return;
+        }
         match method {
             "turn/started" => self.turn = params["turn"]["id"].as_str().map(String::from),
             "thread/tokenUsage/updated" => {
@@ -213,6 +261,11 @@ impl Bridge {
                 if let Some((name, input)) = tool_of(item) {
                     let line = self.block(json!({ "type": "tool_use", "id": id, "name": name, "input": input }));
                     step.to_task.push(line);
+                }
+            }
+            "item/completed" if item["type"] == "commandExecution" => {
+                if let (Some(id), Some(output)) = (item["id"].as_str(), item["aggregatedOutput"].as_str()) {
+                    step.to_task.push(json!({ "type": "user", "message": { "content": [{ "type": "tool_result", "tool_use_id": id, "content": output }] } }).to_string());
                 }
             }
             "item/completed" if item["type"] == "agentMessage" => {
@@ -244,6 +297,9 @@ impl Bridge {
             }
             "turn/completed" => {
                 self.turn = None;
+                if params["turn"]["status"] == "interrupted" {
+                    return step.to_task.push(json!({ "type": "result", "subtype": "error_during_execution", "is_error": true, "session_id": self.thread.clone().unwrap_or_default() }).to_string());
+                }
                 let failed = (params["turn"]["status"] == "failed").then(|| params["turn"]["error"]["message"].as_str().unwrap_or("Codex reported an error."));
                 self.finish(failed, step);
             }
@@ -299,8 +355,13 @@ impl Protocol for Bridge {
         let Ok(v) = serde_json::from_str::<Value>(line) else { return step };
         match v["type"].as_str() {
             Some("user") => {
-                let input = input_of(&v["message"]["content"]);
-                if self.thread.is_some() {
+                let mut input = input_of(&v["message"]["content"]);
+                if self.turn.is_none() && self.run_command(&mut input, &mut step) {
+                } else if let (Some(thread), Some(turn)) = (self.thread.clone(), self.turn.clone()) {
+                    let id = self.id();
+                    self.steers.insert(id, input.clone());
+                    step.to_agent.push(request(id, "turn/steer", json!({ "threadId": thread, "expectedTurnId": turn, "input": input })));
+                } else if self.thread.is_some() {
                     self.start_turn(input, &mut step);
                 } else {
                     self.queued.push(input);
@@ -335,6 +396,18 @@ mod tests {
 
     fn parsed(lines: &[String]) -> Vec<Value> {
         lines.iter().map(|l| serde_json::from_str(l).unwrap()).collect()
+    }
+
+    #[test]
+    fn a_sub_agents_thread_never_ends_or_fills_the_parent_chat() {
+        let (mut b, _) = Bridge::new("C:/work", None, None, None);
+        b.thread = Some("parent".into());
+        let note = |b: &mut Bridge, method: &str, item: Value, from: &str| parsed(&agent(b, json!({ "method": method, "params": { "threadId": from, "item": item, "turn": {} } })).to_task);
+        assert!(note(&mut b, "item/completed", json!({ "type": "agentMessage", "text": "child" }), "child").is_empty());
+        assert!(note(&mut b, "turn/completed", Value::Null, "child").is_empty());
+        let spawn = json!({ "type": "collabAgentToolCall", "id": "c1", "tool": "spawnAgent", "prompt": "Find the router\nand report" });
+        assert_eq!(note(&mut b, "item/started", spawn, "parent")[0]["message"]["content"][0]["input"]["description"], "Find the router");
+        assert_eq!(note(&mut b, "turn/completed", Value::Null, "parent")[0]["type"], "result");
     }
 
     #[test]

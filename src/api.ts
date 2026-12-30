@@ -1,3 +1,4 @@
+import { rememberSent } from "./features/sentImages";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { publishMarks, publishRows } from "./features/marks";
@@ -134,7 +135,7 @@ export type Message = { role: "you" | "agent"; text: string; at: string };
 let history: Promise<SessionRow[]> | null = null;
 export const sessionHistory = () => (history ??= invoke<SessionRow[]>("session_history").then((list) => { const rows = list.map(shownAs); publishRows(rows); return rows; }).finally(() => { history = null; }));
 export const lastReply = (id: string) => invoke<string>("last_reply", { id });
-export type ThreadMessage = Message & { steps: string[]; images: number };
+export type ThreadMessage = Message & { steps: TaskItem[]; images: number };
 export type ChatPath = { project: string | null; file: string | null; media: string | null };
 export const chatMedia = (id: string, path: string) => invoke<ArrayBuffer>("chat_media", { id, path });
 export const projectMedia = (project: string, path: string) => invoke<ArrayBuffer>("project_media", { project, path });
@@ -145,6 +146,7 @@ export const readAgentThread = (session: string, agent: string) => invoke<{ mess
 export const readSession = (id: string) => invoke<{ messages: Message[]; hidden: number }>("read_session", { id });
 export const searchConversations = (query: string) => invoke<{ id: string; snippet: string }[]>("search_conversations", { query });
 export const handoff = (id: string) => invoke<string>("handoff", { id });
+export const handoffAi = (id: string, write: boolean, agent: string, model: string, effort: string) => invoke<{ text: string; tokens: number }>("handoff_ai", { id, write, agent, model, effort });
 export const setMarks = (id: string, marks: Marks) => invoke<Marks>("set_marks", { id, marks }).then((saved) => { publishMarks(id, saved); return saved; });
 export const saveMarks = (id: string, patch: Partial<Marks>) => sessionHistory().then((rows) => setMarks(id, { ...(rows.find((r) => r.id === id)?.marks ?? { name: "", note: "", tags: [], pinned: false, archived: false }), ...patch }));
 /** key: "session:<id>" or "project:<name>". minutes: 0 = until unmuted, null = unmute. */
@@ -294,7 +296,7 @@ export type AlertSettings = {
   quiet_allow_needs_you: boolean;
 };
 export type GithubSettings = { enabled: boolean; all_accounts: boolean };
-export type VoiceSettings = { enabled: boolean; hotkey: string; model: string; mode: "hold" | "toggle"; smart: boolean; auto_start: boolean; auto_end: boolean; follow_up: boolean; assistant_model: "haiku" | "sonnet"; assistant: "claude" | "copilot" | "codex"; assistant_model_other: string };
+export type VoiceSettings = { enabled: boolean; hotkey: string; model: string; mode: "hold" | "toggle"; smart: boolean; auto_start: boolean; auto_end: boolean; follow_up: boolean; assistant_model: "haiku" | "sonnet"; assistant: "claude" | "copilot" | "codex"; assistant_model_other: string; assistant_effort: string };
 export type SpeakSettings = { enabled: boolean; engine: "windows" | "piper"; voice: string; piper_voice: "amy" | "ryan" | "jenny" | "alba" | "alan" | "northern"; rate: number; volume: number; on_done: boolean; on_needs_you: boolean; replies: boolean };
 export type TtsStatus = { supported: boolean; engine: boolean; voices: { id: string; label: string; installed: boolean }[]; installing: { what: string; done: number; total: number } | null; error: string };
 export const ttsStatus = () => invoke<TtsStatus>("tts_status");
@@ -315,12 +317,12 @@ export const studioView = () => invoke<{ studio: Studio; tools: StudioTool[] }>(
 export const studioSave = (studio: Studio) => invoke<Studio>("studio_save", { studio });
 export const studioGet = (id: string) => invoke<void>("studio_get", { id });
 export const studioSuggest = (prompt: string, loaded: string[] | null = null) => invoke<StudioPlan | null>("studio_suggest", { prompt, loaded });
-export const studioResearch = (prompt: string) => invoke<StudioIdea[]>("studio_research", { prompt });
+export const studioResearch = (prompt: string, model: string, effort: string) => invoke<StudioIdea[]>("studio_research", { prompt, model, effort });
 export type StudioVerdict = { verdict: "exists" | "partly" | "new"; summary: string; found: StudioIdea[]; questions: string[] };
-export const studioExists = (prompt: string) => invoke<StudioVerdict>("studio_exists", { prompt });
+export const studioExists = (prompt: string, model: string, effort: string) => invoke<StudioVerdict>("studio_exists", { prompt, model, effort });
 export type StudioPick = { name: string; line: string; tool: StudioTool | null; outside: StudioNeed["outside"][number] | null };
 export type StudioBetter = { prompt: string; words: { term: string; meaning: string }[]; questions: string[]; tools: StudioPick[]; used_tokens: number };
-export const studioImprove = (project: string, prompt: string, agent: string, model: string, session: string | null) => invoke<StudioBetter>("studio_improve", { project, prompt, agent, model, session });
+export const studioImprove = (project: string, prompt: string, agent: string, model: string, effort: string, session: string | null) => invoke<StudioBetter>("studio_improve", { project, prompt, agent, model, effort, session });
 export const packsChoose = () => invoke<PackPreview | null>("packs_choose");
 export const packsStarter = (id: string) => invoke<PackPreview>("packs_starter", { id });
 export const packsDraft = (description: string) => invoke<PackPreview>("packs_draft", { description });
@@ -414,7 +416,7 @@ export const forkSession = (id: string) => invoke("fork_session", { id });
 export const continueSession = (id: string, agent: StartAgent, summary: string, next: string) => invoke<string>("continue_session", { id, agent, summary, next });
 
 export type TaskStatus = "working" | "waiting" | "idle" | "error" | "stopped";
-export type TaskItem = { kind: "you" | "agent" | "tool" | "note"; text: string };
+export type TaskItem = { kind: "you" | "agent" | "tool" | "note"; text: string; note?: string; input?: string; output?: string };
 export type QuestionOption = { label: string; description: string };
 export type Question = { question: string; header: string; multi_select: boolean; options: QuestionOption[] };
 export type TaskRequest = { request_id: string; tool: string; summary: string; detail: string; destructive: boolean; outside: boolean; voice_ok: boolean; kind: "permission" | "question"; questions: Question[] };
@@ -446,6 +448,7 @@ export type AgentTask = {
   started: string;
   model: string;
   commands: string[];
+  help: Record<string, string>;
   todos: Todo[];
   details: TaskDetails;
   context_tokens: number;
@@ -463,11 +466,11 @@ export type TaskDetails = {
   skills: number;
 };
 export type Attachment = { name: string; data: string };
-export const taskStart = (project: string, prompt: string, resume: string | null, images: Attachment[] = [], model: string | null = null, effort: string | null = null, isolate = false, lean = false, agent: TaskAgent = "claude", tools: string[] | null = null, plain = false) => withPermissions(invoke<string>("task_start", { project, prompt, resume, images, model, effort, isolate, lean, agent, tools, plain }));
+export const taskStart = (project: string, prompt: string, resume: string | null, images: Attachment[] = [], model: string | null = null, effort: string | null = null, isolate = false, lean = false, agent: TaskAgent = "claude", tools: string[] | null = null, plain = false) => withPermissions(invoke<string>("task_start", { project, prompt, resume, images, model, effort, isolate, lean, agent, tools, plain })).then((id) => { rememberSent(id, prompt, images); return id; });
 /** A new chat that takes the files waiting on Home and the voice card with it. */
 export const taskStartWithFiles = (project: string, prompt: string, model: string | null, agent: AgentTask["agent"], effort: string | null, tools: string[] | null = null, plain = false) => withPermissions(invoke<string>("task_start_with_files", { project, prompt, model, agent, effort, tools, plain }));
-export const taskQueue = (id: string, message: string, images: Attachment[] = []) => invoke<void>("task_queue", { id, message, images });
-export const taskSteer = (id: string, message: string, images: Attachment[] = []) => invoke<void>("task_steer", { id, message, images });
+export const taskQueue = (id: string, message: string, images: Attachment[] = []) => invoke<void>("task_queue", { id, message, images }).then(() => rememberSent(id, message, images));
+export const taskSteer = (id: string, message: string, images: Attachment[] = []) => invoke<void>("task_steer", { id, message, images }).then(() => rememberSent(id, message, images));
 export const taskInterrupt = (id: string) => invoke<void>("task_interrupt", { id });
 export const taskUnqueue = (id: string, index: number) => invoke<void>("task_unqueue", { id, index });
 export const taskWorktreeAccept = (id: string) => invoke<string>("task_worktree_accept", { id });
@@ -504,7 +507,7 @@ export const workspaceAddFolder = () => invoke<ProjectFolder | null>("workspace_
 export const workspaceClone = (repo: string) => invoke<ProjectFolder | null>("workspace_clone", { repo });
 export const workspaceForgetFolder = (name: string) => invoke("workspace_forget_folder", { name });
 export const taskList = async () => (await invoke<AgentTask[]>("task_list")).map((t): AgentTask => (t.local ? { ...t, agent: "local" } : t));
-export const taskSend = (id: string, message: string, images: Attachment[] = []) => invoke("task_send", { id, message, images });
+export const taskSend = (id: string, message: string, images: Attachment[] = []) => invoke("task_send", { id, message, images }).then(() => rememberSent(id, message, images));
 export const taskAnswer = (id: string, requestId: string, answers: Record<string, string>) => invoke("task_answer", { id, requestId, answers });
 export const taskAllowAll = (id: string, on = true) => invoke("task_allow_all", { id, on });
 export const taskRemote = (id: string, on: boolean) => invoke<void>("task_remote", { id, on });

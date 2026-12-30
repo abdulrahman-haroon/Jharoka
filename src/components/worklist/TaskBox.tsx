@@ -56,7 +56,7 @@ export function TaskBox({ projects, voice, onStarted, onAdd }: Props) {
       const { agent, model, effort } = picked.current;
       return taskStartWithFiles(project, better ?? text.trim(), model || null, agent, effort || null, agent === "claude" ? tools : null, plain);
     };
-    (project === NO_PROJECT ? go(null, true) : studio.ask({ project, text: text.trim(), go }))
+    studio.ask({ project, text: text.trim(), go })
       .then((id) => { setText(""); setPics([]); setFilesOpen(false); onStarted(id); })
       .catch((e) => setError(e ? String(e) : ""))
       .finally(() => setBusy(false));
@@ -73,7 +73,7 @@ export function TaskBox({ projects, voice, onStarted, onAdd }: Props) {
   return (
     <form className="wl-ask" aria-label="Start a task" onSubmit={(e: FormEvent) => { e.preventDefault(); start(); }} onDragOver={(e) => e.preventDefault()} onDrop={(e) => take(e.dataTransfer.files, e)}>
       <textarea rows={1} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onKeyDown} onPaste={(e) => take(e.clipboardData.files, e)} placeholder="What should an agent work on?" aria-label="Describe a task" spellCheck />
-      {studio.card(<><span className="sh-cap">Agent</span>{agentPick}<span className="sh-cap">Model and effort</span>{modelPick}</>, agent, () => setClaudeModel("sonnet"))}
+      {studio.card(<><span className="sh-cap">Agent</span>{agentPick}<span className="sh-cap">Model and effort</span>{modelPick}</>, local.name ? "local" : agent, agent === "claude" && !local.name ? () => setClaudeModel("sonnet") : undefined)}
       <div className="wl-ask-row">
         <SearchSelect className="wl-select" label="Project" value={known ? project : ""} onChange={setProject} options={options} />
         {projects.length === 0 && <button type="button" className="sh-btn" onClick={onAdd}><PlusIcon size={13} />Add a project</button>}
@@ -82,7 +82,7 @@ export function TaskBox({ projects, voice, onStarted, onAdd }: Props) {
         <span className="sh-grow" />
         <button type="button" className="sh-icon-btn wl-attach" aria-label="Attach files" title="Attach files" aria-expanded={filesOpen || pics.length > 0} onClick={() => setFilesOpen((open) => !open)}><ClipIcon size={16} /></button>
         <MicButton voice={voice} onError={setError} size={16} />
-        <button type="submit" className="sh-btn sh-pri" disabled={!ready}>{busy ? "Starting…" : "Start"}</button>
+        <button type="submit" className="sh-btn sh-pri" disabled={!ready}>{busy && !studio.choosing ? "Starting…" : "Start"}</button>
       </div>
       {needModel && local.empty && <LocalMissing />}
       {(filesOpen || pics.length > 0) && <VoicePics pics={pics} onPics={setPics} onError={setError} />}

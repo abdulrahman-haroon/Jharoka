@@ -119,11 +119,11 @@ pub fn parse_reply(raw: &str, names: &[String]) -> Option<Intent> {
 }
 
 pub fn interpret(app: &AppHandle, transcript: &str, names: &[String], ctx: &Ctx) -> Option<Intent> {
-    let (enabled, agent, model) = app.try_state::<crate::AppState>()?.settings.lock().map(|s| (s.voice.smart, s.voice.assistant.clone(), if s.voice.assistant == "claude" { s.voice.assistant_model.clone() } else { s.voice.assistant_model_other.clone() })).ok()?;
+    let (enabled, agent, model, effort) = app.try_state::<crate::AppState>()?.settings.lock().map(|s| (s.voice.smart, s.voice.assistant.clone(), if s.voice.assistant == "claude" { s.voice.assistant_model.clone() } else { s.voice.assistant_model_other.clone() }, s.voice.assistant_effort.clone())).ok()?;
     if !enabled {
         return None;
     }
-    let reply = actions::agent_oneshot(&agent, &model, SYSTEM, &build_input(transcript, names, ctx), TIMEOUT).ok()?;
+    let reply = actions::agent_oneshot(&agent, &model, &effort, SYSTEM, &build_input(transcript, names, ctx), TIMEOUT).ok()?;
     let intent = whole_dictation(parse_reply(&reply, names)?, transcript);
     remember(transcript, match &intent {
         Intent::Say { text } => text.clone(),

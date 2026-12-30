@@ -3,7 +3,8 @@ import { voiceClear, voiceHold, voiceDictation, type Attachment } from "../../ap
 import { AttachmentList, IMAGE_TYPES, MAX_ATTACHMENTS, useAttachments, useImageDrop } from "../Attachments";
 import { ClipIcon, CloseIcon, SendIcon, SpinIcon, StopIcon, VolumeIcon } from "../Icons";
 import { dropDraft, useDraft } from "../../features/drafts";
-import { rememberImages } from "../../features/sentImages";
+import { imagesFor } from "../../features/sentImages";
+import { useLightbox } from "../Lightbox";
 import { Level, MicButton, hotkeyLabel, type VoiceInfo } from "../../features/voice";
 
 type Props = {
@@ -11,12 +12,14 @@ type Props = {
   canSend: boolean;
   working: boolean;
   commands: string[];
+  help?: Record<string, string>;
   voice: VoiceInfo;
   label: string;
   imageKey: string;
   sendLabel?: string;
   autoFocus?: boolean;
   onSend: (text: string, images: Attachment[]) => Promise<unknown>;
+  choosing?: boolean;
   onStop?: () => void;
   onReadAloud?: () => void;
   onError: (m: string) => void;
@@ -30,7 +33,7 @@ type Props = {
 const MAX_HEIGHT = 220;
 let voiceOwner: string | null = null;
 
-export function Composer({ placeholder, canSend, working, commands, voice, label, imageKey, sendLabel = "Send", autoFocus, onSend, onStop, onReadAloud, onError, queued, onQueue, onSteer, onInterrupt, onUnqueue }: Props) {
+export function Composer({ placeholder, canSend, working, commands, help, voice, label, imageKey, sendLabel = "Send", choosing: asked, autoFocus, onSend, onStop, onReadAloud, onError, queued, onQueue, onSteer, onInterrupt, onUnqueue }: Props) {
   const [text, setText] = useDraft(imageKey);
   const [busy, setBusy] = useState(false);
   const [menuAt, setMenuAt] = useState(0);
@@ -39,6 +42,7 @@ export function Composer({ placeholder, canSend, working, commands, voice, label
   const area = useRef<HTMLTextAreaElement>(null);
   const file = useRef<HTMLInputElement>(null);
   const attachments = useAttachments();
+  const lightbox = useLightbox();
   const drop = useImageDrop(attachments.add);
   const root = useRef<HTMLDivElement>(null);
   const mine = voice.view?.dictation_target === imageKey;
@@ -87,7 +91,7 @@ export function Composer({ placeholder, canSend, working, commands, voice, label
 
   const names = [...new Set(commands.map((c) => c.replace(/^\//, "")))];
   const slash = /^\/(\S*)$/.exec(text);
-  const matches = slash ? names.filter((c) => c.toLowerCase().includes(slash[1].toLowerCase())).sort((a, b) => Number(!a.toLowerCase().startsWith(slash[1].toLowerCase())) - Number(!b.toLowerCase().startsWith(slash[1].toLowerCase()))).slice(0, 8) : [];
+  const matches = slash ? names.filter((c) => c.toLowerCase().includes(slash[1].toLowerCase())).sort((a, b) => Number(!a.toLowerCase().startsWith(slash[1].toLowerCase())) - Number(!b.toLowerCase().startsWith(slash[1].toLowerCase()))).slice(0, 40) : [];
   const menu = !!slash && !menuClosed && matches.length > 0;
   const at = Math.min(menuAt, Math.max(0, matches.length - 1));
 
@@ -97,9 +101,8 @@ export function Composer({ placeholder, canSend, working, commands, voice, label
     if (!words || busy || !(canSend || canQueue || canSteer)) return;
     setAsking(false);
     setBusy(true);
-    const previews = attachments.items.map((i) => ({ src: i.preview, name: i.name }));
     (mode === "steer" && onSteer ? onSteer(words, attachments.payload) : mode === "queue" && onQueue ? onQueue(words, attachments.payload) : onSend(words, attachments.payload))
-      .then((result) => { rememberImages(typeof result === "string" ? result : imageKey, words, previews); dropDraft(imageKey); setText(""); attachments.clear(); })
+      .then(() => { dropDraft(imageKey); setText(""); attachments.clear(); })
       .catch((e) => onError(String(e)))
       .finally(() => setBusy(false));
   };
@@ -136,11 +139,12 @@ export function Composer({ placeholder, canSend, working, commands, voice, label
 
   return (
     <div ref={root} className={`ck-composer ${drop.over ? "drop-over" : ""}`} {...drop.handlers}>
+      {lightbox.node}
       {menu && (
         <ul className="ck-slash sh-glass" role="listbox" id="ck-slash" aria-label="Commands">
           {matches.map((c, i) => (
-            <li key={c} role="option" aria-selected={i === at}>
-              <button type="button" tabIndex={-1} className={i === at ? "ck-slash-on" : ""} onMouseEnter={() => setMenuAt(i)} onMouseDown={(e) => { e.preventDefault(); insert(c); }}>/{c}</button>
+            <li key={c} role="option" aria-selected={i === at} ref={i === at ? (el) => el?.scrollIntoView({ block: "nearest" }) : undefined}>
+              <button type="button" tabIndex={-1} className={i === at ? "ck-slash-on" : ""} onMouseEnter={() => setMenuAt(i)} onMouseDown={(e) => { e.preventDefault(); insert(c); }}>/{c}{help?.[c] && <span className="ck-slash-help">{help[c]}</span>}</button>
             </li>
           ))}
         </ul>
@@ -151,7 +155,8 @@ export function Composer({ placeholder, canSend, working, commands, voice, label
             <li key={`${i}-${q.text}`}>
               <span className="ck-queue-n sh-t3">{i + 1}</span>
               <span className="ck-queue-text" title={q.text}>{q.text}</span>
-              {q.files.length > 0 && <span className="ck-queue-files sh-s sh-t3" title={q.files.join(", ")}>{q.files.length === 1 ? q.files[0] : `${q.files.length} files`}</span>}
+              {imagesFor(imageKey, q.text).map((img, n) => <button key={n} type="button" className="attach-open ck-queue-pic" onClick={() => lightbox.open(img.src, img.name)} aria-label={`View ${img.name}`} title="Click to enlarge"><img src={img.src} alt={img.name} /></button>)}
+              {q.files.length > 0 && imagesFor(imageKey, q.text).length === 0 && <span className="ck-queue-files sh-s sh-t3" title={q.files.join(", ")}>{q.files.length === 1 ? q.files[0] : `${q.files.length} files`}</span>}
               <button type="button" className="ck-queue-x" aria-label={`Take message ${i + 1} out of the queue`} onClick={() => onUnqueue?.(i)}>×</button>
             </li>
           ))}
@@ -180,7 +185,7 @@ export function Composer({ placeholder, canSend, working, commands, voice, label
         aria-controls={menu ? "ck-slash" : undefined}
         aria-expanded={names.length ? menu : undefined}
         role={names.length ? "combobox" : undefined}
-        disabled={busy}
+        disabled={busy && !asked}
       />
       {(phase === "listening" || phase === "working") && (
         <div className="ck-live" role="status" aria-live="polite">
@@ -200,7 +205,7 @@ export function Composer({ placeholder, canSend, working, commands, voice, label
         <button type="button" className="sh-icon-btn" disabled={busy || attachments.items.length >= MAX_ATTACHMENTS} onClick={() => file.current?.click()} aria-label="Attach pictures" title="Attach pictures"><ClipIcon size={15} /></button>
         <input ref={file} type="file" accept={IMAGE_TYPES} multiple hidden onChange={(e) => { void attachments.add([...(e.target.files ?? [])]); e.target.value = ""; }} />
         {working && (onInterrupt ?? onStop) && <button type="button" className="sh-btn" onClick={onInterrupt ?? onStop} title={onInterrupt ? "Stops what it is doing now. The chat stays open." : "Ends the chat's process. You can continue the conversation later from the list."}><StopIcon size={12} />Stop</button>}
-        {(!working || !onStop || canQueue || canSteer) && <button type="button" className="sh-btn sh-pri" disabled={busy || !(canSend || canQueue || canSteer) || (!text.trim() && !talking)} onClick={talking ? sendSpoken : submit}><SendIcon size={13} />{busy ? "Sending…" : canSteer ? "Send" : canQueue ? "Queue" : sendLabel}</button>}
+        {(!working || !onStop || canQueue || canSteer) && <button type="button" className="sh-btn sh-pri" disabled={busy || !(canSend || canQueue || canSteer) || (!text.trim() && !talking)} onClick={talking ? sendSpoken : submit}><SendIcon size={13} />{busy && !asked ? "Sending…" : canSteer ? "Send" : canQueue ? "Queue" : sendLabel}</button>}
       </div>
     </div>
   );

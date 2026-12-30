@@ -56,6 +56,7 @@ fn main() {
         "last_reply",
         "search_conversations",
         "handoff",
+        "handoff_ai",
         "set_marks",
         "set_mute",
         "voice_follow_open",

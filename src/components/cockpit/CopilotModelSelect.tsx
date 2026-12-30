@@ -8,6 +8,17 @@ import { codexModels, copilotModels, type CopilotModelInfo } from "../../api";
 
 const cached: Partial<Record<"copilot" | "codex", CopilotModelInfo[]>> = {};
 
+export function useCliModels(agent: "copilot" | "codex", refresh?: unknown) {
+  const [catalog, setCatalog] = useState<CopilotModelInfo[]>(cached[agent] ?? []);
+  useEffect(() => {
+    let live = true;
+    setCatalog(cached[agent] ?? []);
+    if (!cached[agent]) (agent === "codex" ? codexModels : copilotModels)().then((m) => { if (m.length) cached[agent] = m; if (live) setCatalog(m); }).catch(() => {});
+    return () => { live = false; };
+  }, [agent, refresh]);
+  return catalog;
+}
+
 type Option = { id: string; label: string; hint: string; vendor?: string };
 
 type Props = {
@@ -27,13 +38,7 @@ export function CopilotModelSelect({ agent = "copilot", value, seen, was, up = t
   const name = agent === "codex" ? "Codex" : "Copilot";
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
-  const [catalog, setCatalog] = useState<CopilotModelInfo[]>(cached[agent] ?? []);
-  useEffect(() => {
-    let live = true;
-    setCatalog(cached[agent] ?? []);
-    if (!cached[agent]) (agent === "codex" ? codexModels : copilotModels)().then((m) => { if (m.length) cached[agent] = m; if (live) setCatalog(m); }).catch(() => {});
-    return () => { live = false; };
-  }, [agent, open]);
+  const catalog = useCliModels(agent, open);
   useEffect(() => {
     if (!open) return;
     const away = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
@@ -66,7 +71,7 @@ export function CopilotModelSelect({ agent = "copilot", value, seen, was, up = t
     <div className="mp" ref={box}>
       <button type="button" className="mp-btn" aria-haspopup="dialog" aria-expanded={open} aria-label={`${name} model`} onClick={() => { setQuery(""); setOpen((o) => !o); }}>
         <span className="mp-name">{now.label}</span>
-        {levels.includes(effort) && <span className="mp-eff">{effortName(effort)}</span>}
+        {onEffort && <span className="mp-eff">{effortName(levels.includes(effort) ? effort : "")}</span>}
         <ChevronIcon size={11} />
       </button>
       {open && (

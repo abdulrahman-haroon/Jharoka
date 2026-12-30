@@ -43,7 +43,7 @@ pub fn chat_model(picked: Option<&str>, logged: Option<&str>) -> Option<String> 
 
 pub const NO_PROJECT: &str = "No project";
 
-pub const CHAT_ONLY: [&str; 6] = ["--tools", "", "--system-prompt", "You are a helpful assistant. You cannot read files or run commands in this chat.", "--settings", r#"{"disableAllHooks":true}"#];
+pub const CHAT_ONLY: [&str; 6] = ["--tools", "", "--system-prompt", "You are a helpful assistant. You cannot read files, run commands or search the web in this chat. When asked about something recent or specific that you do not know for certain, say you cannot check it instead of guessing.", "--settings", r#"{"disableAllHooks":true}"#];
 
 pub fn env(name: &str) -> Vec<(&'static str, String)> {
     vec![

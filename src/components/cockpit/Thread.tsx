@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { readAgentThread, readSessionThread, chatMedia, chatPath, sessionImages, taskAllowAll, taskAnswer, taskDecide, type AgentTask, type Provider, type ThreadMessage, type Question, type TaskItem, type TaskRequest } from "../../api";
 import { AgentIcon, providerName } from "../Agents";
 import { Markdown, OpenPath } from "../../features/Markdown";
@@ -8,8 +8,10 @@ import { useLightbox } from "../Lightbox";
 import { blobUrl } from "../Media";
 import { toolLine } from "../../features/tools";
 import { ChevronIcon } from "../Icons";
+import { parseReview } from "../../features/review";
+import { ReviewCard } from "./ReviewCard";
 
-type Block = { kind: "you"; text: string; sent?: Sent } | { kind: "agent"; text: string; steps: string[] } | { kind: "note"; text: string; sent?: Sent };
+type Block = { kind: "you"; text: string; sent?: Sent } | { kind: "agent"; text: string; steps: TaskItem[] } | { kind: "note"; text: string; sent?: Sent };
 
 type Sent = { id: string; at: string; count: number };
 type Item = TaskItem & { sent?: Sent };
@@ -19,8 +21,8 @@ function blocks(items: Item[]): Block[] {
   for (const item of items) {
     const last = out[out.length - 1];
     if (item.kind === "tool") {
-      if (last?.kind === "agent") last.steps.push(item.text);
-      else out.push({ kind: "agent", text: "", steps: [item.text] });
+      if (last?.kind === "agent") last.steps.push(item);
+      else out.push({ kind: "agent", text: "", steps: [item] });
     } else if (item.kind === "agent") out.push({ kind: "agent", text: item.text, steps: [] });
     else out.push({ kind: item.kind, text: item.text, sent: item.sent });
   }
@@ -35,15 +37,34 @@ function Who({ name, provider }: { name: string; provider: string }) {
   return <div className="ck-who"><AgentIcon provider={provider as AgentTask["agent"]} />{name}</div>;
 }
 
-function Steps({ steps }: { steps: string[] }) {
+function Call({ input, output }: { input?: string; output?: string }) {
+  const [open, setOpen] = useState(false);
+  if (!input && !output) return null;
+  return (
+    <button type="button" className={`ck-call sh-mono ${open ? "ck-call-open" : ""}`} aria-expanded={open} onClick={() => { if (!window.getSelection()?.toString()) setOpen(!open); }}>
+      {input && <span className="ck-io"><em>IN</em><span>{input}</span></span>}
+      {output && <span className="ck-io"><em>OUT</em><span>{output}</span></span>}
+    </button>
+  );
+}
+
+function Steps({ steps }: { steps: TaskItem[] }) {
+  const openPath = useContext(OpenPath);
   if (steps.length === 0) return null;
   return (
     <ul className="ck-steps" aria-label="Steps taken">
       {steps.map((s, i) => {
-        const line = toolLine(s);
+        const line = toolLine(s.text);
+        const path = line.path;
         return (
           <li key={i}>
-            {line.verb ? <><b>{line.verb}</b><span className={line.mono ? "sh-mono" : ""} title={line.detail}>{line.detail}</span></> : <span title={line.detail}>{line.detail}</span>}
+            <div className="ck-step">
+              {line.verb && <b>{line.verb}</b>}
+              {path && openPath
+                ? <button type="button" className="ck-file sh-mono" title={path} onClick={() => openPath(path)}>{path.split(/[\\/]/).pop()}</button>
+                : <span className={line.mono && !s.note ? "sh-mono" : ""} title={line.detail}>{s.note || line.detail}</span>}
+            </div>
+            <Call input={s.input} output={s.output} />
           </li>
         );
       })}
@@ -229,13 +250,13 @@ function earlierItems(id: string, messages: ThreadMessage[], before: number): It
     if (m.role === "you") out.push({ kind: "you", text: m.text, sent: m.images > 0 ? { id, at: m.at, count: m.images } : undefined });
     else {
       if (m.text) out.push({ kind: "agent", text: m.text });
-      for (const step of m.steps) out.push({ kind: "tool", text: step });
+      out.push(...m.steps);
     }
   }
   return out.length ? [...out, { kind: "note", text: "Continued here" }] : out;
 }
 
-export function TaskThread({ t, onChange, onError }: { t: AgentTask; onChange: () => void; onError: (m: string) => void }) {
+export function TaskThread({ t, onChange, onError, onFix }: { t: AgentTask; onChange: () => void; onError: (m: string) => void; onFix?: (text: string) => Promise<unknown> }) {
   const [before, setBefore] = useState<Item[]>([]);
   useEffect(() => {
     if (!t.resumed) { setBefore([]); return; }
@@ -244,6 +265,9 @@ export function TaskThread({ t, onChange, onError }: { t: AgentTask; onChange: (
     return () => { alive = false; };
   }, [t.resumed, t.started]);
   const list = blocks([...before, ...t.items]);
+  const reviews = list.map((b) => (b.kind === "note" ? parseReview(b.text) : null));
+  const lastAsk = list.reduce((at, b, i) => (b.kind === "you" ? i : at), -1);
+  const passed = (i: number) => list[i]?.kind === "note" && list[i].text === "Checks passed.";
   const { lightbox, open, error } = usePaths(t.session_id ?? t.resumed ?? "");
   return (
     <OpenPath.Provider value={open}>
@@ -251,8 +275,10 @@ export function TaskThread({ t, onChange, onError }: { t: AgentTask; onChange: (
       {lightbox.node}
       {list.map((b, i) => (b.kind === "you"
         ? <YouBubble key={i} taskId={t.id} text={b.text} sent={b.sent} onOpen={lightbox.open} />
+        : reviews[i]
+          ? <ReviewCard key={i} review={reviews[i]!} passed={passed(i + 1)} fresh={i > lastAsk} onFix={onFix} />
         : b.kind === "note"
-          ? <div key={i} className="ck-note sh-s sh-t3"><span>{b.text}</span></div>
+          ? passed(i) && reviews[i - 1] ? null : <div key={i} className="ck-note sh-s sh-t3"><span>{b.text}</span></div>
           : (
             <div key={i} className="ck-agent">
               {(i === 0 || list[i - 1].kind !== "agent") && <Who name={providerName(t.agent)} provider={t.agent} />}

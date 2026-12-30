@@ -81,6 +81,7 @@
     "allow-read-agent-thread",
     "allow-search-conversations",
     "allow-handoff",
+    "allow-handoff-ai",
     "allow-set-marks",
     "allow-set-mute",
     "allow-project-missing",

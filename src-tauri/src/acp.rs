@@ -164,7 +164,11 @@ impl Bridge {
                 self.announce(&id, step);
             }
             Some("tool_call_update") => {
-                self.remember(update);
+                let id = self.remember(update);
+                let output: Vec<&str> = update["content"].as_array().into_iter().flatten().filter_map(|c| c["content"]["text"].as_str()).collect();
+                if !id.is_empty() && !output.is_empty() && matches!(update["status"].as_str(), Some("completed" | "failed")) {
+                    step.to_task.push(json!({ "type": "user", "message": { "content": [{ "type": "tool_result", "tool_use_id": id, "content": output.join("\n") }] } }).to_string());
+                }
             }
             Some("plan") => {
                 let todos: Vec<Value> = update["entries"]
@@ -193,8 +197,7 @@ impl Bridge {
                 }
             }
             Some("available_commands_update") => {
-                let names: Vec<&str> = update["availableCommands"].as_array().into_iter().flatten().filter_map(|c| c["name"].as_str()).collect();
-                step.to_task.push(json!({ "type": "system", "subtype": "init", "slash_commands": names }).to_string());
+                step.to_task.push(json!({ "type": "control_response", "response": { "response": { "commands": update["availableCommands"] } } }).to_string());
             }
             Some(other) if !QUIET_UPDATES.contains(&other) && self.noted.insert(other.to_string()) => {
                 self.flush_text(step);
@@ -227,6 +230,10 @@ impl Bridge {
             }
         });
         let session = self.session.clone().unwrap_or_default();
+        if response["result"]["stopReason"] == "cancelled" {
+            step.to_task.push(json!({ "type": "result", "subtype": "error_during_execution", "is_error": true, "session_id": session }).to_string());
+            return;
+        }
         step.to_task.push(json!({ "type": "result", "subtype": if failed.is_some() { "error" } else { "success" }, "is_error": failed.is_some(), "result": failed.unwrap_or_default(), "session_id": session }).to_string());
     }
 
@@ -277,7 +284,14 @@ impl Bridge {
                 self.send_prompt(&text, &mut step);
             }
         } else if self.prompts.remove(&id) {
-            self.finish_turn(&v, &mut step);
+            if self.queued.is_empty() {
+                self.finish_turn(&v, &mut step);
+            } else {
+                self.flush_text(&mut step);
+                for text in std::mem::take(&mut self.queued) {
+                    self.send_prompt(&text, &mut step);
+                }
+            }
         }
         step
     }
@@ -289,10 +303,15 @@ impl Bridge {
             Some("user") => {
                 let content = &v["message"]["content"];
                 let text = content.as_str().map(String::from).unwrap_or_else(|| content.as_array().into_iter().flatten().filter(|b| b["type"] == "text").filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join("\n"));
-                if self.session.is_some() {
+                let command = text.strip_prefix('/').and_then(|t| t.split_whitespace().next());
+                let text = if command.is_some_and(|c| crate::workspace::APPROVAL_COMMANDS.contains(&c)) { text[1..].to_string() } else { text };
+                if self.session.is_none() {
+                    self.queued.push(text);
+                } else if self.prompts.is_empty() {
                     self.send_prompt(&text, &mut step);
                 } else {
                     self.queued.push(text);
+                    self.stop_turn(&mut step);
                 }
             }
             Some("control_response") => {
@@ -302,9 +321,17 @@ impl Bridge {
                 let allow = response["response"]["behavior"] == "allow";
                 step.to_agent.push(permission_reply(&id, &choices, allow));
             }
+            Some("control_request") if v["request"]["subtype"] == "interrupt" => self.stop_turn(&mut step),
             _ => {}
         }
         step
+    }
+
+    fn stop_turn(&mut self, step: &mut Step) {
+        for (_, (id, _)) in self.asked.drain() {
+            step.to_agent.push(permission_reply(&id, &[], false));
+        }
+        step.to_agent.extend(self.cancel());
     }
 
     pub fn cancel(&self) -> Option<String> {
@@ -416,6 +443,19 @@ mod tests {
         assert_eq!(parse(&step.to_agent)[0]["method"], "session/new");
         b.from_agent(r#"{"jsonrpc":"2.0","id":2,"result":{"sessionId":"sess-1"}}"#);
         b
+    }
+
+    #[test]
+    fn a_message_sent_during_a_turn_stops_it_and_goes_next() {
+        let (mut b, _) = Bridge::new("/w", None);
+        b.session = Some("s".into());
+        let user = |text: &str| json!({ "type": "user", "message": { "content": text } }).to_string();
+        let first = b.from_task(&user("one")).to_agent;
+        let stop = b.from_task(&user("two")).to_agent;
+        assert!(stop[0].contains("session/cancel"));
+        let id = serde_json::from_str::<Value>(&first[0]).unwrap()["id"].clone();
+        let after = b.from_agent(&json!({ "jsonrpc": "2.0", "id": id, "result": { "stopReason": "cancelled" } }).to_string());
+        assert!(after.to_task.is_empty() && after.to_agent[0].contains("session/prompt") && after.to_agent[0].contains("two"));
     }
 
     #[test]
@@ -552,7 +592,7 @@ mod tests {
         assert!(b.from_agent(&update(json!({ "sessionUpdate": "agent_thought_chunk", "content": { "type": "text", "text": "hmm" } }))).to_task.is_empty());
         let cmds = b.from_agent(&update(json!({ "sessionUpdate": "available_commands_update", "availableCommands": [{ "name": "context", "description": "x" }, { "name": "compact" }] })));
         let line = &parse(&cmds.to_task)[0];
-        assert_eq!((line["subtype"].as_str(), line["slash_commands"].clone()), (Some("init"), json!(["context", "compact"])));
+        assert_eq!(line["response"]["response"]["commands"][1]["name"], "compact");
     }
 
     #[test]

@@ -201,7 +201,7 @@ pub fn start_new_task(app: &AppHandle, state: &AppState, project: &str, prompt: 
     let launch = |at: &Path| {
         match options.agent {
             Agent::Claude => start_in(app, state, project, at, prompt, resume.map(|r| (r, false)), model, effort, options.lean, options.tools.as_deref(), options.plain, images),
-            other => start_other_in(app, state, other, project, at, resume, prompt, model, effort, images),
+            other => start_other_in(app, state, other, project, at, resume, prompt, model, effort, options.plain, images),
         }
     };
     if !options.isolate {
@@ -217,12 +217,13 @@ pub fn start_new_task(app: &AppHandle, state: &AppState, project: &str, prompt: 
     }
 }
 
-fn start_other_in(app: &AppHandle, state: &AppState, agent: Agent, project: &str, dir: &Path, resume: Option<&str>, prompt: &str, model: Option<&str>, effort: Option<&str>, images: &[Image]) -> Result<String, String> {
+fn start_other_in(app: &AppHandle, state: &AppState, agent: Agent, project: &str, dir: &Path, resume: Option<&str>, prompt: &str, model: Option<&str>, effort: Option<&str>, plain: bool, images: &[Image]) -> Result<String, String> {
     let handle = app.clone();
     let on_ask: workspace::OnAsk = Arc::new(move |project, pending| crate::notify_task_waiting(&handle, project, pending));
+    let run = |name: &str| if plain { None } else { pack_run(state, name, prompt, true) };
     match agent {
-        Agent::Codex => state.tasks.start_codex(project, dir, resume, prompt, model, effort, images, pack_run(state, "codex", prompt, true), on_ask),
-        _ => state.tasks.start_copilot(project, dir, resume, prompt, model, effort, images, pack_run(state, "copilot", prompt, true), on_ask),
+        Agent::Codex => state.tasks.start_codex(project, dir, resume, prompt, model, effort, images, run("codex"), on_ask),
+        _ => state.tasks.start_copilot(project, dir, resume, prompt, model, effort, images, run("copilot"), on_ask),
     }
 }
 

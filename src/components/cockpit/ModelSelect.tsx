@@ -93,7 +93,7 @@ export function ModelSelect({ model, picked, disabled, allowDefault, local, up =
     <div className="mp" ref={box}>
       <button type="button" className="mp-btn" disabled={disabled} aria-haspopup="dialog" aria-expanded={open} aria-label={label} onClick={() => { setTab(onLocal ? "local" : "claude"); setOpen((o) => !o); }}>
         <span className="mp-name">{name}</span>
-        {shownEffort && !onLocal && <span className="mp-eff">{effortName(shownEffort)}</span>}
+        {(shownEffort || onEffort || effortNote) && !onLocal && <span className="mp-eff">{effortName(shownEffort)}</span>}
         <ChevronIcon size={11} />
       </button>
       {open && (

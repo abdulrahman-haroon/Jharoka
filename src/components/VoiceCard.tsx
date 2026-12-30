@@ -1,3 +1,5 @@
+import { EFFORTS } from "../features/models";
+import { SearchSelect } from "./SearchSelect";
 import { useCallback, useEffect, useState } from "react";
 import { agentClis, openMicrophoneSettings, voiceClear, voiceHold, voiceInstall, voiceRemove, voiceState, voiceStatus, type AgentCli, type Intent, type VoiceSettings, type VoiceStatus, type VoiceView } from "../api";
 
@@ -224,6 +226,8 @@ export function VoiceCard({ voice, save }: Props) {
                   <input id="assistant-model-other" className="text-input" type="text" value={voice.assistant_model_other} maxLength={40} placeholder="Leave empty to use its own default" onChange={(e) => update({ assistant_model_other: e.target.value.trim() })} />
                 </>
               )}
+              <p className="field-label" id="assistant-effort-label">Effort</p>
+              <SearchSelect className="sh-input" label="Effort" value={voice.assistant_effort} onChange={(v) => update({ assistant_effort: v })} options={EFFORTS.map((f) => ({ value: f.id, label: f.label }))} />
               <p className="field-hint">Only this one short message per sentence goes to {clis.find((c) => c.id === voice.assistant)?.label ?? "the assistant"}, with no tools. Real work on a project still runs in that project's own chat.</p>
             </>
           )}

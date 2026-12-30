@@ -1491,7 +1491,7 @@ fn notify_task_waiting(app: &AppHandle, project: &str, pending: &workspace::Pend
 /// The live preview of the words heard so far, or nothing when no speech model is installed.
 fn voice_live(state: &AppState) -> Option<voice::Live> {
     let chosen = state.settings.lock().map(|s| s.voice.model.clone()).unwrap_or_default();
-    if state.speech.has_gpu() && state.speech.has_model(&chosen) {
+    if state.speech.has_gpu() && state.speech.has_model(&chosen) && state.speech.card_has_room() {
         let (speech, projects) = (state.speech.clone(), assistant::project_names(state));
         speech.prime(&chosen, &projects);
         return Some(Arc::new(move |samples: &[i16]| speech.live(&chosen, samples, &projects).map(|t| intent::clean_transcript(&t))) as voice::Live);
@@ -1721,27 +1721,27 @@ async fn studio_suggest(app: AppHandle, prompt: String, loaded: Option<Vec<Strin
 }
 
 #[tauri::command]
-async fn studio_research(app: AppHandle, prompt: String) -> Result<Vec<packs::studio::Idea>, String> {
+async fn studio_research(app: AppHandle, prompt: String, model: String, effort: String) -> Result<Vec<packs::studio::Idea>, String> {
     blocking(app, move |s| {
         let catalog = packs::studio::catalog(&s.claude_dir);
         let names = catalog.iter().map(|t| t.name.as_str()).collect::<Vec<_>>().join(", ");
         let input = format!("Task:\n{}\n\nCatalog names:\n{names}", prompt.chars().take(2000).collect::<String>());
-        packs::studio::ideas(&catalog, &actions::claude_research(packs::studio::RESEARCH_SYSTEM, &input)?)
+        packs::studio::ideas(&catalog, &actions::claude_research(&model, &effort, packs::studio::RESEARCH_SYSTEM, &input)?)
     })
     .await
 }
 
 #[tauri::command]
-async fn studio_exists(app: AppHandle, prompt: String) -> Result<packs::studio::Verdict, String> {
+async fn studio_exists(app: AppHandle, prompt: String, model: String, effort: String) -> Result<packs::studio::Verdict, String> {
     blocking(app, move |_| {
         let input: String = prompt.chars().take(2000).collect();
-        packs::studio::verdict(&actions::claude_research(packs::studio::EXISTS_SYSTEM, &input)?)
+        packs::studio::verdict(&actions::claude_research(&model, &effort, packs::studio::EXISTS_SYSTEM, &input)?)
     })
     .await
 }
 
 #[tauri::command]
-async fn studio_improve(app: AppHandle, project: String, prompt: String, agent: String, model: String, session: Option<String>) -> Result<packs::studio::Better, String> {
+async fn studio_improve(app: AppHandle, project: String, prompt: String, agent: String, model: String, effort: String, session: Option<String>) -> Result<packs::studio::Better, String> {
     blocking(app, move |s| {
         let claude = agent == "claude";
         if !["claude", "codex", "copilot"].contains(&agent.as_str()) || !(model.is_empty() && !claude || actions::valid_assistant_model(&model)) {
@@ -1769,14 +1769,14 @@ async fn studio_improve(app: AppHandle, project: String, prompt: String, agent: 
             }
         }
         let always = catalog.iter().filter(|t| studio.tools.contains(&t.id)).map(|t| t.name.as_str()).collect::<Vec<_>>().join(", ");
-        input.push_str(&format!("\n\nTools the user always adds, include each in your tools:\n{always}\n\nTools:\n{}", packs::studio::listing(&catalog)));
+        input.push_str(&format!("\n\nTools the user always adds, include each in your tools:\n{always}\n\nTools:\n{}", packs::studio::listing(&catalog, &prompt)));
         let wait = std::time::Duration::from_secs(120);
         let long = prompt.chars().count() > packs::studio::LONG_REQUEST;
         let system = if long { packs::studio::IMPROVE_LONG_SYSTEM } else { packs::studio::IMPROVE_SYSTEM };
         let (reply, used) = if claude {
-            actions::claude_counted(&model, system, &input, wait)?
+            actions::claude_counted(&model, &effort, system, &input, wait)?
         } else {
-            (actions::agent_oneshot(&agent, &model, system, &input, wait)?, 0)
+            (actions::agent_oneshot(&agent, &model, &effort, system, &input, wait)?, 0)
         };
         packs::studio::better(&catalog, &reply, used, long.then_some(prompt.as_str()))
     })
@@ -2699,7 +2699,12 @@ async fn session_images(app: AppHandle, id: String, at: String) -> Result<Vec<St
 /// The chat's project and folder. The path must really appear in that chat's messages.
 fn chat_root(state: &AppState, id: &str, path: &str) -> Result<(String, PathBuf), String> {
     let messages = messages_of(state, session_files(state)?.get(id), id);
-    if path.is_empty() || !messages.iter().any(|m| m.text.contains(path)) {
+    let in_message = messages.iter().any(|m| m.text.contains(path));
+    let in_step = || {
+        let live = state.tasks.list().into_iter().filter(|t| t.session_id.as_deref() == Some(id) || t.resumed.as_deref() == Some(id)).any(|t| t.items.iter().any(|i| i.kind == "tool" && i.text.contains(path)));
+        live || session_files(state).ok().and_then(|f| f.get(id).map(|f| transcript::read_thread(f))).is_some_and(|thread| thread.iter().any(|e| e.steps.iter().any(|s| s.text.contains(path))))
+    };
+    if path.is_empty() || !(in_message || in_step()) {
         return Err("That path isn't in this chat.".into());
     }
     let cwd = state.cache.lock().map_err(|e| e.to_string())?.meta().get(id).map(|m| m.cwd.clone()).filter(|c| !c.is_empty()).ok_or("This chat's folder is unknown.")?;
@@ -2797,6 +2802,40 @@ async fn handoff(app: AppHandle, id: String) -> Result<String, String> {
     })
     .await
 }
+
+#[derive(serde::Serialize)]
+struct AiHandoff {
+    text: String,
+    tokens: u64,
+}
+
+/// The same brief written by the chosen agent. Without `write` nothing is sent: it only says about what it would cost.
+#[tauri::command]
+async fn handoff_ai(app: AppHandle, id: String, write: bool, agent: String, model: String, effort: String) -> Result<AiHandoff, String> {
+    blocking(app, move |state| {
+        let row = all_sessions(state)?.into_iter().find(|r| r.id == id).ok_or("Unknown session.")?;
+        let messages = messages_of(state, session_files(state)?.get(&id), &id);
+        if messages.is_empty() {
+            return Err("No conversation text found for this session.".into());
+        }
+        let input = transcript::handoff_input(&messages);
+        if !write {
+            let tokens = packs::estimated_tokens(&input) + packs::estimated_tokens(transcript::HANDOFF_SYSTEM) + HANDOFF_REPLY_TOKENS;
+            return Ok(AiHandoff { text: String::new(), tokens: tokens as u64 });
+        }
+        let wait = std::time::Duration::from_secs(120);
+        let (reply, tokens) = match agent.as_str() {
+            "claude" => actions::claude_counted(if actions::valid_assistant_model(&model) { &model } else { "sonnet" }, &effort, transcript::HANDOFF_SYSTEM, &input, wait)?,
+            "codex" | "copilot" => (actions::agent_ask(&agent, &model, &effort, &format!("{}\n\n{input}", transcript::HANDOFF_SYSTEM), wait)?, 0),
+            _ => return Err("Unknown assistant.".into()),
+        };
+        let text = format!("# Handoff: {}\n\nProject: {}\nPrevious agent: {}\n\n{}\n\nCheck the current state of the files before continuing.\n", row.title, row.project, row.provider.label(), reply.trim());
+        Ok(AiHandoff { text, tokens })
+    })
+    .await
+}
+
+const HANDOFF_REPLY_TOKENS: usize = 800;
 
 /// The user's name, note, tags, pin and archive flag for a session.
 #[tauri::command]
@@ -3363,6 +3402,7 @@ pub fn run() {
             last_reply,
             search_conversations,
             handoff,
+            handoff_ai,
             set_marks,
             set_mute,
             session_changes,

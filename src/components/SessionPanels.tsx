@@ -1,6 +1,10 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
-import { handoff, readSession, sessionChanges, setMarks, type Marks, type Message, type SessionRow } from "../api";
+import { agentClis, getSettings, handoff, handoffAi, readSession, sessionChanges, setMarks, type Marks, type Message, type SessionRow } from "../api";
+import { RunFacts, RunPicker, defaultModel, useRunLabel, vendorOf, type Run, type RunAgent } from "./RunPicker";
+import { providerName } from "./Agents";
+import { effortName } from "../features/models";
 import { SearchIcon } from "./Icons";
+import { tokens } from "../format";
 
 /** Wraps each occurrence of any search word in <mark>. Text stays text: no HTML is built. */
 export function Highlight({ text, words }: { text: string; words: string[] }) {
@@ -67,19 +71,62 @@ export function EditPanel({ s, onSaved }: { s: SessionRow; onSaved: (m: Marks) =
   );
 }
 
-export function HandoffPanel({ id, onStart }: { id: string; onStart?: (brief: string) => void }) {
-  const [text, setText] = useState<string | null>(null);
+type From = { agent: RunAgent; model: string; effort?: string };
+
+export function HandoffPanel({ id, from, onStart }: { id: string; from: From; onStart?: (brief: string, run: Run) => void }) {
+  const [free, setFree] = useState<string | null>(null);
+  const [ai, setAi] = useState<string | null>(null);
+  const [tab, setTab] = useState<"free" | "ai">("free");
   const [status, setStatus] = useState("");
-  useEffect(() => { handoff(id).then(setText).catch((e) => setStatus(String(e))); }, [id]);
-  if (text === null) return <p className="muted">{status || "Writing the brief…"}</p>;
+  const [cost, setCost] = useState(0);
+  const [writing, setWriting] = useState(false);
+  const [installed, setInstalled] = useState<RunAgent[]>(["claude"]);
+  const [local, setLocal] = useState(false);
+  const [next, setNext] = useState<Run>(() => (from.agent === "claude" ? { agent: "claude", model: from.model || "sonnet", effort: from.effort ?? "" } : { agent: "claude", model: "sonnet", effort: "" }));
+  const [writer, setWriter] = useState<Run>({ agent: "claude", model: defaultModel("claude"), effort: "low" });
+  const label = useRunLabel();
+  useEffect(() => {
+    handoff(id).then(setFree).catch((e) => setStatus(String(e)));
+    handoffAi(id, false, "claude", "sonnet", "").then((r) => setCost(r.tokens)).catch(() => {});
+    agentClis().then((all) => setInstalled(all.filter((c) => c.installed).map((c) => c.id as RunAgent))).catch(() => {});
+    getSettings().then((s) => setLocal((s.local_models ?? []).length > 0), () => {});
+  }, [id]);
+  const write = () => {
+    setWriting(true);
+    setStatus("");
+    handoffAi(id, true, writer.agent, writer.model, writer.effort).then((r) => {
+      setAi(r.text);
+      setStatus(`Written by ${label(writer)}${r.tokens > 0 ? `, about ${tokens(r.tokens)} tokens` : ""}.`);
+    }).catch((e) => setStatus(String(e))).finally(() => setWriting(false));
+  };
+  if (free === null) return <p className="muted">{status || "Writing the brief…"}</p>;
+  const written = tab === "ai" && ai !== null;
+  const text = written ? ai : free;
+  const fromName = label({ agent: from.agent, model: from.model, effort: "" }).split(" · ");
   return (
     <>
-      <p className="muted">Check it for passwords or keys, edit if you like, then paste it into the other agent.</p>
-      <textarea rows={12} value={text} onChange={(e) => setText(e.target.value)} aria-label="Handoff brief" />
+      <RunFacts label="From" agent={fromName[0]} model={fromName[1]} effort={from.agent === "local" ? "Not used" : from.effort === undefined ? "Not recorded" : effortName(from.effort)} />
+      {onStart && <RunPicker label="Continue in" value={next} agents={local ? [...installed, "local"] : installed} onChange={setNext} />}
+      <div className="hp-card">
+        <div className="hp-tabs" role="tablist" aria-label="Which brief">
+          {([["free", "Quick brief · free"], ["ai", "✦ Written by AI"]] as const).map(([key, name]) => <button key={key} type="button" role="tab" aria-selected={tab === key} className="hp-tab" onClick={() => setTab(key)}>{name}</button>)}
+        </div>
+        {tab === "ai" && (
+          <div className="hp-ai">
+            <RunPicker label="Written by" value={writer} agents={installed} onChange={setWriter} />
+            <div className="hp-go">
+              <span className="sh-s sh-t2">{cost > 0 ? `About ${tokens(cost)} tokens` : "Uses tokens"} on your {providerName(writer.agent as "claude")} account. The conversation is sent to {vendorOf(writer.agent)}.</span>
+              <button type="button" className="sh-btn sh-pri" disabled={writing} onClick={write}>{writing ? "Writing…" : ai === null ? "✦ Write the brief" : "✦ Write it again"}</button>
+            </div>
+          </div>
+        )}
+        {(tab === "free" || written) && <textarea rows={10} value={text} onChange={(e) => (written ? setAi : setFree)(e.target.value)} aria-label="Handoff brief" />}
+      </div>
       <div className="confirm-actions">
-        <span className="muted" role="status">{status}</span>
-        <button className={onStart ? "sh-btn" : "primary"} onClick={() => navigator.clipboard.writeText(text).then(() => setStatus("Copied."), () => setStatus("Couldn't copy. Select the text and press Ctrl+C."))}>Copy</button>
-        {onStart && <button className="sh-btn sh-pri" onClick={() => onStart(text)}>Start a new chat with it</button>}
+        <span className="muted" role="status">{status || "Check it for passwords or keys. You can edit it."}</span>
+        <span className="sh-grow" />
+        <button type="button" className={onStart ? "sh-btn" : "primary"} onClick={() => navigator.clipboard.writeText(text).then(() => setStatus("Copied."), () => setStatus("Couldn't copy. Select the text and press Ctrl+C."))}>Copy</button>
+        {onStart && <button type="button" className="sh-btn sh-pri" onClick={() => onStart(text, next)}>Start in {label(next)}</button>}
       </div>
     </>
   );

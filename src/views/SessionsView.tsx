@@ -78,7 +78,7 @@ function Row({ s, words, snippet, onMarks, onOpen }: { s: SessionRow; words: str
         <div className="panel">
           {panel === "read" && <ReadPanel id={s.id} words={words} />}
           {panel === "edit" && <EditPanel s={s} onSaved={(m) => { onMarks(m); setPanel(null); }} />}
-          {panel === "handoff" && <HandoffPanel id={s.id} />}
+          {panel === "handoff" && <HandoffPanel id={s.id} from={{ agent: s.provider, model: s.model ?? "" }} />}
           {panel === "files" && <FilesPanel id={s.id} />}
         </div>
       )}

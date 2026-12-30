@@ -42,10 +42,35 @@ pub enum Status {
     Stopped,
 }
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Item {
     pub kind: &'static str,
     pub text: String,
+    pub note: String,
+    pub input: String,
+    pub output: String,
+    #[serde(skip)]
+    pub id: String,
+}
+
+const MAX_CALL_CHARS: usize = 1500;
+const WITH_OUTPUT: [&str; 4] = ["Bash", "PowerShell", "Grep", "Glob"];
+
+pub(crate) fn tool_item(name: &str, input: &Value, id: &str) -> Item {
+    let shell = matches!(name, "Bash" | "PowerShell");
+    let of = |key: &str| if shell { cap(input[key].as_str().unwrap_or("").trim(), MAX_CALL_CHARS) } else { String::new() };
+    let id = if WITH_OUTPUT.contains(&name) { id.to_string() } else { String::new() };
+    Item { kind: "tool", text: describe_tool(name, input), note: of("description"), input: of("command"), output: String::new(), id }
+}
+
+pub(crate) fn tool_results(line: &Value) -> impl Iterator<Item = (&str, String)> {
+    line["message"]["content"].as_array().into_iter().flatten().filter(|b| b["type"] == "tool_result").filter_map(|b| {
+        let text = match b["content"].as_str() {
+            Some(t) => t.to_string(),
+            None => b["content"].as_array().into_iter().flatten().filter_map(|c| c["text"].as_str()).collect::<Vec<_>>().join("\n"),
+        };
+        Some((b["tool_use_id"].as_str()?, cap(text.trim_end(), MAX_CALL_CHARS)))
+    })
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -140,6 +165,7 @@ pub struct Task {
     pub started: String,
     pub model: String,
     pub commands: Vec<String>,
+    pub help: std::collections::BTreeMap<String, String>,
     pub todos: Vec<Todo>,
     pub details: Details,
     pub context_tokens: u64,
@@ -242,6 +268,12 @@ fn error_line(request_id: &str, message: &str) -> String {
     json!({ "type": "control_response", "response": { "subtype": "error", "request_id": request_id, "error": message } }).to_string()
 }
 
+pub(crate) const APPROVAL_COMMANDS: [&str; 5] = ["allow-all", "permissions", "autopilot", "sandbox", "reset-allowed-tools"];
+
+fn listable(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 120 && !name.starts_with("__") && !APPROVAL_COMMANDS.contains(&name) && !["agents", "heapdump", "config", "auto-mode-setup", "workflow-launch-exec"].contains(&name)
+}
+
 fn first_line(text: &str) -> &str {
     text.lines().next().unwrap_or("")
 }
@@ -321,6 +353,7 @@ impl Task {
             started: jiff::Timestamp::now().to_string(),
             model: String::new(),
             commands: Vec::new(),
+            help: Default::default(),
             todos: Vec::new(),
             details: Details::default(),
             context_tokens: 0,
@@ -352,7 +385,11 @@ impl Task {
     }
 
     fn push(&mut self, kind: &'static str, text: String) {
-        self.items.push(Item { kind, text });
+        self.add(Item { kind, text, ..Default::default() });
+    }
+
+    fn add(&mut self, item: Item) {
+        self.items.push(item);
         let over = self.items.len().saturating_sub(MAX_ITEMS);
         self.items.drain(..over);
     }
@@ -435,11 +472,19 @@ impl Task {
                 self.apply_usage(&v);
                 self.apply_assistant(&v);
             }
+            Some("user") => {
+                for (id, output) in tool_results(&v) {
+                    if let Some(item) = self.items.iter_mut().rev().find(|i| !i.id.is_empty() && i.id == id) {
+                        item.output = output;
+                    }
+                }
+            }
             Some("control_response") => {
                 if v["response"]["request_id"] == REMOTE_REQUEST && v["response"]["subtype"] == "error" {
                     let why = cap(v["response"]["error"].as_str().unwrap_or("Claude Code refused."), MAX_ERROR_CHARS);
                     self.push("note", format!("Remote Control could not start: {why}"));
                 }
+                self.apply_commands(&v["response"]["response"]["commands"]);
                 if let Some(model) = v["response"]["response"]["model"].as_str() {
                     self.model = cap(model, 80);
                 }
@@ -464,6 +509,24 @@ impl Task {
         }
     }
 
+    fn apply_commands(&mut self, list: &Value) {
+        let mut names = Vec::new();
+        for command in list.as_array().into_iter().flatten() {
+            let Some(name) = command["name"].as_str().filter(|n| listable(n)) else { continue };
+            let about = [&command["description"], &command["argumentHint"], &command["input"]["hint"]].iter().find_map(|v| v.as_str().filter(|t| !t.is_empty())).unwrap_or("");
+            if self.help.len() < MAX_COMMANDS && !about.is_empty() {
+                self.help.insert(name.to_string(), cap(first_line(about), 160));
+            }
+            names.push(name.to_string());
+        }
+        names.sort();
+        names.dedup();
+        names.truncate(MAX_COMMANDS);
+        if !names.is_empty() {
+            self.commands = names;
+        }
+    }
+
     fn apply_init(&mut self, v: &Value) {
         if self.status == Status::Idle {
             self.status = Status::Working;
@@ -477,7 +540,7 @@ impl Task {
         if let Some(model) = v["model"].as_str() {
             self.model = cap(model, 80);
         }
-        let mut names: Vec<String> = ["slash_commands", "skills"].iter().flat_map(|k| v[*k].as_array().into_iter().flatten()).filter_map(|n| n.as_str()).filter(|n| !n.is_empty() && n.len() <= 120).map(String::from).collect();
+        let mut names: Vec<String> = ["slash_commands", "skills"].iter().flat_map(|k| v[*k].as_array().into_iter().flatten()).filter_map(|n| n.as_str()).filter(|n| listable(n)).map(String::from).collect();
         names.sort();
         names.dedup();
         names.truncate(MAX_COMMANDS);
@@ -560,7 +623,7 @@ impl Task {
                         if name == "TodoWrite" {
                             self.apply_todos(&block["input"]);
                         }
-                        self.push("tool", describe_tool(name, &block["input"]));
+                        self.add(tool_item(name, &block["input"], id));
                         self.tools_seen += 1;
                     }
                 }
@@ -820,7 +883,8 @@ impl Tasks {
             return Err("Couldn't connect to Claude Code.".into());
         };
         let writer: Writer = Arc::new(Mutex::new(Box::new(stdin)));
-        self.run(id, task, child, writer, BufReader::new(stdout).lines().map_while(Result::ok), stderr, &first, on_ask)
+        let hello = json!({ "type": "control_request", "request_id": "jharoka-commands", "request": { "subtype": "initialize" } });
+        self.run(id, task, child, writer, BufReader::new(stdout).lines().map_while(Result::ok), stderr, &format!("{hello}\n{first}"), on_ask)
     }
 
     pub fn start_copilot(&self, project: &str, folder: &Path, resume: Option<&str>, prompt: &str, model: Option<&str>, effort: Option<&str>, images: &[Image], run: Option<packs::Run>, on_ask: OnAsk) -> Result<String, String> {
@@ -986,7 +1050,7 @@ impl Tasks {
         };
         self.with(id, |e| {
             if let Some(review) = review {
-                e.task.push("note", cap(&format!("Fresh review of the change:\n{}", review.trim()), MAX_TEXT_CHARS));
+                e.task.push("note", cap(&format!("Fresh review of the change (Claude Code · Sonnet · Auto effort):\n{}", review.trim()), MAX_TEXT_CHARS));
             }
             e.task.apply_gate(run, verdict)
         })
@@ -1028,8 +1092,8 @@ impl Tasks {
             return Err("The message must be between 1 and 20,000 characters.".into());
         }
         let (line, stdin) = self.with(id, |e| {
-            if e.task.agent != "claude" || e.task.status != Status::Working {
-                return Err("Steering only works while Claude is working. Queue the message instead.".to_string());
+            if e.task.status != Status::Working {
+                return Err("Steering only works while the agent is working. Queue the message instead.".to_string());
             }
             Ok((e.task.add_user(message, images), e.stdin.clone()))
         })??;
@@ -1038,7 +1102,7 @@ impl Tasks {
 
     pub fn interrupt(&self, id: &str) -> Result<(), String> {
         let (line, stdin) = self.with(id, |e| {
-            if e.task.agent == "copilot" || !matches!(e.task.status, Status::Working | Status::Waiting) {
+            if !matches!(e.task.status, Status::Working | Status::Waiting) {
                 return Err("There is nothing to interrupt.".to_string());
             }
             e.task.interrupting = true;
@@ -1246,7 +1310,7 @@ mod tests {
         for line in [text, text, tool, tool] {
             t.apply_line(line);
         }
-        assert_eq!(t.items, vec![Item { kind: "agent", text: "Reading it.".into() }, Item { kind: "tool", text: "Bash: ls -la".into() }]);
+        assert_eq!(t.items, vec![Item { kind: "agent", text: "Reading it.".into(), ..Default::default() }, tool_item("Bash", &json!({ "command": "ls -la\nmore" }), "u1")]);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1529,7 +1593,7 @@ mod tests {
     }
 
     #[test]
-    fn steering_is_only_for_a_working_claude_chat() {
+    fn steering_is_only_for_a_working_chat() {
         let dir = sandbox("steer");
         let tasks = Tasks::default();
         let writer: Writer = Arc::new(Mutex::new(Box::new(Vec::<u8>::new())));
@@ -1543,9 +1607,7 @@ mod tests {
         assert!(tasks.steer("t1", "late", &[]).is_err());
         assert!(tasks.interrupt("t1").is_err());
         tasks.with("t1", |e| { e.task.status = Status::Working; e.task.agent = "copilot"; }).unwrap();
-        assert!(tasks.steer("t1", "x", &[]).is_err());
-        assert!(tasks.interrupt("t1").is_err());
-        tasks.with("t1", |e| e.task.agent = "claude").unwrap();
+        tasks.steer("t1", "x", &[]).unwrap();
         tasks.interrupt("t1").unwrap();
         assert!(tasks.with("t1", |e| e.task.interrupting).unwrap());
         std::fs::remove_dir_all(dir).unwrap();
@@ -1645,7 +1707,7 @@ mod tests {
         t.apply_line(&line(json!([{ "type": "thinking", "thinking": "hmm" }, { "type": "web_search_result", "x": 1 }])));
         t.apply_line(&line(json!([{ "type": "web_search_result", "x": 1 }])));
         t.apply_line(&line(json!([{ "type": "mcp_tool_use", "id": "m1", "name": "mcp__docs__search", "input": { "path": "readme" } }])));
-        assert_eq!(t.items, vec![Item { kind: "note", text: "[web_search_result]".into() }, Item { kind: "tool", text: "mcp__docs__search: readme".into() }]);
+        assert_eq!(t.items, vec![Item { kind: "note", text: "[web_search_result]".into(), ..Default::default() }, Item { kind: "tool", text: "mcp__docs__search: readme".into(), ..Default::default() }]);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
