@@ -7,7 +7,7 @@ import { imagesFor, splitAttached, withoutPastedPaths } from "../../features/sen
 import { useLightbox } from "../Lightbox";
 import { blobUrl } from "../Media";
 import { toolLine } from "../../features/tools";
-import { ChevronIcon } from "../Icons";
+import { ChevronIcon, InfoIcon } from "../Icons";
 import { parseReview } from "../../features/review";
 import { ReviewCard } from "./ReviewCard";
 
@@ -82,7 +82,8 @@ function usePaths(id: string) {
       else if (t.project && t.file) openCode({ project: t.project, path: t.file });
     }).catch((e) => setError(String(e)));
   };
-  return { lightbox, open: id ? open : null, error };
+  const alert = error && <div className="ck-err" role="alert"><InfoIcon size={16} /><span>{error}</span><button type="button" className="sh-btn sh-ghost" onClick={() => setError("")}>Dismiss</button></div>;
+  return { lightbox, open: id ? open : null, alert };
 }
 
 export function Feed({ children, follow }: { children: ReactNode; follow: unknown }) {
@@ -268,7 +269,7 @@ export function TaskThread({ t, onChange, onError, onFix }: { t: AgentTask; onCh
   const reviews = list.map((b) => (b.kind === "note" ? parseReview(b.text) : null));
   const lastAsk = list.reduce((at, b, i) => (b.kind === "you" ? i : at), -1);
   const passed = (i: number) => list[i]?.kind === "note" && list[i].text === "Checks passed.";
-  const { lightbox, open, error } = usePaths(t.session_id ?? t.resumed ?? "");
+  const { lightbox, open, alert } = usePaths(t.session_id ?? t.resumed ?? "");
   return (
     <OpenPath.Provider value={open}>
     <Feed follow={`${t.items.length}:${t.pending.length}:${t.status}`}>
@@ -291,7 +292,7 @@ export function TaskThread({ t, onChange, onError, onFix }: { t: AgentTask; onCh
         ? <QuestionCard key={r.request_id} taskId={t.id} r={r} onDone={onChange} onError={onError} />
         : <Approval key={r.request_id} taskId={t.id} agent={t.agent} allowAll={t.allow_all} r={r} onDone={onChange} onError={onError} />))}
       {t.error && <p className="sh-error" role="alert">{t.error}</p>}
-      {error && <p className="sh-error" role="alert">{error}</p>}
+      {alert}
     </Feed>
     </OpenPath.Provider>
   );
@@ -341,7 +342,7 @@ export function SessionThread({ id, provider, running, agent }: { id: string; pr
       {data?.messages.map((m, i) => (m.role === "you"
         ? <div key={i} className="ck-you">{agent && <span className="sh-cap ck-task">Task given</span>}{!agent && m.images > 0 && <SentPictures id={id} at={m.at} count={m.images} onOpen={lightbox.open} />}{withoutPastedPaths(m.text)}</div>
         : <div key={i} className="ck-agent">{(i === 0 || data.messages[i - 1].role !== "agent") && <Who name={providerName(provider)} provider={provider} />}{m.text && <Prose text={m.text} />}{m.steps.length > 0 && <Steps steps={m.steps} />}</div>))}
-      {paths.error && <p className="sh-error" role="alert">{paths.error}</p>}
+      {paths.alert}
     </Feed>
     </OpenPath.Provider>
   );

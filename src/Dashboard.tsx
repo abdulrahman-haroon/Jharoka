@@ -44,7 +44,7 @@ import { TitleBar } from "./components/ide/TitleBar";
 import { Sidebar } from "./components/ide/Sidebar";
 import { Tabs, tabKey, type ChatTab, type TabItem } from "./components/ide/Tabs";
 import { ProjectMark } from "./components/ProjectMark";
-import { arrange, moveTo } from "./features/tabOrder";
+import { arrange, moveTo, previousTab } from "./features/tabOrder";
 import { GridView } from "./views/GridView";
 import { addPane, inGrid, newGridName, readGrids, sameChat, type Grid, type Pane } from "./features/grids";
 import { GridIcon } from "./components/Icons";
@@ -349,10 +349,7 @@ export default function Dashboard() {
     draftKeys(tab).forEach(dropDraft);
     setClosing(null);
     setChats((all) => all.filter((t) => tabKey(t) !== tabKey(tab)));
-    if (selected !== tabKey(tab)) return;
-    const next = chats.find((t) => tabKey(t) !== tabKey(tab));
-    if (inCode && next) chatInCode(next);
-    else if (inCode || page === "cockpit") navigate("home");
+    if (activeTab === tabKey(tab)) goBack(tabKey(tab));
   };
 
   const saveGrids = (next: Grid[]) => setGridsJson(JSON.stringify(next));
@@ -419,9 +416,9 @@ export default function Dashboard() {
     if (gone("projects")) setOpenProject(null);
   };
   const closePage = (tab: string) => {
-    const here = !openSessionId && page !== "grid" && hubTab(page) === tab;
+    const here = activeTab === tab;
     dropPages(new Set([tab]));
-    if (here) navigate("home");
+    if (here) goBack(tab);
   };
   const gridDot = (g: Grid) => {
     const states = g.panes.map((p) => {
@@ -474,7 +471,7 @@ export default function Dashboard() {
     if (id.startsWith("page:")) return closePage(id);
     const chat = chats.find((t) => tabKey(t) === id);
     if (chat) closeChat(chat);
-    else setOpenSessionId(null);
+    else goBack(id);
   };
   const closeMany = (ids: string[], keep: string) => {
     const gone = new Set(ids.filter((id) => !chats.some((t) => tabKey(t) === id && draftKeys(t).some(hasDraft))));
@@ -491,6 +488,17 @@ export default function Dashboard() {
     return [...grids.map((g) => ({ label: `Add to ${g.name}`, run: () => intoGrid(g.id, chat) })), { label: "Add to new group", run: () => makeGrid(chat) }];
   };
   const activeTab = openSessionId ? "session" : page === "grid" ? `grid:${grid?.id}` : page === "cockpit" || page === "code" ? selected : hubTab(page);
+  const recent = useRef<string[]>([]);
+  useEffect(() => {
+    if (!activeTab) return;
+    const timer = setTimeout(() => { recent.current = [...recent.current.filter((id) => id !== activeTab), activeTab].slice(-60); }, 250);
+    return () => clearTimeout(timer);
+  }, [activeTab]);
+  const goBack = (closed: string) => {
+    const next = previousTab(recent.current, tabIds, closed);
+    if (next) openTab(next);
+    else navigate("home");
+  };
   const pinTab = (id: string) => setPins(JSON.stringify(pinnedTabs.includes(id) ? pinnedTabs.filter((p) => p !== id) : [...pinnedTabs, id]));
   const moveTab = (id: string, target: string) => setTabOrder(JSON.stringify(moveTo(tabIds, id, target)));
   const newTask = () => {

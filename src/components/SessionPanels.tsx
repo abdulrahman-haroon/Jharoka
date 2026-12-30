@@ -3,7 +3,7 @@ import { agentClis, getSettings, handoff, handoffAi, readSession, sessionChanges
 import { RunFacts, RunPicker, defaultModel, useRunLabel, vendorOf, type Run, type RunAgent } from "./RunPicker";
 import { providerName } from "./Agents";
 import { effortName } from "../features/models";
-import { SearchIcon } from "./Icons";
+import { SearchIcon, SpinIcon } from "./Icons";
 import { tokens } from "../format";
 
 /** Wraps each occurrence of any search word in <mark>. Text stays text: no HTML is built. */
@@ -116,7 +116,7 @@ export function HandoffPanel({ id, from, onStart }: { id: string; from: From; on
             <RunPicker label="Written by" value={writer} agents={installed} onChange={setWriter} />
             <div className="hp-go">
               <span className="sh-s sh-t2">{cost > 0 ? `About ${tokens(cost)} tokens` : "Uses tokens"} on your {providerName(writer.agent as "claude")} account. The conversation is sent to {vendorOf(writer.agent)}.</span>
-              <button type="button" className="sh-btn sh-pri" disabled={writing} onClick={write}>{writing ? "Writing…" : ai === null ? "✦ Write the brief" : "✦ Write it again"}</button>
+              <button type="button" className="sh-btn sh-pri" disabled={writing} onClick={write}>{writing ? <><SpinIcon size={13} />Writing…</> : ai === null ? "✦ Write the brief" : "✦ Write it again"}</button>
             </div>
           </div>
         )}

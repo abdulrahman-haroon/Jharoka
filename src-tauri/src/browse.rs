@@ -99,7 +99,7 @@ pub fn chat_file(root: &Path, path: &str) -> Result<PathBuf, String> {
     if path.starts_with(r"\\") || path.starts_with("//") {
         return Err("Network paths aren't opened.".into());
     }
-    let real = root.join(path).canonicalize().map_err(|_| "That file doesn't exist any more.".to_string())?;
+    let real = root.join(path).canonicalize().ok().or_else(|| locate(root, path)).ok_or_else(|| format!("Couldn't find {path} in this project."))?;
     if real.to_string_lossy().starts_with(r"\\?\UNC\") {
         return Err("Network paths aren't opened.".into());
     }
@@ -108,6 +108,17 @@ pub fn chat_file(root: &Path, path: &str) -> Result<PathBuf, String> {
         resolve(root, &relative)?;
     }
     Ok(real)
+}
+
+fn locate(root: &Path, path: &str) -> Option<PathBuf> {
+    let wanted = path.replace('\\', "/");
+    let wanted = wanted.trim_start_matches("./");
+    if Path::new(wanted).has_root() || wanted.contains(':') || wanted.split('/').any(|part| part == "..") {
+        return None;
+    }
+    let name = wanted.rsplit('/').next()?;
+    let tail = format!("/{wanted}");
+    find(root, name).into_iter().filter(|f| !f.dir).find(|f| format!("/{}", f.path).ends_with(&tail)).and_then(|f| root.join(f.path).canonicalize().ok())
 }
 
 pub fn chat_path(root: &Path, path: &str) -> Result<ChatPath, String> {
@@ -290,6 +301,16 @@ mod tests {
         std::fs::write(base.join("outside").join("passwd"), "root").unwrap();
         let canonical = root.canonicalize().unwrap();
         (base, canonical)
+    }
+
+    #[test]
+    fn a_bare_file_name_from_a_chat_is_found_in_a_subfolder() {
+        let (base, root) = project("locate");
+        assert_eq!(chat_path(&root, "main.rs").unwrap().file.as_deref(), Some("src/main.rs"));
+        assert!(chat_path(&root, "other/main.rs").is_err());
+        assert!(chat_path(&root, "ain.rs").is_err());
+        assert!(chat_path(&root, "../outside/passwd").is_err());
+        let _ = std::fs::remove_dir_all(base);
     }
 
     #[test]

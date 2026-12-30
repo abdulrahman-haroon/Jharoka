@@ -360,8 +360,7 @@ impl Voice {
                     }
                 };
                 let window = &samples[from.min(samples.len())..];
-                let tail = &window[window.len().saturating_sub(PREVIEW_TAIL_SAMPLES)..];
-                if window.len() < PREVIEW_MIN_SAMPLES || !audio::has_speech(window) || !audio::has_speech(tail) {
+                if window.len() < PREVIEW_MIN_SAMPLES || !audio::sounds_like_voice(window, PREVIEW_TAIL_SAMPLES) {
                     continue;
                 }
                 let text = live(window);

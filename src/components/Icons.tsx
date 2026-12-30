@@ -1,4 +1,5 @@
 // Small inline stroke icons (24×24 grid), so the app ships no icon library.
+import { cloneElement } from "react";
 type P = { size?: number };
 const svg = (size: number, children: React.ReactNode) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -41,7 +42,7 @@ export const SendIcon = ({ size = 14 }: P) => svg(size, <><path d="M12 19V5" /><
 export const EyeIcon = ({ size = 16 }: P) => svg(size, <><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" /><circle cx="12" cy="12" r="3" /></>);
 export const StopIcon = ({ size = 14 }: P) => svg(size, <rect x="6" y="6" width="12" height="12" rx="2" />);
 export const AlertIcon = ({ size = 14 }: P) => svg(size, <><path d="M12 8v5" /><path d="M12 16.5v.5" /><circle cx="12" cy="12" r="9" /></>);
-export const SpinIcon = ({ size = 14 }: P) => svg(size, <path d="M12 3a9 9 0 1 0 9 9" />);
+export const SpinIcon = ({ size = 14 }: P) => cloneElement(svg(size, <path d="M12 3a9 9 0 1 0 9 9" />), { className: "spin-icon" });
 export const MoonIcon = ({ size = 14 }: P) => svg(size, <path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z" />);
 /** Sub-agents: one session branching into helpers. */
 export const AgentsIcon = ({ size = 14 }: P) => svg(size, <><circle cx="12" cy="5" r="2.5" /><circle cx="5" cy="19" r="2.5" /><circle cx="19" cy="19" r="2.5" /><path d="M12 7.5v4M12 11.5l-5.5 5M12 11.5l5.5 5" /></>);

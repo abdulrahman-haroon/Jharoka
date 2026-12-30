@@ -103,7 +103,7 @@ function savedCommands(agent: string): { commands: string[]; help: Record<string
   return { commands: [], help: {} };
 }
 
-function RunningCard({ agents, commands, onOpen }: { agents: Agent[]; commands: Session["background"]; onOpen?: (a: Agent) => void }) {
+function RunningCard({ agents, total, commands, onOpen }: { agents: Agent[]; total: number; commands: Session["background"]; onOpen?: (a: Agent) => void }) {
   const [open, setOpen] = useState(false);
   const running = agents.filter((a) => a.running);
   const spin = <span className="ck-agents-spin" aria-hidden="true" />;
@@ -112,7 +112,7 @@ function RunningCard({ agents, commands, onOpen }: { agents: Agent[]; commands: 
     <section className="ck-agents" aria-label="Running in this chat">
       <button type="button" className="ck-agents-head" aria-expanded={open} onClick={() => setOpen(!open)}>
         {running.length || commands.length ? spin : done}
-        {agents.length > 0 && <span className="ck-agents-kind">{agents.length} sub-agent{agents.length === 1 ? "" : "s"}</span>}
+        {agents.length > 0 && <span className="ck-agents-kind">{total} sub-agent{total === 1 ? "" : "s"}</span>}
         {commands.length > 0 && <span className="ck-agents-kind">{commands.length} background task{commands.length === 1 ? "" : "s"}</span>}
         <ChevronIcon size={13} up={open} />
       </button>
@@ -133,6 +133,7 @@ function RunningCard({ agents, commands, onOpen }: { agents: Agent[]; commands: 
               </li>
             ))}
           </ul>
+          {total > agents.length && <p className="sh-s sh-t3">and {total - agents.length} earlier</p>}
         </>}
         {commands.length > 0 && <>
           <p className="sh-cap">Background tasks</p>
@@ -538,8 +539,8 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
           </div>
         )}
         {!openAgent && liveSession && (() => {
-          const agents = runningElsewhere || liveSession.agents.some((a) => a.running) ? liveSession.agents : [];
-          return (agents.length > 0 || liveSession.background.length > 0) && <div className="ck-bg"><RunningCard agents={agents} commands={liveSession.background} onOpen={liveSession.provider === "claude" || liveSession.provider === "local" ? setOpenAgent : undefined} /></div>;
+          const agents = liveSession.agents;
+          return (agents.length > 0 || liveSession.background.length > 0) && <div className="ck-bg"><RunningCard agents={agents} total={liveSession.agents_total} commands={liveSession.background} onOpen={liveSession.provider === "claude" || liveSession.provider === "local" ? setOpenAgent : undefined} /></div>;
         })()}
         {task && !openAgent && <TaskThread t={task} onChange={onChange} onError={setError} onFix={task.status === "stopped" || task.status === "error" ? undefined : (text) => (task.status === "idle" ? taskSend(task.id, text, []) : taskQueue(task.id, text, [])).then(onChange).catch((e) => { setError(String(e)); throw e; })} />}
         {openAgent && (

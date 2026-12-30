@@ -5,6 +5,7 @@ import { ART, NAME_DROPS, ROLES, RULE_IDEAS, costLabel, installsLabel, prettyNam
 import { providerName } from "../Agents";
 import { RunPicker, type Run, type RunAgent } from "../RunPicker";
 import { ToolCard } from "./ToolCard";
+import { SpinIcon } from "../Icons";
 
 const VERDICTS = { exists: "This already exists", partly: "Partly exists already", new: "Nothing like it found" };
 const WRITER_KEY = "agentpulse.improveModel";
@@ -232,7 +233,7 @@ export function PlanCard({ runs, onThrifty, agent, session, context, project, pr
                 <span className="sh-cap">Better prompt · edit anything</span>
                 <textarea className="st-better" aria-label="Better prompt" value={text} onChange={(e) => setText(e.target.value)} />
                 <div className="st-ask">
-                  <button type="button" className="sh-btn" disabled={!!busy} onClick={improve}>{busy === "improve" ? "Writing…" : "Write it again"}</button>
+                  <button type="button" className="sh-btn" disabled={!!busy} onClick={improve}>{busy === "improve" ? <><SpinIcon size={13} />Writing…</> : "Write it again"}</button>
                   {better.used_tokens > 0 && <span className="sh-s sh-t3">Used about {short(better.used_tokens)} tokens</span>}
                 </div>
                 {better.questions.length > 0 && <div className="st-hint sh-s"><b>Add to the prompt if you know:</b><ul className="st-questions">{better.questions.map((q) => <li key={q}>{q}</li>)}</ul></div>}
@@ -240,7 +241,7 @@ export function PlanCard({ runs, onThrifty, agent, session, context, project, pr
               </>
             ) : (
               <>
-                <button type="button" className="sh-btn sh-pri st-improve" disabled={!!busy || writers.length === 0} onClick={improve}>{busy === "improve" ? "Writing a better prompt…" : claude ? "✦ Improve it and pick the tools" : "✦ Improve my prompt"}</button>
+                <button type="button" className="sh-btn sh-pri st-improve" disabled={!!busy || writers.length === 0} onClick={improve}>{busy === "improve" ? <><SpinIcon size={14} />Writing a better prompt…</> : claude ? "✦ Improve it and pick the tools" : "✦ Improve my prompt"}</button>
                 <span className="sh-s sh-t3">{agent === "local" ? `This one call sends your request to ${providerName(current as Provider)}. Send as typed keeps it on this computer.` : "One small call on your own account. You see the result before anything is sent."}</span>
               </>
             )}

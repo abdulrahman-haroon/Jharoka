@@ -343,6 +343,7 @@ mark { background: color-mix(in srgb, var(--needs) 35%, transparent); color: inh
 .empty h3 { font-size: 16px; margin-bottom: 6px; }
 
 @keyframes spin { to { transform: rotate(360deg); } }
+.spin-icon { flex: none; animation: spin 0.9s linear infinite; }
 @keyframes pulse { 50% { box-shadow: 0 0 0 6px transparent; } }
 :root[data-motion="reduced"] * { animation: none !important; transition: none !important; }
 

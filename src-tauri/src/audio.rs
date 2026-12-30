@@ -9,6 +9,8 @@ use std::time::Duration;
 pub const TARGET_RATE: u32 = 16_000;
 const MIN_SAMPLES: usize = TARGET_RATE as usize * 3 / 10;
 const SPEECH_PEAK: i16 = 300;
+const VOICE_FRAME: usize = 320;
+const VOICE_FRAMES_NEEDED: usize = 5;
 const TARGET_PEAK: f32 = 0.9;
 const MAX_GAIN: f32 = 20.0;
 const HANDSHAKE: Duration = Duration::from_secs(5);
@@ -192,6 +194,15 @@ pub fn has_speech(samples: &[i16]) -> bool {
     samples.len() >= MIN_SAMPLES && samples.iter().any(|s| s.unsigned_abs() >= SPEECH_PEAK.unsigned_abs())
 }
 
+pub fn sounds_like_voice(window: &[i16], recent: usize) -> bool {
+    let loudness: Vec<f32> = window.chunks_exact(VOICE_FRAME).map(|f| (f.iter().map(|&s| f32::from(s) * f32::from(s)).sum::<f32>() / VOICE_FRAME as f32).sqrt()).collect();
+    let mut sorted = loudness.clone();
+    sorted.sort_by(f32::total_cmp);
+    let Some(&floor) = sorted.get(sorted.len() / 10) else { return false };
+    let threshold = (floor * 3.0).max(f32::from(SPEECH_PEAK));
+    loudness.iter().rev().take(recent / VOICE_FRAME).filter(|&&l| l > threshold).count() >= VOICE_FRAMES_NEEDED
+}
+
 pub fn wav_bytes(samples: &[i16]) -> Vec<u8> {
     let data_len = (samples.len() * 2) as u32;
     let mut out = Vec::with_capacity(44 + samples.len() * 2);
@@ -219,6 +230,16 @@ mod tests {
 
     fn tone(rate: u32, seconds: f32, amplitude: f32) -> Vec<f32> {
         (0..(rate as f32 * seconds) as usize).map(|i| amplitude * (2.0 * std::f32::consts::PI * 440.0 * i as f32 / rate as f32).sin()).collect()
+    }
+
+    #[test]
+    fn steady_noise_is_not_a_voice_but_bursts_over_it_are() {
+        let noise: Vec<i16> = (0..32_000).map(|i| if i % 2 == 0 { 4000 } else { -4000 }).collect();
+        assert!(!sounds_like_voice(&noise, 12_000));
+        assert!(!sounds_like_voice(&vec![0; 32_000], 12_000));
+        let mut spoken: Vec<i16> = noise.iter().map(|s| s / 20).collect();
+        spoken[24_000..28_000].copy_from_slice(&noise[..4000]);
+        assert!(sounds_like_voice(&spoken, 12_000));
     }
 
     #[test]
