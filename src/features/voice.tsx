@@ -18,7 +18,7 @@ export function useVoiceView() {
       } catch {
         busy = false;
       }
-      if (alive) timer = setTimeout(tick, busy ? 120 : 600);
+      if (alive) timer = setTimeout(tick, busy ? 120 : 250);
     };
     tick();
     return () => { alive = false; clearTimeout(timer); };

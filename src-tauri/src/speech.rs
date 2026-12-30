@@ -161,8 +161,14 @@ fn timeout(samples: usize) -> Duration {
     TRANSCRIBE_BASE + Duration::from_secs(samples as u64 / 16_000)
 }
 
+const GPU_NEEDS_MIB: u64 = 1200;
+
+fn enough_free(smi: &str) -> bool {
+    smi.lines().next().and_then(|l| l.trim().parse::<u64>().ok()).is_none_or(|mib| mib >= GPU_NEEDS_MIB)
+}
+
 fn clean_output(stdout: &str) -> String {
-    stdout.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" ")
+    stdout.lines().map(|l| l.trim()).map(|l| l.split_once(']').filter(|(stamp, _)| stamp.starts_with('[') && stamp.contains("-->")).map_or(l, |(_, words)| words.trim())).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
 struct TempFile(PathBuf);
@@ -194,6 +200,18 @@ impl Speech {
 
     pub fn has_gpu(&self) -> bool {
         self.gpu_dir().join(ENGINE_EXE).is_file()
+    }
+
+    pub fn card_has_room(&self) -> bool {
+        static SEEN: Mutex<Option<(std::time::Instant, bool)>> = Mutex::new(None);
+        let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, room)) = seen.filter(|(at, _)| at.elapsed() < Duration::from_secs(10)) {
+            return room;
+        }
+        let smi = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_default()).join("System32").join("nvidia-smi.exe");
+        let room = actions::run_tool(&smi, &["--query-gpu=memory.free", "--format=csv,noheader,nounits"], Duration::from_secs(2)).map_or(true, |(ok, out, _)| !ok || enough_free(&out));
+        *seen = Some((std::time::Instant::now(), room));
+        room
     }
 
     pub fn has_model(&self, id: &str) -> bool {
@@ -298,11 +316,11 @@ impl Speech {
     fn start_gpu(&self, model: &'static Model, project_names: &[String]) -> Option<actions::Piped> {
         let exe = self.gpu_dir().join(ENGINE_EXE);
         let model_path = self.model_path(model);
-        if !exe.is_file() || !model_path.is_file() {
+        if !exe.is_file() || !model_path.is_file() || !self.card_has_room() {
             return None;
         }
         let hint = hint_prompt(project_names);
-        actions::start_piped(&exe, &["-m", &model_path.to_string_lossy(), "-f", "-", "-otxt", "-l", "en", "-nt", "-np", "-t", &threads(), "-bs", "1", "-bo", "1", "--prompt", &hint]).ok()
+        actions::start_piped(&exe, &["-m", &model_path.to_string_lossy(), "-f", "-", "-otxt", "-l", "en", "-np", "-t", &threads(), "-bs", "1", "-bo", "1", "--prompt", &hint]).ok()
     }
 
     /// Loads the model on the graphics card ahead of the audio, so only the transcription is left to wait for.
@@ -360,7 +378,6 @@ impl Speech {
             &wav.0.to_string_lossy(),
             "-l",
             "en",
-            "-nt",
             "-np",
             "-t",
             &threads,
@@ -410,6 +427,11 @@ mod tests {
             writer.write_all(data).unwrap();
         }
         writer.finish().unwrap();
+    }
+
+    #[test]
+    fn timestamps_are_stripped_from_what_was_heard() {
+        assert_eq!(clean_output("\n[00:00:00.000 --> 00:00:04.160]   One.\n[00:00:06.160 --> 00:00:10.000]   Two.\nThree.\n"), "One. Two. Three.");
     }
 
     #[test]
@@ -496,6 +518,11 @@ mod tests {
         assert!(hint.contains("api-server"));
         assert!(!hint.contains('"') && !hint.contains(';'));
         assert!(hint.chars().count() <= MAX_HINT_CHARS);
+    }
+
+    #[test]
+    fn a_full_card_is_left_to_whoever_fills_it() {
+        assert!(!enough_free("472\r\n") && enough_free("6100\n") && enough_free("[N/A]"));
     }
 
     #[test]
