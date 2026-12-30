@@ -527,6 +527,8 @@ export type VoiceModel = { id: string; label: string; installed: boolean };
 export type VoiceStatus = {
   supported: boolean;
   engine: boolean;
+  gpu_supported: boolean;
+  gpu: boolean;
   models: VoiceModel[];
   installing: { what: string; done: number; total: number } | null;
   error: string;

@@ -1056,6 +1056,59 @@ fn capture(exe: &Path, args: &[&str], token: Option<&str>, timeout: std::time::D
     Ok((status.success(), stdout, errors.join().unwrap_or_default()))
 }
 
+pub struct Piped {
+    child: Child,
+    out: Option<std::thread::JoinHandle<String>>,
+    err: Option<std::thread::JoinHandle<String>>,
+}
+
+fn drain(from: impl Read + Send + 'static, keep: u64) -> std::thread::JoinHandle<String> {
+    std::thread::spawn(move || {
+        let (mut from, mut text) = (from, String::new());
+        let _ = (&mut from).take(keep).read_to_string(&mut text);
+        let _ = std::io::copy(&mut from, &mut std::io::sink());
+        text
+    })
+}
+
+/// Starts a tool that does its slow setup first and reads its input from stdin later.
+pub fn start_piped(exe: &Path, args: &[&str]) -> Result<Piped, String> {
+    let mut cmd = command(exe);
+    cmd.args(args).current_dir(std::env::temp_dir()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = flags(&mut cmd, CREATE_NO_WINDOW).spawn().map_err(|e| e.to_string())?;
+    let out = child.stdout.take().map(|o| drain(o, GH_MAX_OUTPUT));
+    let err = child.stderr.take().map(|e| drain(e, 8 * 1024));
+    Ok(Piped { child, out, err })
+}
+
+impl Piped {
+    pub fn finish(mut self, input: Vec<u8>, timeout: std::time::Duration) -> Result<(bool, String, String), String> {
+        let mut stdin = self.child.stdin.take().ok_or("no stdin")?;
+        std::thread::spawn(move || {
+            let _ = stdin.write_all(&input);
+        });
+        let deadline = std::time::Instant::now() + timeout;
+        let status = loop {
+            if let Some(s) = self.child.try_wait().map_err(|e| e.to_string())? {
+                break s;
+            }
+            if std::time::Instant::now() > deadline {
+                return Err("No answer in time.".into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        let text = |t: &mut Option<std::thread::JoinHandle<String>>| t.take().and_then(|t| t.join().ok()).unwrap_or_default();
+        Ok((status.success(), text(&mut self.out), text(&mut self.err)))
+    }
+}
+
+impl Drop for Piped {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
 #[cfg(windows)]
 pub fn open_microphone_settings() -> Result<(), String> {
     let mut cmd = command(Path::new("explorer.exe"));

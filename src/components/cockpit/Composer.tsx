@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { voiceClear, voiceDictation, type Attachment } from "../../api";
+import { voiceClear, voiceHold, voiceDictation, type Attachment } from "../../api";
 import { AttachmentList, IMAGE_TYPES, MAX_ATTACHMENTS, useAttachments, useImageDrop } from "../Attachments";
 import { ClipIcon, CloseIcon, SendIcon, SpinIcon, StopIcon, VolumeIcon } from "../Icons";
 import { dropDraft, useDraft } from "../../features/drafts";
@@ -74,12 +74,15 @@ export function Composer({ placeholder, canSend, working, commands, voice, label
     };
   }, [imageKey]);
   const heard = voice.view;
+  const sendNext = useRef(false);
+  const [go, setGo] = useState(false);
   useEffect(() => {
-    if (heard?.phase === "failed" && heard.dictation_target === imageKey) { onError(heard.error); voiceClear().catch(() => {}); return; }
+    if (heard?.phase === "failed" && heard.dictation_target === imageKey) { sendNext.current = false; onError(heard.error); voiceClear().catch(() => {}); return; }
     if (!heard || heard.phase !== "ready" || !heard.dictate || heard.dictation_target !== imageKey || !heard.transcript) return;
     setText((current) => (current.trim() ? `${current.trimEnd()} ${heard.transcript}` : heard.transcript));
     area.current?.focus();
     voiceClear().catch(() => {});
+    if (sendNext.current) { sendNext.current = false; setGo(true); }
   }, [heard?.seq, heard?.phase]);
 
   const names = [...new Set(commands.map((c) => c.replace(/^\//, "")))];
@@ -104,6 +107,16 @@ export function Composer({ placeholder, canSend, working, commands, voice, label
     if (canSteer && canQueue) setAsking(!!text.trim());
     else send();
   };
+  const talking = phase === "listening" || phase === "working";
+  const sendSpoken = () => {
+    sendNext.current = true;
+    if (phase === "listening") voiceHold(true).then(() => voiceHold(false)).catch((e) => onError(String(e)));
+  };
+  useEffect(() => {
+    if (!go) return;
+    setGo(false);
+    submit();
+  }, [go]);
   const choosing = asking && canSteer && canQueue && !!text.trim();
   const dismiss = () => { setAsking(false); area.current?.focus(); };
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -187,7 +200,7 @@ export function Composer({ placeholder, canSend, working, commands, voice, label
         <button type="button" className="sh-icon-btn" disabled={busy || attachments.items.length >= MAX_ATTACHMENTS} onClick={() => file.current?.click()} aria-label="Attach pictures" title="Attach pictures"><ClipIcon size={15} /></button>
         <input ref={file} type="file" accept={IMAGE_TYPES} multiple hidden onChange={(e) => { void attachments.add([...(e.target.files ?? [])]); e.target.value = ""; }} />
         {working && (onInterrupt ?? onStop) && <button type="button" className="sh-btn" onClick={onInterrupt ?? onStop} title={onInterrupt ? "Stops what it is doing now. The chat stays open." : "Ends the chat's process. You can continue the conversation later from the list."}><StopIcon size={12} />Stop</button>}
-        {(!working || !onStop || canQueue || canSteer) && <button type="button" className="sh-btn sh-pri" disabled={busy || !(canSend || canQueue || canSteer) || !text.trim()} onClick={submit}><SendIcon size={13} />{busy ? "Sending…" : canSteer ? "Send" : canQueue ? "Queue" : sendLabel}</button>}
+        {(!working || !onStop || canQueue || canSteer) && <button type="button" className="sh-btn sh-pri" disabled={busy || !(canSend || canQueue || canSteer) || (!text.trim() && !talking)} onClick={talking ? sendSpoken : submit}><SendIcon size={13} />{busy ? "Sending…" : canSteer ? "Send" : canQueue ? "Queue" : sendLabel}</button>}
       </div>
     </div>
   );

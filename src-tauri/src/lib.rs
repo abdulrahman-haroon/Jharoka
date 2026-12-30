@@ -1322,6 +1322,9 @@ fn spawn_voice_worker(app: AppHandle, keys: std::sync::mpsc::Receiver<bool>) {
                     if state.voice.listening_for().is_some_and(|held| held > VOICE_MAX_HOLD) {
                         end(&state);
                     }
+                    if !matches!(state.voice.view().phase, voice::Phase::Listening | voice::Phase::Working) {
+                        state.speech.rest();
+                    }
                 }
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
             }
@@ -1487,6 +1490,12 @@ fn notify_task_waiting(app: &AppHandle, project: &str, pending: &workspace::Pend
 
 /// The live preview of the words heard so far, or nothing when no speech model is installed.
 fn voice_live(state: &AppState) -> Option<voice::Live> {
+    let chosen = state.settings.lock().map(|s| s.voice.model.clone()).unwrap_or_default();
+    if state.speech.has_gpu() && state.speech.has_model(&chosen) {
+        let (speech, projects) = (state.speech.clone(), assistant::project_names(state));
+        speech.prime(&chosen, &projects);
+        return Some(Arc::new(move |samples: &[i16]| speech.live(&chosen, samples, &projects).map(|t| intent::clean_transcript(&t))) as voice::Live);
+    }
     let small = state.speech.has_model("preview");
     (small || state.speech.has_model("fast")).then(|| {
         let (speech, projects) = (state.speech.clone(), assistant::project_names(state));

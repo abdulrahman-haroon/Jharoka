@@ -119,7 +119,16 @@ export function VoiceCard({ voice, save }: Props) {
             ))}
           </div>
 
-          {installed && !busy && !status?.models.find((m) => m.id === "preview")?.installed && (
+          {installed && !busy && status.gpu_supported && !status.gpu && (
+            <p className="field-hint">
+              You have an NVIDIA graphics card.{" "}
+              <button type="button" className="link-btn" onClick={() => { setError(""); voiceInstall("gpu").catch((e) => setError(String(e))); }}>Download the graphics card engine (700 MB)</button>{" "}
+              to get your text in well under a second. It needs about 2 GB free while installing.
+            </p>
+          )}
+          {status.gpu && <p className="field-hint">Speech runs on your NVIDIA graphics card. If that fails, the processor is used.</p>}
+
+          {installed && !busy && !status.gpu && !status?.models.find((m) => m.id === "preview")?.installed && (
             <p className="field-hint">
               Your words appear a few seconds late while you talk.{" "}
               <button type="button" className="link-btn" onClick={() => { setError(""); voiceInstall("preview").catch((e) => setError(String(e))); }}>Download the small live-words model (31 MB)</button>{" "}
