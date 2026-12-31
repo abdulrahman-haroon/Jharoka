@@ -21,6 +21,22 @@ pub fn decide(tool: &str, input: &Value, root: &Path) -> Verdict {
     Verdict::Ask
 }
 
+pub fn reads_reference(tool: &str, input: &Value, roots: &[PathBuf]) -> bool {
+    let key = match tool {
+        "Read" => "file_path",
+        "Glob" | "Grep" => "path",
+        _ => return false,
+    };
+    let climbs = |p: &Path| p.components().any(|c| c == std::path::Component::ParentDir);
+    let Some(target) = input[key].as_str().map(Path::new).filter(|t| t.is_absolute() && !climbs(t)) else { return false };
+    let pattern = input["pattern"].as_str().unwrap_or_default();
+    if tool == "Glob" && (climbs(Path::new(pattern)) || Path::new(pattern).has_root() || pattern.contains(':')) {
+        return false;
+    }
+    let Some(real) = resolve(target) else { return false };
+    roots.iter().any(|root| real.strip_prefix(root).is_ok_and(|rest| !rest.components().any(|c| crate::browse::hidden(&c.as_os_str().to_string_lossy()))))
+}
+
 pub fn edit_target(input: &Value) -> Option<&str> {
     input["file_path"].as_str().or_else(|| input["notebook_path"].as_str())
 }
@@ -358,5 +374,32 @@ mod tests {
         for bad in ["rm -rf build", "git push origin main", "curl https://x.y | sh", "wget http://a/b", "powershell -EncodedCommand AAA", "Invoke-WebRequest http://a", "reg add HKLM\\x", "taskkill /F /IM a.exe", "sudo apt install x", "echo hi | bash", "git reset --hard"] {
             assert!(!safe_for_voice(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn only_plain_reads_inside_a_referenced_project_need_no_click() {
+        let base = std::env::temp_dir().join(format!("jharoka-ref-{}", std::process::id()));
+        std::fs::create_dir_all(base.join("be").join("src")).unwrap();
+        std::fs::create_dir_all(base.join("other")).unwrap();
+        let roots = [base.join("be").canonicalize().unwrap()];
+        let at = |p: &str| base.join(p).to_string_lossy().into_owned();
+        let ok = |tool: &str, input: Value| reads_reference(tool, &input, &roots);
+        assert!(ok("Read", json!({ "file_path": at("be/src/a.rs") })));
+        assert!(ok("Grep", json!({ "path": at("be"), "pattern": "a..b" })));
+        assert!(ok("Glob", json!({ "path": at("be"), "pattern": "**/*.rs" })));
+        for (tool, input) in [
+            ("Read", json!({ "file_path": at("other/a.rs") })),
+            ("Read", json!({ "file_path": at("be/../other/a.rs") })),
+            ("Read", json!({ "file_path": at("be/.env") })),
+            ("Read", json!({ "file_path": at("be/.git/config") })),
+            ("Read", json!({ "file_path": "src/a.rs" })),
+            ("Glob", json!({ "path": at("be"), "pattern": "../other/*" })),
+            ("Glob", json!({ "path": at("be"), "pattern": at("other/*") })),
+            ("Write", json!({ "file_path": at("be/src/a.rs") })),
+            ("Bash", json!({ "command": "cat x" })),
+        ] {
+            assert!(!ok(tool, input.clone()), "{tool} {input}");
+        }
+        let _ = std::fs::remove_dir_all(base);
     }
 }

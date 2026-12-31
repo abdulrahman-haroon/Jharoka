@@ -65,4 +65,7 @@ const tight = layout(buckets([project("a", "work"), project("b", "work")], []), 
 assert.equal(tight.placed.length + tight.chips.reduce((n, c) => n + c.names.length, 0), 2);
 assert.deepEqual(layout([], frame), { placed: [], chips: [] });
 
+const used = buckets([project("old", "a")], [], 8, NOW, ["OLD"])[0];
+assert.deepEqual([used.attention.map((b) => b.name), used.quiet.length], [["old"], 0]);
+
 console.log("workspace model ok");

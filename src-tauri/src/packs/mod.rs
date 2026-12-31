@@ -179,7 +179,7 @@ impl Run {
             self.view.results.clear();
             self.view.failed = false;
         }
-        let size = router::classify(text);
+        let size = router::classify(text.split(crate::refs::HEADER).next().unwrap_or(text));
         self.view.size = size.label();
         if self.sent == Some(size) {
             return text.to_string();

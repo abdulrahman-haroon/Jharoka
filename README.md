@@ -28,6 +28,7 @@ How this was measured, and its limits, is [below](#lower-cost-per-chat).
 - **Orbit view:** one click away on Home: your projects on rings around an eye, each chat a small moon coloured by state (needs you, running, ready to review, idle). Zoom, drag, review finished chats one by one, and see related projects (a front end and its back end) linked by glowing threads. You can link projects yourself.
 - **Live view:** which sessions and sub-agents are working, finished or waiting for you, with desktop notifications and a floating widget.
 - **Chats:** start, continue and reply to Claude Code, Codex and GitHub Copilot CLI chats, approve or deny permission requests, pick the model and effort. While Claude works you can steer it, queue messages with files, or interrupt. A new chat can run in its own isolated git copy that you accept or discard.
+- **Project references:** pick your back end or admin repo next to the message box and its path and role go into the message, for Claude, Codex, Copilot and local models. Claude reads those folders without asking; changes there still ask. The project remembers your picks.
 - **Phone:** chats that Claude Code has connected to Remote Control show "Phone ready", and an idle chat can be continued on your phone.
 - **Voice:** push-to-talk with local speech recognition. Ask for a task, get answers, allow or deny by voice. On an NVIDIA graphics card, an optional engine (700 MB) turns speech into text much faster.
 - **Usage:** tokens, estimated cost, Claude's real 5-hour and weekly limits, and CPU and memory meters.

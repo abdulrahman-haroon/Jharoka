@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-reference-forget"
+description = "Enables the reference_forget command without any pre-configured scope."
+commands.allow = ["reference_forget"]
+
+[[permission]]
+identifier = "deny-reference-forget"
+description = "Denies the reference_forget command without any pre-configured scope."
+commands.deny = ["reference_forget"]

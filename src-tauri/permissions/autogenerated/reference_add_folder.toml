@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-reference-add-folder"
+description = "Enables the reference_add_folder command without any pre-configured scope."
+commands.allow = ["reference_add_folder"]
+
+[[permission]]
+identifier = "deny-reference-add-folder"
+description = "Denies the reference_add_folder command without any pre-configured scope."
+commands.deny = ["reference_add_folder"]

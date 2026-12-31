@@ -291,9 +291,11 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
   const everyName = useMemo(() => everyProject.map((p) => p.name), [everyProject]);
   const family = useMemo(() => families(everyName), [everyName]);
   const edges = useMemo(() => edgesOf(everyName, manual), [everyName, manual]);
+  const referencing = tasks.filter((t) => (t.status === "working" || t.status === "waiting") && t.refs.length > 0);
+  const inUse = referencing.flatMap((t) => t.refs);
   const arranged = useMemo(
-    () => (w > 0 ? layout(buckets(projects, moons), { cx, cy, rIn, rOut: R, spacing: 128 }, family) : { placed: [], chips: [] }),
-    [projects, moons, w, cx, cy, rIn, R, family],
+    () => (w > 0 ? layout(buckets(projects, moons, undefined, undefined, inUse), { cx, cy, rIn, rOut: R, spacing: 128 }, family) : { placed: [], chips: [] }),
+    [projects, moons, inUse.join("|"), w, cx, cy, rIn, R, family],
   );
   const heavy = useMemo(() => bigChats(moons), [moons]);
   const infoOf = new Map(projects.map((p) => [p.name, p]));
@@ -309,13 +311,14 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
     const a = at.get(e.a);
     const b = at.get(e.b);
     if (!a || !b) return [];
+    const live = referencing.some((t) => ((sameProject(t.project, e.a) && t.refs.some((r) => sameProject(r, e.b))) || (sameProject(t.project, e.b) && t.refs.some((r) => sameProject(r, e.a)))));
     const sameCapsule = e.kind === "family" && a.ring === b.ring;
     const on = hot !== null && (e.a === hot || e.b === hot);
-    if (sameCapsule && !on) return [];
+    if (sameCapsule && !on && !live) return [];
     const mx = (a.x + b.x) / 2;
     const my = (a.y + b.y) / 2;
     const bend = 0.5;
-    return [{ key: `${e.a}|${e.b}`, d: `M ${a.x} ${a.y} Q ${cx + (mx - cx) * bend} ${cy + (my - cy) * bend} ${b.x} ${b.y}`, kind: e.kind, on }];
+    return [{ key: `${e.a}|${e.b}`, d: `M ${a.x} ${a.y} Q ${cx + (mx - cx) * bend} ${cy + (my - cy) * bend} ${b.x} ${b.y}`, kind: e.kind, on, live }];
   });
   const peekNode = peek && peek === hot ? at.get(peek) : undefined;
   const cardWidth = Math.min(280, Math.max(200, w - 24));
@@ -467,7 +470,7 @@ export function OrbitHome({ data, tasks, projects: everyProject, groups, group, 
                 <g className="orbit-sweep orbit-sweep-b" style={{ transformOrigin: `${cx}px ${cy}px` }}>
                   <circle cx={cx} cy={cy} r={R} strokeDasharray={`${R * 0.4} ${R * 10}`} />
                 </g>
-                {threads.map((t) => <path key={t.key} className={`orbit-thread orbit-thread-${t.kind} ${t.on ? "orbit-thread-on" : hot ? "orbit-thread-dim" : ""}`} d={t.d} />)}
+                {threads.map((t) => <path key={t.key} className={`orbit-thread orbit-thread-${t.kind} ${t.live ? "orbit-thread-live" : ""} ${t.on ? "orbit-thread-on" : hot ? "orbit-thread-dim" : ""}`} d={t.d} />)}
                 {nodes.filter((n) => n.p.tone === "need").map((n) => {
                   const dx = n.x - cx;
                   const dy = n.y - cy;

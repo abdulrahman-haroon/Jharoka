@@ -1,3 +1,4 @@
+import type { ReferenceEntry } from "./features/references";
 import { rememberSent } from "./features/sentImages";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -426,6 +427,7 @@ export type TaskWorktree = { repo: string; branch: string; path: string; base: s
 export type AgentTask = {
   allow_all: boolean;
   remote: boolean;
+  refs: string[];
   workflow: WorkflowView | null;
   turns: TurnUsage[];
   advice: string[];
@@ -467,11 +469,11 @@ export type TaskDetails = {
   skills: number;
 };
 export type Attachment = { name: string; data: string };
-export const taskStart = (project: string, prompt: string, resume: string | null, images: Attachment[] = [], model: string | null = null, effort: string | null = null, isolate = false, lean = false, agent: TaskAgent = "claude", tools: string[] | null = null, plain = false) => withPermissions(invoke<string>("task_start", { project, prompt, resume, images, model, effort, isolate, lean, agent, tools, plain })).then((id) => { rememberSent(id, prompt, images); return id; });
+export const taskStart = (project: string, prompt: string, resume: string | null, images: Attachment[] = [], model: string | null = null, effort: string | null = null, isolate = false, lean = false, agent: TaskAgent = "claude", tools: string[] | null = null, plain = false, refs: string[] = []) => withPermissions(invoke<string>("task_start", { project, prompt, resume, images, model, effort, isolate, lean, agent, tools, plain, refs })).then((id) => { rememberSent(id, prompt, images); return id; });
 /** A new chat that takes the files waiting on Home and the voice card with it. */
-export const taskStartWithFiles = (project: string, prompt: string, model: string | null, agent: AgentTask["agent"], effort: string | null, tools: string[] | null = null, plain = false) => withPermissions(invoke<string>("task_start_with_files", { project, prompt, model, agent, effort, tools, plain }));
-export const taskQueue = (id: string, message: string, images: Attachment[] = []) => invoke<void>("task_queue", { id, message, images }).then(() => rememberSent(id, message, images));
-export const taskSteer = (id: string, message: string, images: Attachment[] = []) => invoke<void>("task_steer", { id, message, images }).then(() => rememberSent(id, message, images));
+export const taskStartWithFiles = (project: string, prompt: string, model: string | null, agent: AgentTask["agent"], effort: string | null, tools: string[] | null = null, plain = false, refs: string[] = []) => withPermissions(invoke<string>("task_start_with_files", { project, prompt, model, agent, effort, tools, plain, refs }));
+export const taskQueue = (id: string, message: string, images: Attachment[] = [], refs: string[] = []) => invoke<void>("task_queue", { id, message, images, refs }).then(() => rememberSent(id, message, images));
+export const taskSteer = (id: string, message: string, images: Attachment[] = [], refs: string[] = []) => invoke<void>("task_steer", { id, message, images, refs }).then(() => rememberSent(id, message, images));
 export const taskInterrupt = (id: string) => invoke<void>("task_interrupt", { id });
 export const taskUnqueue = (id: string, index: number) => invoke<void>("task_unqueue", { id, index });
 export const taskWorktreeAccept = (id: string) => invoke<string>("task_worktree_accept", { id });
@@ -495,6 +497,10 @@ export const projectGroups = () => invoke<Groups>("project_groups");
 export const groupRename = (key: string, label: string) => invoke<Groups>("group_rename", { key, label });
 export const groupMove = (project: string, key: string) => invoke<Groups>("group_move", { project, key });
 export type MissingProject = { name: string; path: string };
+export const referenceList = () => invoke<ReferenceEntry[]>("reference_list");
+export const referenceRole = (key: string, role: string) => invoke<void>("reference_role", { key, role });
+export const referenceAddFolder = () => invoke<string | null>("reference_add_folder");
+export const referenceForget = (key: string) => invoke<void>("reference_forget", { key });
 export const projectMissing = () => invoke<MissingProject[]>("project_missing");
 export const workspaceProjects = (all = false) => invoke<Project[]>("workspace_projects", { all });
 export const projectHide = (name: string) => invoke<void>("project_hide", { name });
@@ -508,7 +514,7 @@ export const workspaceAddFolder = () => invoke<ProjectFolder | null>("workspace_
 export const workspaceClone = (repo: string) => invoke<ProjectFolder | null>("workspace_clone", { repo });
 export const workspaceForgetFolder = (name: string) => invoke("workspace_forget_folder", { name });
 export const taskList = async () => (await invoke<AgentTask[]>("task_list")).map((t): AgentTask => (t.local ? { ...t, agent: "local" } : t));
-export const taskSend = (id: string, message: string, images: Attachment[] = []) => invoke("task_send", { id, message, images }).then(() => rememberSent(id, message, images));
+export const taskSend = (id: string, message: string, images: Attachment[] = [], refs: string[] = []) => invoke("task_send", { id, message, images, refs }).then(() => rememberSent(id, message, images));
 export const taskAnswer = (id: string, requestId: string, answers: Record<string, string>) => invoke("task_answer", { id, requestId, answers });
 export const taskAllowAll = (id: string, on = true) => invoke("task_allow_all", { id, on });
 export const taskRemote = (id: string, on: boolean) => invoke<void>("task_remote", { id, on });

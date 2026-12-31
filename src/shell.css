@@ -1192,3 +1192,30 @@ b.sh-lvl-ok { color: var(--sh-done); }
 .ck-strip-note.ck-strip-note-warn { border-color: var(--sh-need); color: var(--sh-need); }
 .ck-workflow-turns td.ck-turn-long { color: var(--sh-need); }
 .ck-workflow-turns td.ck-turn-handoff { color: var(--sh-danger); }
+
+.wl-ask .ref-chips { padding: 8px 8px 0; }
+.wl-ask .ref-btn { padding: 0 12px; }
+.ref-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 10px 16px 0; list-style: none; }
+.ref-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 320px; padding: 2px 8px; border: 1px solid var(--sh-hair2); border-radius: 6px; background: var(--sh-raise); color: var(--sh-t1); font: 400 12px/18px var(--sh-font); cursor: pointer; }
+.ref-chip-off { border-style: dashed; background: transparent; color: var(--sh-t3); }
+.ref-chip-chat { cursor: default; }
+.ref-chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ref-role { flex: none; padding: 0 6px; border: 0; border-radius: 4px; font: 600 10.5px/16px var(--sh-font); white-space: nowrap; }
+.ref-fe { background: var(--working-soft); color: var(--working); }
+.ref-be { background: var(--done-soft); color: var(--done); }
+.ref-ad { background: var(--agents-soft); color: var(--agents); }
+.ref-cu { background: var(--needs-soft); color: var(--needs); }
+.ref-no { background: var(--sh-hover); color: var(--sh-t2); }
+.ref-role-btn { cursor: pointer; }
+.ref-btn { display: inline-flex; align-items: center; gap: 6px; }
+.ref-row { display: flex; align-items: center; gap: 8px; padding-right: 8px; border-radius: 6px; }
+.ref-pick { display: grid; grid-template-columns: 15px minmax(80px, 150px) minmax(0, 1fr); align-items: center; gap: 10px; flex: 1; min-width: 0; padding: 6px 8px; border: 0; background: transparent; color: var(--sh-t1); font: inherit; text-align: left; cursor: pointer; }
+.ref-box { display: grid; place-items: center; width: 15px; height: 15px; border: 1px solid var(--sh-hair2); border-radius: 4px; }
+.ref-box-on { border-color: var(--sh-accent); background: var(--sh-accent); color: var(--sh-accent-ink); }
+.ref-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.ref-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--sh-t3); font: 400 11.5px/18px var(--sh-mono); direction: rtl; text-align: left; }
+.ref-x { border: 0; background: transparent; color: var(--sh-t3); font-size: 14px; cursor: pointer; }
+.ref-foot { display: flex; align-items: center; gap: 10px; flex: none; padding: 8px 12px; border-top: 1px solid var(--sh-hair); }
+.orbit-thread-live { stroke: var(--sh-work); stroke-width: 2; stroke-opacity: 1; stroke-dasharray: 6 6; animation: ref-flow 1s linear infinite; }
+@keyframes ref-flow { to { stroke-dashoffset: -24; } }
+@media (prefers-reduced-motion: reduce) { .orbit-thread-live { animation: none; } }

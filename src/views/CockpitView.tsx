@@ -308,14 +308,14 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
   const details = lead ? "Changes, cost, plugins and past chats" : "Past chats and details";
   const studio = useStudioAsk();
   useEffect(() => studio.cancelQuick, [project, JSON.stringify(sel)]);
-  const startTask = (name: string, text: string, resume: string | null, images: Parameters<typeof taskStart>[3], tools: string[] | null = null, plain = false, as?: TaskAgent | "local", picked?: { model: string; effort: string }) => {
+  const startTask = (name: string, text: string, resume: string | null, images: Parameters<typeof taskStart>[3], tools: string[] | null = null, plain = false, as?: TaskAgent | "local", picked?: { model: string; effort: string }, refs: string[] = []) => {
     const fresh = sel.kind === "new" && !as;
     const previous = as ?? row?.provider ?? task?.agent ?? "claude";
     const agent: TaskAgent = resume || as ? (previous === "local" ? "claude" : previous) : fresh ? newAgent : "claude";
     const usual = as === "local" ? `local:${localModels[0]}` : as === "copilot" ? copilotModel.trim() : as === "codex" ? codexModel : "";
     const chosen = picked ? picked.model : fresh ? (agent === "copilot" ? copilotModel.trim() : agent === "codex" ? codexModel : newModel) : as && !resume ? usual : modelPick;
     const effort = picked ? picked.effort : fresh ? newEffort : as && !resume ? "" : effortPick;
-    return taskStart(name, text, resume, images, chosen || null, effort || null, fresh && newIsolate && !resume, fresh && newLean && !resume && agent === "claude", agent, tools, plain).then((id) => {
+    return taskStart(name, text, resume, images, chosen || null, effort || null, fresh && newIsolate && !resume, fresh && newLean && !resume && agent === "claude", agent, tools, plain, refs).then((id) => {
       onChange();
       if (!sameProject(name, project)) onChat(name, { task: id });
       else setSel({ kind: "task", id });
@@ -350,22 +350,22 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
       </div>}
     </>
   );
-  const startNew = (text: string, images: Parameters<typeof taskStart>[3]) =>
-    studio.ask({ project: newProject, text, go: (tools, plain, better) => latest.current(newProject, better ?? text, null, images, newLean && newAgent === "claude" ? null : tools, plain) });
+  const startNew = (text: string, images: Parameters<typeof taskStart>[3], refs: string[]) =>
+    studio.ask({ project: newProject, text, go: (tools, plain, better) => latest.current(newProject, better ?? text, null, images, newLean && newAgent === "claude" ? null : tools, plain, undefined, undefined, refs) });
   const restart = useRef(false);
   restart.current = !!modelPick || (!!effortPick && task?.agent !== "claude");
-  const followUp = (chat: AgentTask, text: string, images: Parameters<typeof taskStart>[3]) => {
+  const followUp = (chat: AgentTask, text: string, images: Parameters<typeof taskStart>[3], refs: string[]) => {
     const session = chat.session_id;
-    const again = (words: string, tools: string[] | null = null) => taskDismiss(chat.id).then(() => latest.current(chat.project, words, session, images, tools, false, chat.agent));
-    const send = (words = text) => (restart.current && session ? again(words) : taskSend(chat.id, words, images).then(onChange).then(() => chat.id));
+    const again = (words: string, tools: string[] | null = null) => taskDismiss(chat.id).then(() => latest.current(chat.project, words, session, images, tools, false, chat.agent, undefined, [...new Set([...chat.refs, ...refs])]));
+    const send = (words = text) => (restart.current && session ? again(words) : taskSend(chat.id, words, images, refs).then(onChange).then(() => chat.id));
     if (!session) return send();
     return studio.ask({
       project: chat.project, text, session, loaded: chat.workflow?.tools ?? [], context: chat.context_tokens,
       go: (tools, _plain, better, changed) => ((tools && chat.agent === "claude") || changed ? again(better ?? text, tools) : send(better)),
     });
   };
-  const continueChat = (name: string, text: string, session: string, images: Parameters<typeof taskStart>[3], context = 0) =>
-    studio.ask({ project: name, text, session, loaded: [], context, go: (tools, _plain, better) => latest.current(name, better ?? text, session, images, tools) });
+  const continueChat = (name: string, text: string, session: string, images: Parameters<typeof taskStart>[3], refs: string[], context = 0) =>
+    studio.ask({ project: name, text, session, loaded: [], context, go: (tools, _plain, better) => latest.current(name, better ?? text, session, images, tools, false, undefined, undefined, refs) });
   const liveTask = !!task && (task.status === "working" || task.status === "waiting" || task.status === "idle");
   const pickModel = (id: string) => {
     if (!id) return;
@@ -562,7 +562,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
         <div className="ck-compose-wrap">
           {studio.card(sel.kind === "new" ? runFields : chatRuns, sel.kind === "new" ? (local.name ? "local" : newAgent) : chatAgent ?? "claude", sel.kind === "new" && newAgent === "claude" && !local.name ? () => setNewModel("sonnet") : undefined)}
           {sel.kind === "new" && (
-            <Composer key={`new-${project}`} choosing={studio.choosing} imageKey={`new:${draftKey ?? project}`} label="The task" placeholder={newProject ? `Ask ${local.name ?? providerName(newAgent)} in ${newProject} to …` : "Add a project first"} canSend={!!newProject} working={false} commands={commands} help={help} voice={voice} sendLabel="Start" autoFocus onError={setError}
+            <Composer key={`new-${project}`} choosing={studio.choosing} imageKey={`new:${draftKey ?? project}`} project={newProject} label="The task" placeholder={newProject ? `Ask ${local.name ?? providerName(newAgent)} in ${newProject} to …` : "Add a project first"} canSend={!!newProject} working={false} commands={commands} help={help} voice={voice} sendLabel="Start" autoFocus onError={setError}
               onSend={startNew} />
           )}
           {task && task.agent !== "claude" && task.context_pct != null && <ContextWarning used={task.context_tokens} pct={task.context_pct} busy={!(task.status === "idle" || ((task.status === "error" || task.status === "stopped") && !!task.session_id))} onCompact={() => (task.status === "idle" ? run(taskSend(task.id, "/compact", []).then(onChange)) : run(startTask(task.project, "/compact", task.session_id, [])))} />}
@@ -586,18 +586,18 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
             document.querySelector(".shell") ?? document.body,
           )}
           {task && (
-            <Composer key={task.id} choosing={studio.choosing} imageKey={task.id} label="Your next message" voice={voice} commands={commands} help={help} onError={setError}
+            <Composer key={task.id} choosing={studio.choosing} imageKey={task.id} project={task.project} inChat={task.refs} label="Your next message" voice={voice} commands={commands} help={help} onError={setError}
               placeholder={task.status === "idle" ? "Reply, or give the next step" : task.status === "waiting" ? `${providerName(task.agent)} is waiting for your answer above` : live ? `${providerName(task.agent)} is working. ${task.agent === "claude" ? "Type your next message. Ctrl+Enter queues it." : "Ctrl+Enter queues a message for later."}` : task.session_id ? "Continue this conversation" : "This task can't be continued"}
               canSend={task.status === "idle" || ((task.status === "error" || task.status === "stopped") && !!task.session_id)}
               working={!!live}
               queued={task.queued}
-              onQueue={(text, images) => taskQueue(task.id, text, images).then(onChange)}
-              onSteer={task.status === "working" ? (text, images) => taskSteer(task.id, text, images).then(onChange) : undefined}
+              onQueue={(text, images, refs) => taskQueue(task.id, text, images, refs).then(onChange)}
+              onSteer={task.status === "working" ? (text, images, refs) => taskSteer(task.id, text, images, refs).then(onChange) : undefined}
               onInterrupt={live ? () => run(taskInterrupt(task.id)) : undefined}
               onUnqueue={(i) => run(taskUnqueue(task.id, i))}
               onStop={() => run(taskStop(task.id))}
               onReadAloud={task.items.some((i) => i.kind === "agent") ? () => run(taskReadAloud(task.id)) : undefined}
-              onSend={(text, images) => (task.status === "idle" ? followUp(task, text, images) : task.session_id ? continueChat(task.project, text, task.session_id, images, task.context_tokens) : startTask(task.project, text, null, images))} />
+              onSend={(text, images, refs) => (task.status === "idle" ? followUp(task, text, images, refs) : task.session_id ? continueChat(task.project, text, task.session_id, images, [...new Set([...task.refs, ...refs])], task.context_tokens) : startTask(task.project, text, null, images, null, false, undefined, undefined, refs))} />
           )}
           {sel.kind === "session" && runningElsewhere && liveSession && liveSession.state !== "needs_you" && isBusy(liveSession) && (
             <div className="ck-working sh-s" role="status" aria-live="polite">
@@ -617,8 +617,8 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
           {sel.kind === "session" && runningElsewhere && liveSession && <p className="ck-readonly sh-s sh-t3">This conversation is running in {where(liveSession.entrypoint)} right now, so Jharoka shows it live and can't send to it. {sessionProvider === "claude" ? "You can continue it here once it finishes." : "Use its original app to reply."}</p>}
           {row && resumable && !runningElsewhere && liveSession && !liveSession.closed && liveSession.entrypoint.includes("vscode") && Date.now() - Date.parse(liveSession.last_active) < OPEN_ELSEWHERE_MS && <p className="ck-readonly sh-s sh-t3">This chat may still be open in VS Code. Continuing it here starts a second Claude on the same conversation and project.</p>}
           {row && !runningElsewhere && (resumable
-            ? <Composer key={row.id} choosing={studio.choosing} imageKey={`row:${row.id}`} label="Continue this conversation" placeholder={`Continue this conversation with ${providerName(row.provider)}`} canSend working={false} commands={commands} help={help} voice={voice} sendLabel="Continue" onError={setError}
-                onSend={(text, images) => continueChat(project, text, row.id, images)} />
+            ? <Composer key={row.id} choosing={studio.choosing} imageKey={`row:${row.id}`} project={project} label="Continue this conversation" placeholder={`Continue this conversation with ${providerName(row.provider)}`} canSend working={false} commands={commands} help={help} voice={voice} sendLabel="Continue" onError={setError}
+                onSend={(text, images, refs) => continueChat(project, text, row.id, images, refs)} />
             : <p className="ck-readonly sh-s sh-t3">{row.saved ? "Only a saved copy of this conversation is left, so it can't be continued." : `${providerName(row.provider)} conversations are read-only here. Use the original app to reply.`}</p>)}
         </div>
       </main>

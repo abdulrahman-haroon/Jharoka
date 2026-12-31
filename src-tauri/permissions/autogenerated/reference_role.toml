@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-reference-role"
+description = "Enables the reference_role command without any pre-configured scope."
+commands.allow = ["reference_role"]
+
+[[permission]]
+identifier = "deny-reference-role"
+description = "Denies the reference_role command without any pre-configured scope."
+commands.deny = ["reference_role"]

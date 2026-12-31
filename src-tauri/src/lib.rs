@@ -22,6 +22,7 @@ mod intent;
 mod isolation;
 mod library;
 mod links;
+mod refs;
 mod local;
 mod limits;
 mod logs;
@@ -1543,12 +1544,13 @@ pub(crate) fn open_answer(app: &AppHandle, needs_speech: bool) {
 /// Starts a Claude Code task in a project's folder. The UI sends the project name and the task;
 /// the folder comes from our log index, never from the UI.
 #[tauri::command]
-async fn task_start(app: AppHandle, project: String, prompt: String, resume: Option<String>, model: Option<String>, effort: Option<String>, images: Vec<images::Attachment>, isolate: Option<bool>, lean: Option<bool>, agent: Option<String>, tools: Option<Vec<String>>, plain: Option<bool>) -> Result<String, String> {
+async fn task_start(app: AppHandle, project: String, prompt: String, resume: Option<String>, model: Option<String>, effort: Option<String>, images: Vec<images::Attachment>, isolate: Option<bool>, lean: Option<bool>, agent: Option<String>, tools: Option<Vec<String>>, plain: Option<bool>, refs: Option<Vec<String>>) -> Result<String, String> {
     let handle = app.clone();
     blocking(app, move |s| {
         let (model, effort) = (model.as_deref().filter(|m| !m.is_empty()), effort.as_deref().filter(|e| !e.is_empty()));
         let (pictures, files) = images::prepare(images)?;
-        let prompt = format!("{prompt}{files}");
+        let picked = refs::resolve(s, &project, &prompt, refs)?;
+        let prompt = format!("{prompt}{files}{}", picked.block);
         let options = assistant::NewChat { isolate: isolate == Some(true), lean: lean == Some(true), agent: assistant::Agent::named(agent.as_deref()), tools, plain: plain == Some(true) };
         if let Some(tools) = &options.tools {
             packs::studio::check(tools)?;
@@ -1558,9 +1560,11 @@ async fn task_start(app: AppHandle, project: String, prompt: String, resume: Opt
             if resume.is_some() && (options.isolate || options.lean || options.plain || !(other || options.tools.is_some())) {
                 return Err("An isolated copy or a lean start only works for a new chat.".into());
             }
-            return assistant::start_new_task(&handle, s, &project, &prompt, resume.as_deref(), model, effort, options, &pictures);
+            let id = assistant::start_new_task(&handle, s, &project, &prompt, resume.as_deref(), model, effort, options, &pictures)?;
+            return s.tasks.refer(&id, &picked).map(|_| id);
         }
-        assistant::start_task(&handle, s, &project, &prompt, resume.as_deref().map(|r| (r, false)), model, effort, &pictures)
+        let id = assistant::start_task(&handle, s, &project, &prompt, resume.as_deref().map(|r| (r, false)), model, effort, &pictures, &[])?;
+        s.tasks.refer(&id, &picked).map(|_| id)
     })
     .await
 }
@@ -1785,7 +1789,7 @@ async fn studio_improve(app: AppHandle, project: String, prompt: String, agent: 
 
 /// Starts a new chat with the files waiting on Home and the voice card.
 #[tauri::command]
-async fn task_start_with_files(app: AppHandle, project: String, prompt: String, model: Option<String>, agent: Option<String>, effort: Option<String>, tools: Option<Vec<String>>, plain: Option<bool>) -> Result<String, String> {
+async fn task_start_with_files(app: AppHandle, project: String, prompt: String, model: Option<String>, agent: Option<String>, effort: Option<String>, tools: Option<Vec<String>>, plain: Option<bool>, refs: Option<Vec<String>>) -> Result<String, String> {
     let handle = app.clone();
     blocking(app, move |s| {
         let options = assistant::NewChat { isolate: false, lean: false, agent: assistant::Agent::named(agent.as_deref()), tools, plain: plain == Some(true) };
@@ -1794,7 +1798,10 @@ async fn task_start_with_files(app: AppHandle, project: String, prompt: String, 
         }
         let model = model.as_deref().filter(|m| !m.is_empty());
         let effort = effort.as_deref().filter(|e| !e.is_empty());
-        assistant::with_waiting_files(s, &prompt, |prompt, images| assistant::start_new_task(&handle, s, &project, prompt, None, model, effort, options, images))
+        let picked = refs::resolve(s, &project, &prompt, refs)?;
+        let prompt = format!("{prompt}{}", picked.block);
+        let id = assistant::with_waiting_files(s, &prompt, |prompt, images| assistant::start_new_task(&handle, s, &project, prompt, None, model, effort, options, images))?;
+        s.tasks.refer(&id, &picked).map(|_| id)
     })
     .await
 }
@@ -1927,20 +1934,26 @@ fn task_list(state: TauriState<'_, AppState>) -> Vec<workspace::Task> {
 }
 
 #[tauri::command]
-async fn task_queue(app: AppHandle, id: String, message: String, images: Vec<images::Attachment>) -> Result<(), String> {
+async fn task_queue(app: AppHandle, id: String, message: String, images: Vec<images::Attachment>, refs: Option<Vec<String>>) -> Result<(), String> {
     blocking(app, move |s| {
         let names: Vec<String> = images.iter().map(|a| a.name.chars().filter(|c| !c.is_control()).take(60).collect()).collect();
-        let (pictures, files) = images::prepare(images)?;
-        s.tasks.queue(&id, &message, names, &files, pictures)
+        let (pictures, mut files) = images::prepare(images)?;
+        let picked = refs::resolve(s, &s.tasks.project_of(&id)?, &message, refs)?;
+        files.push_str(&picked.block);
+        s.tasks.queue(&id, &message, names, &files, pictures)?;
+        s.tasks.refer(&id, &picked)
     })
     .await
 }
 
 #[tauri::command]
-async fn task_steer(app: AppHandle, id: String, message: String, images: Vec<images::Attachment>) -> Result<(), String> {
+async fn task_steer(app: AppHandle, id: String, message: String, images: Vec<images::Attachment>, refs: Option<Vec<String>>) -> Result<(), String> {
     blocking(app, move |s| {
-        let (pictures, files) = images::prepare(images)?;
-        s.tasks.steer(&id, &format!("{message}{files}"), &pictures)
+        let (pictures, mut files) = images::prepare(images)?;
+        let picked = refs::resolve(s, &s.tasks.project_of(&id)?, &message, refs)?;
+        files.push_str(&picked.block);
+        s.tasks.steer(&id, &format!("{message}{files}"), &pictures)?;
+        s.tasks.refer(&id, &picked)
     })
     .await
 }
@@ -1956,10 +1969,13 @@ async fn task_unqueue(app: AppHandle, id: String, index: usize) -> Result<(), St
 }
 
 #[tauri::command]
-async fn task_send(app: AppHandle, id: String, message: String, images: Vec<images::Attachment>) -> Result<(), String> {
+async fn task_send(app: AppHandle, id: String, message: String, images: Vec<images::Attachment>, refs: Option<Vec<String>>) -> Result<(), String> {
     blocking(app, move |s| {
-        let (pictures, files) = images::prepare(images)?;
-        s.tasks.send(&id, &format!("{message}{files}"), &pictures)
+        let (pictures, mut files) = images::prepare(images)?;
+        let picked = refs::resolve(s, &s.tasks.project_of(&id)?, &message, refs)?;
+        files.push_str(&picked.block);
+        s.tasks.send(&id, &format!("{message}{files}"), &pictures)?;
+        s.tasks.refer(&id, &picked)
     })
     .await
 }
@@ -3482,6 +3498,10 @@ pub fn run() {
             project_hide,
             project_links,
             project_link,
+            refs::reference_list,
+            refs::reference_role,
+            refs::reference_add_folder,
+            refs::reference_forget,
             project_show,
             task_unqueue,
             task_steer,

@@ -5,6 +5,7 @@ import { ClipIcon, CloseIcon, SendIcon, SpinIcon, StopIcon, VolumeIcon } from ".
 import { dropDraft, useDraft } from "../../features/drafts";
 import { imagesFor } from "../../features/sentImages";
 import { useLightbox } from "../Lightbox";
+import { useReferences } from "../References";
 import { Level, MicButton, hotkeyLabel, type VoiceInfo } from "../../features/voice";
 
 type Props = {
@@ -16,16 +17,18 @@ type Props = {
   voice: VoiceInfo;
   label: string;
   imageKey: string;
+  project: string;
+  inChat?: string[];
   sendLabel?: string;
   autoFocus?: boolean;
-  onSend: (text: string, images: Attachment[]) => Promise<unknown>;
+  onSend: (text: string, images: Attachment[], refs: string[]) => Promise<unknown>;
   choosing?: boolean;
   onStop?: () => void;
   onReadAloud?: () => void;
   onError: (m: string) => void;
   queued?: { text: string; files: string[] }[];
-  onQueue?: (text: string, images: Attachment[]) => Promise<unknown>;
-  onSteer?: (text: string, images: Attachment[]) => Promise<unknown>;
+  onQueue?: (text: string, images: Attachment[], refs: string[]) => Promise<unknown>;
+  onSteer?: (text: string, images: Attachment[], refs: string[]) => Promise<unknown>;
   onInterrupt?: () => void;
   onUnqueue?: (index: number) => void;
 };
@@ -33,7 +36,7 @@ type Props = {
 const MAX_HEIGHT = 220;
 let voiceOwner: string | null = null;
 
-export function Composer({ placeholder, canSend, working, commands, help, voice, label, imageKey, sendLabel = "Send", choosing: asked, autoFocus, onSend, onStop, onReadAloud, onError, queued, onQueue, onSteer, onInterrupt, onUnqueue }: Props) {
+export function Composer({ placeholder, canSend, working, commands, help, voice, label, imageKey, project, inChat, sendLabel = "Send", choosing: asked, autoFocus, onSend, onStop, onReadAloud, onError, queued, onQueue, onSteer, onInterrupt, onUnqueue }: Props) {
   const [text, setText] = useDraft(imageKey);
   const [busy, setBusy] = useState(false);
   const [menuAt, setMenuAt] = useState(0);
@@ -42,6 +45,7 @@ export function Composer({ placeholder, canSend, working, commands, help, voice,
   const area = useRef<HTMLTextAreaElement>(null);
   const file = useRef<HTMLInputElement>(null);
   const attachments = useAttachments();
+  const references = useReferences(imageKey, project, inChat ?? [], onError);
   const lightbox = useLightbox();
   const drop = useImageDrop(attachments.add);
   const root = useRef<HTMLDivElement>(null);
@@ -95,9 +99,11 @@ export function Composer({ placeholder, canSend, working, commands, help, voice,
     if (!words || busy || !(canSend || canQueue || canSteer)) return;
     setAsking(false);
     setBusy(true);
+    const command = words.startsWith("/");
+    const refs = command ? [] : references.keys;
     root.current?.closest(".ck-thread")?.dispatchEvent(new Event("ck-sent"));
-    (mode === "steer" && onSteer ? onSteer(words, attachments.payload) : mode === "queue" && onQueue ? onQueue(words, attachments.payload) : onSend(words, attachments.payload))
-      .then(() => { dropDraft(imageKey); setText(""); attachments.clear(); })
+    (mode === "steer" && onSteer ? onSteer(words, attachments.payload, refs) : mode === "queue" && onQueue ? onQueue(words, attachments.payload, refs) : onSend(words, attachments.payload, refs))
+      .then(() => { dropDraft(imageKey); setText(""); attachments.clear(); if (!command) references.clear(); })
       .catch((e) => onError(String(e)))
       .finally(() => setBusy(false));
   };
@@ -186,6 +192,7 @@ export function Composer({ placeholder, canSend, working, commands, help, voice,
           <li className="ck-queue-note sh-s sh-t3">They are sent one by one as soon as the chat is ready.</li>
         </ul>
       )}
+      {references.chips}
       <div className="ck-attach-row"><AttachmentList attachments={attachments} /></div>
       {choosing && (
         <div className="ck-ask" role="alertdialog" aria-label="Claude is still working. Queue this message or steer with it now?" onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); dismiss(); } }}>
@@ -212,6 +219,7 @@ export function Composer({ placeholder, canSend, working, commands, help, voice,
       />
       <div className="ck-tools">
         <MicButton voice={mine ? voice : { ...voice, view: null }} onError={onError} />
+        {references.button}
         {phase === "listening" ? (
           <span className="ck-listen" role="status"><Level level={voice.view?.level ?? 0} bars={8} /><span className="sh-accent-t sh-s">Listening</span><span className="sh-s sh-t3">{voice.settings?.mode === "toggle" ? `${hotkeyLabel(voice.settings.hotkey)} stops · ` : ""}Esc discards</span></span>
         ) : phase === "working" ? (

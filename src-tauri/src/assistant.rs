@@ -151,7 +151,7 @@ fn status_text(state: &AppState) -> String {
     summary(&state.tasks.list(), working, waiting)
 }
 
-pub fn start_task(app: &AppHandle, state: &AppState, project: &str, prompt: &str, resume: Option<(&str, bool)>, model: Option<&str>, effort: Option<&str>, images: &[Image]) -> Result<String, String> {
+pub fn start_task(app: &AppHandle, state: &AppState, project: &str, prompt: &str, resume: Option<(&str, bool)>, model: Option<&str>, effort: Option<&str>, images: &[Image], extra: &[PathBuf]) -> Result<String, String> {
     let folder = match resume {
         Some((id, _)) => {
             let (meta, running) = crate::session_info(state, id)?;
@@ -167,7 +167,7 @@ pub fn start_task(app: &AppHandle, state: &AppState, project: &str, prompt: &str
         None => folder_of(state, project).ok_or("This project's folder is unknown.")?,
     };
     let dir = starter::existing_dir(&folder)?;
-    start_in(app, state, project, &dir, prompt, resume, model, effort, false, None, false, images)
+    start_in(app, state, project, &dir, prompt, resume, model, effort, false, None, false, images, extra)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -200,7 +200,7 @@ pub fn start_new_task(app: &AppHandle, state: &AppState, project: &str, prompt: 
     let dir = starter::existing_dir(&folder)?;
     let launch = |at: &Path| {
         match options.agent {
-            Agent::Claude => start_in(app, state, project, at, prompt, resume.map(|r| (r, false)), model, effort, options.lean, options.tools.as_deref(), options.plain, images),
+            Agent::Claude => start_in(app, state, project, at, prompt, resume.map(|r| (r, false)), model, effort, options.lean, options.tools.as_deref(), options.plain, images, &[]),
             other => start_other_in(app, state, other, project, at, resume, prompt, model, effort, options.plain, images),
         }
     };
@@ -227,10 +227,13 @@ fn start_other_in(app: &AppHandle, state: &AppState, agent: Agent, project: &str
     }
 }
 
-fn start_in(app: &AppHandle, state: &AppState, project: &str, dir: &Path, prompt: &str, resume: Option<(&str, bool)>, model: Option<&str>, effort: Option<&str>, lean: bool, tools: Option<&[String]>, plain: bool, images: &[Image]) -> Result<String, String> {
+fn voice_extra(state: &AppState, project: &str) -> Vec<PathBuf> {
+    state.chat_extra.lock().map(|names| names.iter().filter(|n| n.as_str() != project).filter_map(|n| folder_of(state, n)).map(PathBuf::from).collect()).unwrap_or_default()
+}
+
+fn start_in(app: &AppHandle, state: &AppState, project: &str, dir: &Path, prompt: &str, resume: Option<(&str, bool)>, model: Option<&str>, effort: Option<&str>, lean: bool, tools: Option<&[String]>, plain: bool, images: &[Image], extra: &[PathBuf]) -> Result<String, String> {
     let handle = app.clone();
     let on_ask: workspace::OnAsk = Arc::new(move |project, pending| crate::notify_task_waiting(&handle, project, pending));
-    let extra: Vec<PathBuf> = state.chat_extra.lock().map(|names| names.iter().filter(|n| n.as_str() != project).filter_map(|n| folder_of(state, n)).map(PathBuf::from).collect()).unwrap_or_default();
     let logged = resume.and_then(|(id, _)| state.cache.lock().ok().and_then(|c| c.meta().get(id).and_then(|m| m.model.clone())));
     let model = crate::local::chat_model(model, logged.as_deref());
     let model = model.as_deref();
@@ -242,7 +245,7 @@ fn start_in(app: &AppHandle, state: &AppState, project: &str, dir: &Path, prompt
             run.add_tools(chosen, &packs::studio::catalog(&state.claude_dir));
         }
     }
-    let id = state.tasks.start(project, dir, resume, model, effort, lean, prompt, images, &extra, run, on_ask)?;
+    let id = state.tasks.start(project, dir, resume, model, effort, lean, prompt, images, extra, run, on_ask)?;
     if state.settings.lock().is_ok_and(|s| s.remote_control) {
         let _ = state.tasks.set_remote(&id, true);
     }
@@ -509,7 +512,7 @@ pub fn run_intent(app: &AppHandle, intent: Intent) -> Result<String, String> {
             let outcome = with_waiting_files(&state, &prompt, |prompt, images| match pick_session(&project, &state.tasks.list(), &candidates, prompt, preferred.as_deref()) {
                 Target::Task(id) => state.tasks.send(&id, prompt, images).map(|_| format!("Sent to the open chat in {project}.")),
                 Target::Queue(id) if images.is_empty() => state.tasks.queue(&id, prompt, Vec::new(), "", Vec::new()).map(|_| format!("The chat in {project} is still working. I'll send it when it finishes.")),
-                Target::Queue(_) => start_task(app, &state, &project, prompt, None, None, None, images).map(|_| format!("Started a new chat in {project}: the open one is still working and can't take pictures later.")),
+                Target::Queue(_) => start_task(app, &state, &project, prompt, None, None, None, images, &voice_extra(&state, &project)).map(|_| format!("Started a new chat in {project}: the open one is still working and can't take pictures later.")),
                 Target::Waiting => {
                     if let Ok(mut f) = state.follow.lock() {
                         *f = Some(project.clone());
@@ -518,15 +521,15 @@ pub fn run_intent(app: &AppHandle, intent: Intent) -> Result<String, String> {
                 }
                 Target::Resume { session, .. } if candidates.iter().any(|c| c.id == session && c.tokens > BIG_CHAT_TOKENS) => {
                     let tokens = candidates.iter().find(|c| c.id == session).map_or(0, |c| c.tokens);
-                    start_task(app, &state, &project, prompt, None, None, None, images).map(|_| format!("Started a new chat in {project}: the latest one already holds {}K tokens, and every step of a new task would read all of it again.", tokens / 1000))
+                    start_task(app, &state, &project, prompt, None, None, None, images, &voice_extra(&state, &project)).map(|_| format!("Started a new chat in {project}: the latest one already holds {}K tokens, and every step of a new task would read all of it again.", tokens / 1000))
                 }
-                Target::Resume { session, fork } => start_task(app, &state, &project, prompt, Some((&session, fork)), None, None, images).map(|_| {
+                Target::Resume { session, fork } => start_task(app, &state, &project, prompt, Some((&session, fork)), None, None, images, &voice_extra(&state, &project)).map(|_| {
                     let big = candidates.iter().find(|c| c.id == session).map_or(0, |c| c.tokens);
                     let heavy = if big > BIG_CHAT_TOKENS { format!(" It already holds {}K tokens, so each step costs more; ask for /compact when you can.", big / 1000) } else { String::new() };
                     format!("Continued the latest chat in {project}{}.{heavy}", if fork { " as a copy" } else { "" })
                 }),
-                Target::Busy { place } => start_task(app, &state, &project, prompt, None, None, None, images).map(|_| format!("Started a new chat in {project}: the latest one is busy in {place}.")),
-                Target::New => start_task(app, &state, &project, prompt, None, None, None, images).map(|_| format!("Started a task in {project}.")),
+                Target::Busy { place } => start_task(app, &state, &project, prompt, None, None, None, images, &voice_extra(&state, &project)).map(|_| format!("Started a new chat in {project}: the latest one is busy in {place}.")),
+                Target::New => start_task(app, &state, &project, prompt, None, None, None, images, &voice_extra(&state, &project)).map(|_| format!("Started a task in {project}.")),
             })?;
             if background {
                 if let Ok(mut f) = state.follow.lock() {

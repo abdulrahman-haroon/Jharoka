@@ -1,7 +1,7 @@
 use std::path::Path;
 
 const MAX_LINKS: usize = 300;
-const MAX_NAME: usize = 120;
+const MAX_NAME: usize = 320;
 
 pub type Link = [String; 2];
 
@@ -60,7 +60,7 @@ mod tests {
         assert!(add(&mut list, "a", "A").is_err());
         assert!(add(&mut list, "", "b").is_err());
         assert!(add(&mut list, "a\nb", "c").is_err());
-        assert!(add(&mut list, &"x".repeat(121), "c").is_err());
+        assert!(add(&mut list, &"x".repeat(MAX_NAME + 1), "c").is_err());
         for i in 0..MAX_LINKS {
             add(&mut list, &format!("a{i}"), &format!("b{i}")).unwrap();
         }

@@ -175,6 +175,9 @@ pub struct Task {
     cache_ttl: i64,
     #[serde(skip)]
     root: PathBuf,
+    pub refs: Vec<String>,
+    #[serde(skip)]
+    ref_roots: Vec<PathBuf>,
     #[serde(skip)]
     shown_root: PathBuf,
     #[serde(skip)]
@@ -361,6 +364,8 @@ impl Task {
             cache_until: 0,
             cache_ttl: 0,
             root,
+            refs: Vec::new(),
+            ref_roots: Vec::new(),
             shown_root: folder.to_path_buf(),
             seen: HashSet::new(),
             stopped_by_user: false,
@@ -644,7 +649,11 @@ impl Task {
         }
         let tool = request["tool_name"].as_str().unwrap_or("");
         let input = &request["input"];
-        match policy::decide(tool, input, &self.root) {
+        let verdict = match policy::decide(tool, input, &self.root) {
+            Verdict::Ask if policy::reads_reference(tool, input, &self.ref_roots) => Verdict::Allow,
+            other => other,
+        };
+        match verdict {
             Verdict::Allow => {
                 self.note_change(tool, input);
                 out.replies.push(allow_line(request_id, input));
@@ -1189,6 +1198,23 @@ impl Tasks {
         }
         let (line, stdin) = self.with(id, |e| e.task.set_model_line(model).map(|l| (l, e.stdin.clone())))??;
         write_line(&stdin, &line)
+    }
+
+    pub fn refer(&self, id: &str, picked: &crate::refs::Picked) -> Result<(), String> {
+        self.with(id, |e| {
+            for (key, root) in picked.keys.iter().zip(&picked.roots) {
+                if !e.task.refs.contains(key) {
+                    e.task.refs.push(key.clone());
+                }
+                if !e.task.ref_roots.contains(root) {
+                    e.task.ref_roots.push(root.clone());
+                }
+            }
+        })
+    }
+
+    pub fn project_of(&self, id: &str) -> Result<String, String> {
+        self.with(id, |e| e.task.project.clone())
     }
 
     pub fn set_worktree(&self, id: &str, copy: crate::isolation::Worktree) -> Result<(), String> {
