@@ -1491,7 +1491,7 @@ fn notify_task_waiting(app: &AppHandle, project: &str, pending: &workspace::Pend
 /// The live preview of the words heard so far, or nothing when no speech model is installed.
 fn voice_live(state: &AppState) -> Option<voice::Live> {
     let chosen = state.settings.lock().map(|s| s.voice.model.clone()).unwrap_or_default();
-    if state.speech.has_gpu() && state.speech.has_model(&chosen) && state.speech.card_has_room() {
+    if state.speech.live_uses(&chosen) {
         let (speech, projects) = (state.speech.clone(), assistant::project_names(state));
         speech.prime(&chosen, &projects);
         return Some(Arc::new(move |samples: &[i16]| speech.live(&chosen, samples, &projects).map(|t| intent::clean_transcript(&t))) as voice::Live);

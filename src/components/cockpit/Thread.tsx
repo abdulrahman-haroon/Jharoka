@@ -91,13 +91,20 @@ export function Feed({ children, follow }: { children: ReactNode; follow: unknow
   const inner = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
   const lastTop = useRef(0);
+  const touched = useRef(0);
+  const touch = () => { touched.current = Date.now(); };
+  const hold = () => {
+    touched.current = Infinity;
+    window.addEventListener("pointerup", touch, { once: true });
+  };
   const [away, setAway] = useState({ top: false, bottom: false });
 
   const measure = () => {
     const el = box.current;
     if (!el) return;
     const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
-    pinned.current = gap < 80 || (pinned.current && el.scrollTop >= lastTop.current);
+    const byUser = Date.now() - touched.current < 1000;
+    pinned.current = gap < 80 || (pinned.current && (!byUser || el.scrollTop >= lastTop.current));
     lastTop.current = el.scrollTop;
     const next = { top: el.scrollTop > 600, bottom: gap > 240 };
     setAway((cur) => (cur.top === next.top && cur.bottom === next.bottom ? cur : next));
@@ -108,6 +115,12 @@ export function Feed({ children, follow }: { children: ReactNode; follow: unknow
   };
 
   useEffect(() => { if (pinned.current) toBottom(); }, [follow]);
+  useEffect(() => {
+    const thread = box.current?.closest(".ck-thread");
+    const latest = () => { pinned.current = true; toBottom(); };
+    thread?.addEventListener("ck-sent", latest);
+    return () => thread?.removeEventListener("ck-sent", latest);
+  }, []);
   useEffect(() => {
     const content = inner.current;
     if (!content) return;
@@ -127,7 +140,7 @@ export function Feed({ children, follow }: { children: ReactNode; follow: unknow
 
   return (
     <div className="ck-feed-wrap">
-      <div ref={box} className="ck-feed" onScroll={measure}>
+      <div ref={box} className="ck-feed" onScroll={measure} onWheel={touch} onTouchMove={touch} onKeyDown={touch} onPointerDown={hold}>
         <div ref={inner} className="ck-feed-inner" aria-live="polite">{children}</div>
       </div>
       <div className="ck-jumps">

@@ -194,6 +194,12 @@ pub fn has_speech(samples: &[i16]) -> bool {
     samples.len() >= MIN_SAMPLES && samples.iter().any(|s| s.unsigned_abs() >= SPEECH_PEAK.unsigned_abs())
 }
 
+pub fn quiet_cut(window: &[i16]) -> usize {
+    let start = window.len().saturating_sub(TARGET_RATE as usize * 5);
+    let energy = |f: &[i16]| f.iter().map(|&s| i64::from(s) * i64::from(s)).sum::<i64>();
+    window[start..].chunks_exact(VOICE_FRAME).enumerate().min_by_key(|(_, f)| energy(f)).map_or(window.len(), |(i, _)| start + i * VOICE_FRAME + VOICE_FRAME / 2)
+}
+
 pub fn sounds_like_voice(window: &[i16], recent: usize) -> bool {
     let loudness: Vec<f32> = window.chunks_exact(VOICE_FRAME).map(|f| (f.iter().map(|&s| f32::from(s) * f32::from(s)).sum::<f32>() / VOICE_FRAME as f32).sqrt()).collect();
     let mut sorted = loudness.clone();
@@ -340,5 +346,13 @@ mod endpoint_tests {
     fn nothing_said_ends_after_six_seconds_and_background_noise_is_not_speech() {
         assert_eq!(run(&vec![0.02; 80]), Some(59));
         assert_eq!(run(&vec![0.01; 30]), None);
+    }
+
+    #[test]
+    fn a_long_recording_is_split_at_its_pause() {
+        let mut window = vec![5_000i16; 16_000 * 20];
+        window[16_000 * 17..16_000 * 18].fill(0);
+        let cut = quiet_cut(&window);
+        assert!(window[cut] == 0, "{cut}");
     }
 }

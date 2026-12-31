@@ -61,3 +61,6 @@
 @media (max-width: 900px) {
   .grid-hint { display: none; }
 }
+.grid-cell-done { box-shadow: inset 0 0 0 2px var(--sh-done); padding: 2px; }
+.grid-cell-done .ck-head { background: color-mix(in srgb, var(--sh-done) 18%, transparent); }
+.grid-done { flex: none; padding: 1px 8px; border-radius: 6px; background: var(--sh-done); color: var(--sh-bg); font-size: 11px; font-weight: 700; white-space: nowrap; }

@@ -48,12 +48,6 @@ export function Composer({ placeholder, canSend, working, commands, help, voice,
   const mine = voice.view?.dictation_target === imageKey;
   const phase = mine ? voice.view!.phase : "idle";
 
-  useLayoutEffect(() => {
-    const el = area.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(MAX_HEIGHT, el.scrollHeight)}px`;
-  }, [text]);
   useEffect(() => { if (autoFocus) area.current?.focus(); }, [autoFocus]);
   const canQueue = working && !!onQueue;
   const canSteer = working && !!onSteer;
@@ -101,6 +95,7 @@ export function Composer({ placeholder, canSend, working, commands, help, voice,
     if (!words || busy || !(canSend || canQueue || canSteer)) return;
     setAsking(false);
     setBusy(true);
+    root.current?.closest(".ck-thread")?.dispatchEvent(new Event("ck-sent"));
     (mode === "steer" && onSteer ? onSteer(words, attachments.payload) : mode === "queue" && onQueue ? onQueue(words, attachments.payload) : onSend(words, attachments.payload))
       .then(() => { dropDraft(imageKey); setText(""); attachments.clear(); })
       .catch((e) => onError(String(e)))
@@ -111,6 +106,26 @@ export function Composer({ placeholder, canSend, working, commands, help, voice,
     else send();
   };
   const talking = phase === "listening" || phase === "working";
+  const partial = talking ? voice.view?.partial ?? "" : "";
+  const shown = partial ? (text.trim() ? `${text.trimEnd()} ${partial}` : partial) : text;
+  const [waited, setWaited] = useState(0);
+  useEffect(() => {
+    setWaited(0);
+    if (phase !== "working") return;
+    const timer = setInterval(() => setWaited((s) => s + 1), 1000);
+    return () => clearInterval(timer);
+  }, [phase]);
+  const slow = waited >= 5;
+  const endEarly = (keep: boolean) => {
+    sendNext.current = false;
+    if (keep) setText(shown);
+    voiceClear().catch((e) => onError(String(e)));
+    area.current?.focus();
+  };
+  const stopSpoken = () => {
+    if (phase === "working") endEarly(true);
+    else voiceHold(true).then(() => voiceHold(false)).catch((e) => onError(String(e)));
+  };
   const sendSpoken = () => {
     sendNext.current = true;
     if (phase === "listening") voiceHold(true).then(() => voiceHold(false)).catch((e) => onError(String(e)));
@@ -120,6 +135,13 @@ export function Composer({ placeholder, canSend, working, commands, help, voice,
     setGo(false);
     submit();
   }, [go]);
+  useLayoutEffect(() => {
+    const el = area.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(MAX_HEIGHT, el.scrollHeight)}px`;
+    if (partial) el.scrollTop = el.scrollHeight;
+  }, [shown]);
   const choosing = asking && canSteer && canQueue && !!text.trim();
   const dismiss = () => { setAsking(false); area.current?.focus(); };
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -132,13 +154,14 @@ export function Composer({ placeholder, canSend, working, commands, help, voice,
     if (e.key === "Escape" && choosing) { e.preventDefault(); setAsking(false); return; }
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
-      if ((e.ctrlKey || e.metaKey) && canQueue) send("queue");
+      if (talking) sendSpoken();
+      else if ((e.ctrlKey || e.metaKey) && canQueue) send("queue");
       else submit();
     }
   };
 
   return (
-    <div ref={root} className={`ck-composer ${drop.over ? "drop-over" : ""}`} {...drop.handlers}>
+    <div ref={root} className={`ck-composer ${drop.over ? "drop-over" : ""}`} {...drop.handlers} onKeyDown={(e) => { if (e.key === "Escape" && talking) { e.preventDefault(); e.stopPropagation(); endEarly(false); } }}>
       {lightbox.node}
       {menu && (
         <ul className="ck-slash sh-glass" role="listbox" id="ck-slash" aria-label="Commands">
@@ -175,8 +198,8 @@ export function Composer({ placeholder, canSend, working, commands, help, voice,
       <textarea
         ref={area}
         rows={1}
-        value={text}
-       
+        value={shown}
+        readOnly={talking}
         onChange={(e) => { setText(e.target.value); setMenuClosed(false); setMenuAt(0); }}
         onKeyDown={onKeyDown}
         placeholder={placeholder}
@@ -187,16 +210,12 @@ export function Composer({ placeholder, canSend, working, commands, help, voice,
         role={names.length ? "combobox" : undefined}
         disabled={busy && !asked}
       />
-      {(phase === "listening" || phase === "working") && (
-        <div className="ck-live" role="status" aria-live="polite">
-          {phase === "working" ? <SpinIcon size={12} /> : <span className="ck-live-dot" aria-hidden="true" />}
-          <span ref={(el) => { if (el) el.scrollTop = el.scrollHeight; }} className={`live-words ${voice.view?.partial ? "" : "sh-t3"}`}>{voice.view?.partial ? `“${voice.view.partial}”` : phase === "working" ? "Turning your words into text…" : "Listening, speak now"}</span>
-        </div>
-      )}
       <div className="ck-tools">
         <MicButton voice={mine ? voice : { ...voice, view: null }} onError={onError} />
         {phase === "listening" ? (
-          <span className="ck-listen"><Level level={voice.view?.level ?? 0} bars={8} /><span className="sh-accent-t sh-s">Listening</span>{voice.settings?.mode === "toggle" && <span className="sh-s sh-t3">press {hotkeyLabel(voice.settings.hotkey)} to stop</span>}</span>
+          <span className="ck-listen" role="status"><Level level={voice.view?.level ?? 0} bars={8} /><span className="sh-accent-t sh-s">Listening</span><span className="sh-s sh-t3">{voice.settings?.mode === "toggle" ? `${hotkeyLabel(voice.settings.hotkey)} stops · ` : ""}Esc discards</span></span>
+        ) : phase === "working" ? (
+          <span className="ck-listen" role="status"><SpinIcon size={12} /><span className={`sh-s ${slow ? "ck-slow" : "sh-t3"}`}>{slow ? "Taking longer than usual" : "Checking the last words…"}</span></span>
         ) : (
           <span className="sh-s sh-t3 ck-hint">{names.length ? "Type / for commands · " : ""}Shift+Enter for a new line</span>
         )}
@@ -204,8 +223,9 @@ export function Composer({ placeholder, canSend, working, commands, help, voice,
         {onReadAloud && <button type="button" className="sh-icon-btn" onClick={onReadAloud} aria-label="Read the last reply aloud" title="Read the last reply aloud"><VolumeIcon size={15} /></button>}
         <button type="button" className="sh-icon-btn" disabled={busy || attachments.items.length >= MAX_ATTACHMENTS} onClick={() => file.current?.click()} aria-label="Attach pictures" title="Attach pictures"><ClipIcon size={15} /></button>
         <input ref={file} type="file" accept={IMAGE_TYPES} multiple hidden onChange={(e) => { void attachments.add([...(e.target.files ?? [])]); e.target.value = ""; }} />
-        {working && (onInterrupt ?? onStop) && <button type="button" className="sh-btn" onClick={onInterrupt ?? onStop} title={onInterrupt ? "Stops what it is doing now. The chat stays open." : "Ends the chat's process. You can continue the conversation later from the list."}><StopIcon size={12} />Stop</button>}
-        {(!working || !onStop || canQueue || canSteer) && <button type="button" className="sh-btn sh-pri" disabled={busy || !(canSend || canQueue || canSteer) || (!text.trim() && !talking)} onClick={talking ? sendSpoken : submit}><SendIcon size={13} />{busy && !asked ? "Sending…" : canSteer ? "Send" : canQueue ? "Queue" : sendLabel}</button>}
+        {talking && <button type="button" className="sh-btn" onClick={stopSpoken} title={phase === "working" ? "Stop waiting and keep the words shown" : "Stop listening and keep the words"}><StopIcon size={13} />{phase === "working" ? "Stop waiting" : "Stop"}</button>}
+        {!talking && working && (onInterrupt ?? onStop) && <button type="button" className="sh-btn" onClick={onInterrupt ?? onStop} title={onInterrupt ? "Stops what it is doing now. The chat stays open." : "Ends the chat's process. You can continue the conversation later from the list."}><StopIcon size={12} />Stop</button>}
+        {(talking || !working || !onStop || canQueue || canSteer) && <button type="button" className="sh-btn sh-pri" disabled={busy || !(canSend || canQueue || canSteer) || (!text.trim() && !talking)} onClick={talking ? sendSpoken : submit}><SendIcon size={13} />{busy && !asked ? "Sending…" : canSteer ? "Send" : canQueue ? "Queue" : sendLabel}</button>}
       </div>
     </div>
   );

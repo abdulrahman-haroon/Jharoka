@@ -1,3 +1,4 @@
+import { contextLevel } from "../../features/contextLevel";
 import { useEffect, useMemo, useState } from "react";
 import { claudePlugins, sessionDiff, taskChanges, type Plugin, type AgentTask, type Changes, type SessionRow } from "../../api";
 import { modelName } from "../../features/models";
@@ -290,9 +291,9 @@ function TurnTable({ task }: { task: AgentTask }) {
       {task.advice.length > 0 && <ul className="ck-workflow-results sh-s" role="status">{task.advice.map((a) => <li key={a}>{a}</li>)}</ul>}
       <span className="sh-cap">Tokens per turn</span>
       <table className="ck-workflow-turns sh-s">
-        <thead><tr><th>Turn</th><th>New</th><th>Reused</th><th>Out</th><th>Cost</th></tr></thead>
+        <thead><tr><th>Turn</th><th>Chat size after</th><th>New</th><th>Reused</th><th>Out</th><th>Cost</th></tr></thead>
         <tbody>
-          {task.turns.map((t, i) => <tr key={i}><td>{i + 1}</td><td>{show(t.input)}</td><td>{show(t.cached)}</td><td>{show(t.output)}</td><td>{t.cost_usd == null ? "n/a" : money(t.cost_usd)}</td></tr>)}
+          {task.turns.map((t, i) => <tr key={i}><td>{i + 1}</td><td className={`ck-turn-${contextLevel(t.context)}`}>{t.context ? tokens(t.context) : "n/a"}{contextLevel(t.context) === "long" ? " · long" : contextLevel(t.context) === "handoff" ? " · hand off" : ""}</td><td>{show(t.input)}</td><td>{show(t.cached)}</td><td>{show(t.output)}</td><td>{t.cost_usd == null ? "n/a" : money(t.cost_usd)}</td></tr>)}
         </tbody>
       </table>
     </>

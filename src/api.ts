@@ -120,6 +120,7 @@ export type SessionRow = {
   requests: number;
   cost: number;
   tokens: number;
+  context_tokens: number;
   ai_credits: CreditUsage | null;
   model: string;
   entrypoint: string;
@@ -328,7 +329,7 @@ export const packsStarter = (id: string) => invoke<PackPreview>("packs_starter",
 export const packsDraft = (description: string) => invoke<PackPreview>("packs_draft", { description });
 export const packsInstall = (hash: string) => invoke<void>("packs_install", { hash });
 export const packsChange = (id: string, action: "enable" | "disable" | "remove" | "rollback") => invoke<void>("packs_change", { id, action });
-export type TurnUsage = { input: number | null; cached: number | null; output: number | null; cost_usd: number | null; tools: number; checks_failed: boolean };
+export type TurnUsage = { input: number | null; cached: number | null; output: number | null; cost_usd: number | null; tools: number; checks_failed: boolean; context: number };
 export type WorkflowView = { size: "small" | "medium" | "large"; tokens: number; results: string[]; failed: boolean; skills: string[]; tools: string[] };
 export const packsView = (project: string) => invoke<PacksView>("packs_view", { project });
 export const packsChecks = (project: string, ids: string[]) => invoke<void>("packs_checks", { project, ids });

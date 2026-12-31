@@ -12,6 +12,7 @@ pub struct Turn {
     pub cost_usd: Option<f64>,
     pub tools: usize,
     pub checks_failed: bool,
+    pub context: u64,
 }
 
 pub fn record(turns: &mut Vec<Turn>, result: &Value, spent_before: Option<f64>, resumed: bool, tools: usize) {
@@ -28,6 +29,7 @@ pub fn record(turns: &mut Vec<Turn>, result: &Value, spent_before: Option<f64>, 
         cost_usd,
         tools,
         checks_failed: false,
+        context: 0,
     });
     let over = turns.len().saturating_sub(MAX_TURNS);
     turns.drain(..over);

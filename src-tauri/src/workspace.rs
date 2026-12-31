@@ -680,6 +680,9 @@ impl Task {
         }
         let tools = std::mem::take(&mut self.tools_seen);
         packs::usage::record(&mut self.turns, v, self.cost_usd, self.resumed.is_some(), tools);
+        if let Some(turn) = self.turns.last_mut() {
+            turn.context = self.context_tokens;
+        }
         self.advice = packs::usage::advice(&self.turns, self.context_pct);
         self.cost_usd = v["total_cost_usd"].as_f64().filter(|_| !self.local).or(self.cost_usd);
         self.pending.clear();

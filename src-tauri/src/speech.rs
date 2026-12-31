@@ -202,6 +202,10 @@ impl Speech {
         self.gpu_dir().join(ENGINE_EXE).is_file()
     }
 
+    pub fn live_uses(&self, model_id: &str) -> bool {
+        self.has_gpu() && self.has_model(model_id) && self.card_has_room()
+    }
+
     pub fn card_has_room(&self) -> bool {
         static SEEN: Mutex<Option<(std::time::Instant, bool)>> = Mutex::new(None);
         let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());

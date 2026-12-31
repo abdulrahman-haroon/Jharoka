@@ -18,13 +18,14 @@ type Props = {
   onChange: (grid: Grid) => void;
   onAdd: (chat: ChatTab) => void;
   onLeave: (pane: Pane) => void;
+  onReplace: (pane: Pane, chat: ChatTab) => void;
   onFocus: (project: string) => void;
   reveal: { id: string; seq: number } | null;
 };
 
 const chatTarget = (pane: Pane, live: boolean): CockpitTarget => ({ project: pane.project, task: live ? pane.task : null, session: pane.session, fresh: !pane.session && !(live && pane.task), seq: 0 });
 
-function Cell({ pane, shared, maxed, hidden, onUpdate, onLeave, onMax, onMove, onFocus }: { pane: Pane; shared: Shared; maxed: boolean; hidden: boolean; onUpdate: (chat: ChatTab) => void; onLeave: () => void; onMax: () => void; onMove: (over: string) => void; onFocus: (project: string) => void }) {
+function Cell({ pane, shared, maxed, hidden, onUpdate, onLeave, onSwitch, onMax, onMove, onFocus }: { pane: Pane; shared: Shared; maxed: boolean; hidden: boolean; onUpdate: (chat: ChatTab) => void; onLeave: () => void; onSwitch: () => void; onMax: () => void; onMove: (over: string) => void; onFocus: (project: string) => void }) {
   const [target, setTarget] = useState(() => chatTarget(pane, shared.tasks.some((t) => t.id === pane.task)));
   const update = useRef(onUpdate);
   update.current = onUpdate;
@@ -43,18 +44,24 @@ function Cell({ pane, shared, maxed, hidden, onUpdate, onLeave, onMax, onMove, o
   const task = shared.tasks.find((t) => t.id === pane.task);
   const session = shared.data?.sessions.find((s) => s.id === pane.session);
   const need = task?.status === "waiting" || session?.state === "needs_you";
+  const unseen = [pane.session, task?.session_id, task?.resumed].filter((id): id is string => !!id && !!shared.data?.unchecked.includes(id));
+  const done = !need && unseen.length > 0;
+  const seen = () => unseen.forEach((id) => markSessionChecked(id).then(shared.onRefresh).catch(() => {}));
   return (
-    <div className={`grid-cell ${need ? "grid-cell-need" : ""}`} data-pane={pane.id} hidden={hidden} onPointerDown={drag} onDoubleClick={(e) => { if (header(e)) onMax(); }} onFocusCapture={() => onFocus(target.project)}>
+    <div className={`grid-cell ${need ? "grid-cell-need" : done ? "grid-cell-done" : ""}`} data-pane={pane.id} hidden={hidden} onPointerDown={(e) => { seen(); drag(e); }} onKeyDown={seen} onDoubleClick={(e) => { if (header(e)) onMax(); }} onFocusCapture={() => onFocus(target.project)}>
       <CockpitView
         {...shared}
         target={target}
         onChat={open}
         onSelected={selected}
         draftKey={pane.id}
-        lead={<><ProjectMark project={target.project} /><span className="grid-project" title={target.project}>{target.project}</span></>}
+        lead={<>{done && <span className="grid-done">✓ Finished</span>}<ProjectMark project={target.project} /><span className="grid-project" title={target.project}>{target.project}</span></>}
         side={<>
           <button type="button" className="sh-icon-btn" title={maxed ? "Back to the grid (Esc)" : "Maximise"} aria-label={maxed ? "Back to the grid" : "Maximise"} aria-pressed={maxed} onClick={onMax}>
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d={maxed ? "M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5" : "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"} /></svg>
+          </button>
+          <button type="button" className="sh-icon-btn" title="Put another chat here (this one keeps running)" aria-label="Switch chat" onClick={onSwitch}>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M4 8h14l-4-4M20 16H6l4 4" /></svg>
           </button>
           <button type="button" className="sh-icon-btn" title="Remove from group (the chat keeps running)" aria-label="Remove from group" onClick={onLeave}><CloseIcon size={12} /></button>
         </>}
@@ -65,7 +72,7 @@ function Cell({ pane, shared, maxed, hidden, onUpdate, onLeave, onMax, onMove, o
 
 const plain = (title: string) => title.replace(/^[#>\s-]+/, "").replace(/\*\*|`/g, "").replace(/\s+/g, " ").trim() || "Untitled";
 
-function AddChat({ grid, shared, onPick, onClose }: { grid: Grid; shared: Shared; onPick: (chat: ChatTab) => void; onClose: () => void }) {
+function AddChat({ grid, title, shared, onPick, onClose }: { grid: Grid; title: string; shared: Shared; onPick: (chat: ChatTab) => void; onClose: () => void }) {
   const [query, setQuery] = useState("");
   const [past, setPast] = useState<SessionRow[]>([]);
   useEffect(() => { sessionHistory().then(setPast).catch(() => {}); }, []);
@@ -81,9 +88,9 @@ function AddChat({ grid, shared, onPick, onClose }: { grid: Grid; shared: Shared
   const projects = shared.projects.filter((p) => match(p.name)).slice(0, needle ? 8 : 4);
   return (
     <div className="code-quick-back add-chat-back" onMouseDown={(e) => e.target === e.currentTarget && onClose()} onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); onClose(); } }}>
-      <div className="add-chat" role="dialog" aria-label="Add a chat">
+      <div className="add-chat" role="dialog" aria-label={title}>
         <header>
-          <h2>Add a chat to {grid.name}</h2>
+          <h2>{title}</h2>
           <button type="button" className="sh-icon-btn" aria-label="Close" title="Close (Esc)" onClick={onClose}><CloseIcon size={12} /></button>
         </header>
         <input className="sh-input" autoFocus value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search chats or projects" aria-label="Search chats or projects" />
@@ -117,11 +124,11 @@ function AddChat({ grid, shared, onPick, onClose }: { grid: Grid; shared: Shared
   );
 }
 
-export function GridView({ grid, shared, onChange, onAdd, onLeave, onFocus, reveal }: Props) {
+export function GridView({ grid, shared, onChange, onAdd, onLeave, onReplace, onFocus, reveal }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const [area, setArea] = useState<[number, number]>([0, 0]);
   const [maxed, setMaxed] = useState("");
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState("");
   const [sizing, setSizing] = useState(false);
   const [hover, setHover] = useState<[number, number]>([0, 0]);
   useEffect(() => {
@@ -153,10 +160,6 @@ export function GridView({ grid, shared, onChange, onAdd, onLeave, onFocus, reve
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, [one]);
-  const shown = new Set(grid.panes.map((p) => p.session));
-  const unchecked = shared.data?.unchecked.filter((id) => shown.has(id)).join(",") ?? "";
-  useEffect(() => { if (unchecked && document.hasFocus()) unchecked.split(",").forEach((id) => markSessionChecked(id).catch(() => {})); }, [unchecked]);
-
   const max = fits(...area);
   const { cols, rows, cells } = layout(grid.panes.length, grid.size, max);
   const rowHeight = Math.max(MIN_PANE_H, Math.floor((area[1] - (rows - 1)) / rows));
@@ -193,24 +196,25 @@ export function GridView({ grid, shared, onChange, onAdd, onLeave, onFocus, reve
             </div>
           )}
         </div>
-        <button type="button" className="sh-btn" onClick={() => setAdding(true)}><PlusIcon size={13} />Add chat</button>
+        <button type="button" className="sh-btn" onClick={() => setAdding("add")}><PlusIcon size={13} />Add chat</button>
       </div>
       <div ref={box} className="grid-cells" style={{ gridTemplateColumns: `repeat(${one ? 1 : cols}, minmax(0, 1fr))`, gridAutoRows: one ? "100%" : `${rowHeight}px` }}>
-        {grid.panes.map((p) => (
+        {area[0] > 0 && grid.panes.map((p) => (
           <Cell key={p.id} pane={p} shared={shared} maxed={one === p.id} hidden={!!one && one !== p.id} onFocus={onFocus}
             onMax={() => setMaxed(one === p.id ? "" : p.id)}
             onMove={(over) => move(p.id, over)}
             onLeave={() => onLeave(p)}
+            onSwitch={() => setAdding(p.id)}
             onUpdate={(chat) => {
               const next = { ...p, ...chat, title: chat.title === "Conversation" ? p.title : chat.title, agent: chat.agent ?? p.agent };
               if (JSON.stringify(next) !== JSON.stringify(p)) onChange({ ...grid, panes: grid.panes.map((x) => (x.id === p.id ? next : x)) });
             }} />
         ))}
         {!one && Array.from({ length: Math.max(0, cells - grid.panes.length) }, (_, i) => (
-          <button key={`empty${i}`} type="button" className="grid-empty" onClick={() => setAdding(true)}><PlusIcon size={18} />Add a chat</button>
+          <button key={`empty${i}`} type="button" className="grid-empty" onClick={() => setAdding("add")}><PlusIcon size={18} />Add a chat</button>
         ))}
       </div>
-      {adding && <AddChat grid={grid} shared={shared} onClose={() => setAdding(false)} onPick={(chat) => { setAdding(false); onAdd(chat); }} />}
+      {adding && <AddChat grid={grid} title={adding === "add" ? `Add a chat to ${grid.name}` : "Switch this chat"} shared={shared} onClose={() => setAdding("")} onPick={(chat) => { const old = grid.panes.find((p) => p.id === adding); setAdding(""); if (old) onReplace(old, chat); else onAdd(chat); }} />}
     </div>
   );
 }

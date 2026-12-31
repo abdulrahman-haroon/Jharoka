@@ -1,12 +1,11 @@
 import { tokens } from "../../format";
 import { limitLevel } from "../../features/projects";
-
-export const CONTEXT_WARN_TOKENS = 80_000;
+import { contextLevel } from "../../features/contextLevel";
 
 type Props = { used: number; pct: number; busy: boolean; onCompact: () => void };
 
 export function ContextWarning({ used, pct: share, busy, onCompact }: Props) {
-  if (busy || used < CONTEXT_WARN_TOKENS) return null;
+  if (busy || contextLevel(used, share) === "ok") return null;
   return (
     <div className={`ck-ctxwarn ${limitLevel(share)}`} role="status">
       <div className="ck-ctxwarn-main">

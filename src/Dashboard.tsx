@@ -344,6 +344,8 @@ export default function Dashboard() {
     openCode({ project: tab.project, chat: true });
   };
   const inCode = page === "code" && !openSessionId;
+  const workspaceInCode = useRef(false);
+  if (page === "cockpit" || page === "code") workspaceInCode.current = page === "code";
   const closeChat = (tab: ChatTab) => (draftKeys(tab).some(hasDraft) ? setClosing(tab) : removeChat(tab));
   const removeChat = (tab: ChatTab) => {
     draftKeys(tab).forEach(dropDraft);
@@ -373,6 +375,13 @@ export default function Dashboard() {
     const pane: Pane = { ...chat, id: crypto.randomUUID() };
     saveGrids(addPane(list, id, pane));
     setChats((all) => all.filter((t) => !sameChat(t, chat)));
+  };
+  const replaceInGrid = (old: Pane, chat: ChatTab) => {
+    const pane: Pane = { ...chat, id: crypto.randomUUID() };
+    saveGrids(grids.map((g) => ({ ...g, panes: g.id === grid?.id ? g.panes.map((p) => (p.id === old.id ? pane : p)) : g.panes.filter((p) => !sameChat(p, pane)) })));
+    const { id: _, ...gone } = old;
+    setChats((all) => all.filter((t) => !sameChat(t, chat)));
+    keepChats([gone]);
   };
   const makeGrid = (chat?: ChatTab) => {
     const id = crypto.randomUUID();
@@ -464,7 +473,7 @@ export default function Dashboard() {
     if (id.startsWith("page:")) return navigate(lastIn(id.slice(5)));
     if (id.startsWith("grid:")) return openGrid(id.slice(5));
     const chat = chats.find((t) => tabKey(t) === id);
-    if (chat) (inCode ? chatInCode : openChat)(chat);
+    if (chat) (workspaceInCode.current ? chatInCode : openChat)(chat);
   };
   const closeTab = (id: string) => {
     if (pinnedTabs.includes(id)) setPins(JSON.stringify(pinnedTabs.filter((p) => p !== id)));
@@ -705,6 +714,7 @@ export default function Dashboard() {
           onChange={(next) => saveGrids(grids.map((g) => (g.id === next.id ? next : g)))}
           onAdd={(chat) => intoGrid(grid.id, chat)}
           onLeave={leaveGrid}
+          onReplace={replaceInGrid}
           onFocus={setGridProject}
           reveal={shownPane}
         />

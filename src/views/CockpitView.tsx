@@ -382,6 +382,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
   const chatAgent = task ? task.agent : row && resumable && !runningElsewhere ? row.provider : null;
   const chatModel = (task ? task.model : row?.model) ?? "";
   const chatSession = task ? task.session_id : row?.id;
+  const heldTokens = task?.context_tokens || history.find((s) => s.id === chatSession)?.context_tokens || null;
   const copilotWas = task ? copilotRowModel ?? "" : chatModel === "copilot" ? "" : chatModel;
   const lockedEffort = liveTask && chatAgent === "claude";
   const modelControl = chatAgent === "codex" || chatAgent === "copilot"
@@ -565,7 +566,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
               onSend={startNew} />
           )}
           {task && task.agent !== "claude" && task.context_pct != null && <ContextWarning used={task.context_tokens} pct={task.context_pct} busy={!(task.status === "idle" || ((task.status === "error" || task.status === "stopped") && !!task.session_id))} onCompact={() => (task.status === "idle" ? run(taskSend(task.id, "/compact", []).then(onChange)) : run(startTask(task.project, "/compact", task.session_id, [])))} />}
-          {chatAgent && <SessionStrip model={modelControl} note={modelNote} context={task?.context_pct ?? null} contextTokens={task?.context_tokens ?? null} cacheUntil={task?.cache_until} permission={permission}
+          {(chatAgent || !!heldTokens) && <SessionStrip busy={task?.status === "working"} model={chatAgent ? modelControl : null} note={modelNote} context={task?.context_pct ?? null} contextTokens={heldTokens} cacheUntil={task?.cache_until} permission={chatAgent ? permission : null}
             onHandoff={chatSession ? () => setBriefFor(briefFor === chatSession ? "" : chatSession) : undefined} onPlugins={chatAgent === "claude" ? () => setPluginsOpen(true) : undefined} />}
           {!!chatSession && briefFor === chatSession && createPortal(
             <div className="ob-scrim" role="dialog" aria-modal="true" aria-label="Handoff" onMouseDown={(e) => e.target === e.currentTarget && setBriefFor("")} onKeyDown={(e) => e.key === "Escape" && setBriefFor("")}>

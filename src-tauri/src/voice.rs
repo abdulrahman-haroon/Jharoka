@@ -113,6 +113,8 @@ struct Inner {
     context: Context,
     /// A screenshot waits to be sent, so the task is never started without a confirm.
     screen: bool,
+    cancelled: u64,
+    heard: (String, usize),
 }
 
 #[derive(Clone, Default)]
@@ -310,7 +312,7 @@ fn settled(seq: u64, outcome: Result<String, String>, projects: &[String], took_
 
 impl Default for Voice {
     fn default() -> Self {
-        Voice(Arc::new(Mutex::new(Inner { chosen: None, follow_ups: 0, saved: None, recorder: None, since: None, pending: None, view: blank(0), context: Context { hold: HOLD, ..Context::default() }, screen: false })))
+        Voice(Arc::new(Mutex::new(Inner { chosen: None, follow_ups: 0, saved: None, recorder: None, since: None, pending: None, view: blank(0), context: Context { hold: HOLD, ..Context::default() }, screen: false, cancelled: 0, heard: Default::default() })))
     }
 }
 
@@ -350,6 +352,7 @@ impl Voice {
         std::thread::spawn(move || {
             // Words already settled in chunks, where the next chunk starts, and the words of the open chunk.
             let (mut settled, mut from, mut open) = (String::new(), 0usize, String::new());
+            let join = |a: &str, b: &str| format!("{a} {b}").trim().to_string();
             loop {
                 std::thread::sleep(PREVIEW_EVERY);
                 let samples = {
@@ -360,6 +363,21 @@ impl Voice {
                     }
                 };
                 let window = &samples[from.min(samples.len())..];
+                if window.len() > PREVIEW_CHUNK_SAMPLES {
+                    let cut = audio::quiet_cut(&window[..PREVIEW_CHUNK_SAMPLES]);
+                    let chunk = &window[..cut];
+                    let Some(text) = (if audio::has_speech(chunk) { live(chunk) } else { Some(String::new()) }) else { continue };
+                    let mut inner = shared.lock();
+                    if inner.view.seq != seq || inner.view.phase != Phase::Listening {
+                        return;
+                    }
+                    settled = join(&settled, &text);
+                    open.clear();
+                    from += cut;
+                    inner.heard = (settled.clone(), from);
+                    inner.view.partial = settled.clone();
+                    continue;
+                }
                 if window.len() < PREVIEW_MIN_SAMPLES || !audio::sounds_like_voice(window, PREVIEW_TAIL_SAMPLES) {
                     continue;
                 }
@@ -370,12 +388,7 @@ impl Voice {
                 }
                 let Some(text) = text.filter(|t| !t.is_empty() && (open.chars().count() < 20 || t.chars().count() * 2 >= open.chars().count())) else { continue };
                 open = text;
-                if window.len() > PREVIEW_CHUNK_SAMPLES {
-                    settled = format!("{settled} {open}").trim().to_string();
-                    open.clear();
-                    from = samples.len();
-                }
-                inner.view.partial = format!("{settled} {open}").trim().to_string();
+                inner.view.partial = join(&settled, &open);
             }
         });
     }
@@ -401,6 +414,7 @@ impl Voice {
             Ok(recorder) => {
                 inner.recorder = Some(recorder);
                 inner.since = Some(Instant::now());
+                inner.heard = Default::default();
                 inner.context.focused = focused;
                 let quiet = inner.context.local && focused;
                 let question = inner.saved.as_ref().filter(|v| v.phase == Phase::Done && v.outcome.trim_end().ends_with('?')).map(|v| v.outcome.clone()).unwrap_or_default();
@@ -423,26 +437,32 @@ impl Voice {
     }
 
     pub fn end(&self, speech: Speech, model: String, projects: Vec<String>, callbacks: Callbacks) {
-        let (recorder, seq, pending, context) = {
+        let (recorder, seq, pending, context, heard) = {
             let mut inner = self.lock();
             let Some(recorder) = inner.recorder.take() else { return };
             inner.since = None;
             inner.view.phase = Phase::Working;
             let mut context = inner.context.clone();
             context.dictation_target = inner.view.dictation_target.clone();
-            (recorder, inner.view.seq, inner.pending.clone(), context)
+            (recorder, inner.view.seq, inner.pending.clone(), context, std::mem::take(&mut inner.heard))
         };
         let shared = self.clone();
         let started = Instant::now();
         std::thread::spawn(move || {
             let outcome = recorder.finish().and_then(|samples| {
-                if audio::has_speech(&samples) { speech.transcribe(&model, &samples, &projects) } else { Ok(String::new()) }
+                let (settled, from) = if speech.live_uses(&model) { heard } else { Default::default() };
+                let rest = &samples[from.min(samples.len())..];
+                let text = if audio::has_speech(rest) { speech.transcribe(&model, rest, &projects)? } else { String::new() };
+                Ok(format!("{settled} {text}").trim().to_string())
             });
             shared.complete(seq, outcome, &projects, started, &callbacks, pending.as_ref(), &context);
         });
     }
 
     fn complete(&self, seq: u64, outcome: Result<String, String>, projects: &[String], started: Instant, callbacks: &Callbacks, pending: Option<&Intent>, context: &Context) {
+        if self.lock().cancelled == seq {
+            return;
+        }
         if let Some(target) = &context.dictation_target {
             let took = started.elapsed().as_millis() as u64;
             let view = match outcome {
@@ -786,6 +806,7 @@ impl Voice {
         inner.recorder = None;
         inner.since = None;
         inner.pending = None;
+        inner.cancelled = inner.view.seq;
         inner.view = blank(inner.view.seq);
     }
 }
@@ -1247,6 +1268,17 @@ mod tests {
         let view = voice.view();
         assert_eq!((view.phase, view.seq, view.transcript.as_str()), (Phase::Idle, 7, ""));
         assert!(voice.listening_for().is_none() && voice.pending().is_none());
+    }
+
+    #[test]
+    fn words_that_arrive_after_a_cancel_are_dropped() {
+        let voice = Voice::default();
+        voice.set_dictation(Some("row:example".into()));
+        let context = voice.lock().context.clone();
+        voice.lock().view = View { phase: Phase::Working, ..blank(3) };
+        voice.cancel();
+        voice.complete(3, Ok("good morning".into()), &names(), Instant::now(), &quiet_callbacks(), None, &context);
+        assert_eq!(voice.view().phase, Phase::Idle);
     }
 
     #[test]
