@@ -109,7 +109,9 @@ button.code-row:hover { background: var(--sh-hover, var(--sh-raise)); color: var
 .code-status-bar span, .code-status-bar button { display: inline-flex; align-items: center; gap: 4px; }
 
 .code-openin { position: relative; display: flex; align-items: center; gap: 2px; }
-.code-openin .ck-editor-own, .code-openin > button .ck-editor-mark { width: 16px; height: 16px; }
+.code-openin .ck-editor-own, .code-openin .ck-editor-own > svg, .code-openin > button .ck-editor-mark { width: 16px; height: 16px; }
+.code-openin-note { position: absolute; z-index: 20; right: 0; bottom: calc(100% + 6px); display: flex; align-items: flex-start; gap: 8px; width: max-content; max-width: 320px; padding: 6px 10px; border: 1px solid var(--sh-hair2); border-radius: 8px; background: var(--sh-pane); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.3); color: var(--sh-t1); font-size: 12.5px; line-height: 18px; white-space: normal; }
+.code-openin-bad { border-color: var(--sh-danger); }
 .code-openin-menu { position: absolute; z-index: 20; right: 0; bottom: calc(100% + 6px); display: flex; flex-direction: column; min-width: 190px; padding: 4px; border: 1px solid var(--sh-hair2); border-radius: 8px; background: var(--sh-pane); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.3); }
 .code-status-bar .code-openin-menu button { justify-content: flex-start; gap: 8px; padding: 5px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--sh-t1); font: 13px/20px var(--sh-font); cursor: pointer; }
 .code-status-bar .code-openin-menu button:hover, .code-status-bar .code-openin-menu button:focus-visible { background: var(--sh-raise); }

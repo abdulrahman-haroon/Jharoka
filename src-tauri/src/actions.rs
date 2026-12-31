@@ -282,7 +282,8 @@ pub fn open_in_vscode(id: &str, cwd: &str, open_chat: bool) -> Result<(), String
         allow_foreground();
         // code.cmd is a batch file: without this a console window flashes up. Waiting for it means
         // VS Code has taken the request (the CLI hands it to the running instance, then exits).
-        flags(&mut cmd, CREATE_NO_WINDOW).status().map(|_| ()).map_err(|e| e.to_string())
+        let status = flags(&mut cmd, CREATE_NO_WINDOW).status().map_err(|e| e.to_string())?;
+        if status.success() { Ok(()) } else { Err(format!("VS Code could not open the project ({status}).")) }
     };
     run(&[dir.as_os_str()])?;
     if open_chat {
@@ -332,7 +333,7 @@ pub fn solution_files(dir: &Path) -> Vec<PathBuf> {
             let p = e.path();
             if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("sln") || x.eq_ignore_ascii_case("slnx")) {
                 out.push(p);
-            } else if depth > 0 && e.file_type().is_ok_and(|t| t.is_dir()) && !matches!(e.file_name().to_str(), Some("node_modules" | ".git" | "bin" | "obj" | "target")) {
+            } else if depth > 0 && e.file_type().is_ok_and(|t| t.is_dir()) && !e.file_name().to_str().is_some_and(|n| n.starts_with('.') || matches!(n, "node_modules" | "bin" | "obj" | "target")) {
                 walk(&p, depth - 1, out);
             }
         }
@@ -344,7 +345,7 @@ pub fn solution_files(dir: &Path) -> Vec<PathBuf> {
 }
 
 /// Brings Visual Studio forward when it already has the project; otherwise opens the project's
-/// single solution (or its folder when there is none). Several solutions are never guessed.
+/// single solution, else its folder. Several solutions are never guessed.
 pub fn open_in_visual_studio(cwd: &str) -> Result<String, String> {
     let dir = existing_dir(cwd)?;
     if focus_visual_studio(cwd).is_ok() {
@@ -352,19 +353,16 @@ pub fn open_in_visual_studio(cwd: &str) -> Result<String, String> {
     }
     let devenv = find_devenv().ok_or("Couldn't find Visual Studio on this computer.")?;
     let solutions = solution_files(dir);
-    let target: &Path = match solutions.as_slice() {
-        [] => dir,
-        [only] => only,
-        many => {
-            let names: Vec<String> = many.iter().filter_map(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned())).collect();
-            return Err(format!("This project has several solutions ({}). Open the one you want from Visual Studio.", names.join(", ")));
-        }
+    let (target, message): (&Path, &str) = match solutions.as_slice() {
+        [] => (dir, "Opening Visual Studio."),
+        [only] => (only, "Opening Visual Studio."),
+        _ => (dir, "Opening the folder in Visual Studio. It has several solutions, so pick one there."),
     };
     let mut cmd = command(&devenv);
     cmd.arg(target);
     allow_foreground();
     flags(&mut cmd, 0).spawn().map_err(|e| format!("Couldn't start Visual Studio: {e}"))?;
-    Ok("Opening Visual Studio.".into())
+    Ok(message.into())
 }
 
 /// Start Menu shortcuts: the programs installed on this computer, by the name Windows lists them under.
@@ -521,17 +519,17 @@ fn select_installed_editor(editors: Vec<Editor>, id: &str) -> Result<Editor, Str
     editors.into_iter().find(|e| e.option.id == id).ok_or_else(|| "That editor is no longer available. Open the menu again to refresh the list.".into())
 }
 
-pub fn open_project_editor(cwd: &str, id: &str) -> Result<(), String> {
+pub fn open_project_editor(cwd: &str, id: &str) -> Result<String, String> {
     let editor = select_installed_editor(installed_editors()?, id)?;
     match (editor.option.id.as_str(), editor.executable) {
-        ("vscode", _) => open_folder_in_vscode(cwd),
-        ("visual_studio", _) => open_in_visual_studio(cwd).map(|_| ()),
+        ("vscode", _) => open_folder_in_vscode(cwd).map(|_| "Opening VS Code.".into()),
+        ("visual_studio", _) => open_in_visual_studio(cwd),
         (_, Some(executable)) => {
             let dir = existing_dir(cwd)?;
             let mut cmd = command(&executable);
             cmd.arg(dir.as_os_str());
             allow_foreground();
-            flags(&mut cmd, 0).spawn().map(|_| ()).map_err(|e| format!("Couldn't open {}: {e}", editor.option.name))
+            flags(&mut cmd, 0).spawn().map(|_| format!("Opening {}.", editor.option.name)).map_err(|e| format!("Couldn't open {}: {e}", editor.option.name))
         }
         _ => Err("That editor is not supported.".into()),
     }
@@ -2315,6 +2313,18 @@ mod tests {
         assert!(!explorer_safe("C:\\work\\a,b"));
         assert!(!explorer_safe("C:\\work\\a\"b"));
         assert!(!explorer_safe("relative\\path"));
+    }
+
+    #[test]
+    fn visual_studio_private_copies_are_not_solutions() {
+        let root = std::env::temp_dir().join(format!("agentpulse-slnx-{}", std::process::id()));
+        for sub in ["Web", "Web/.vs"] {
+            std::fs::create_dir_all(root.join(sub)).unwrap();
+            std::fs::write(root.join(sub).join("Shop.slnx"), "").unwrap();
+        }
+        let found = solution_files(&root);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(found, vec![root.join("Web").join("Shop.slnx")]);
     }
 
     #[test]

@@ -241,7 +241,7 @@ export const focusSession = (id: string) => invoke("focus_session", { id });
 export const showSession = (id: string) => invoke("show_session", { id });
 export type ProjectEditor = { id: string; name: string };
 export const availableProjectEditors = () => invoke<ProjectEditor[]>("available_project_editors");
-export const openProjectEditor = (project: string, editor: string) => invoke<void>("open_project_editor", { project, editor });
+export const openProjectEditor = (project: string, editor: string) => invoke<string>("open_project_editor", { project, editor });
 export const sendReply = (id: string, message: string, mode: PermissionMode) => invoke("send_reply", { id, message, mode });
 export const cancelReply = (id: string) => invoke("cancel_reply", { id });
 export const dismissReply = (id: string) => invoke("dismiss_reply", { id });

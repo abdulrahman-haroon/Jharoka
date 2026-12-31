@@ -115,17 +115,34 @@ function QuickOpen({ project, recent, onPick, onClose }: { project: string; rece
   );
 }
 
-function OpenIn({ project, onError }: { project: string; onError: (message: string) => void }) {
+function OpenIn({ project }: { project: string }) {
+  const [said, setSaid] = useState<{ text: string; bad?: boolean } | null>(null);
+  useEffect(() => setSaid(null), [project]);
+  useEffect(() => {
+    if (!said || said.bad) return;
+    const timer = setTimeout(() => setSaid(null), 8000);
+    return () => clearTimeout(timer);
+  }, [said]);
   const [editors, setEditors] = useState<ProjectEditor[]>([]);
   const [menu, setMenu] = useState(false);
   useEffect(() => { availableProjectEditors().then(setEditors).catch(() => {}); }, []);
   const main = editors.find((e) => /^vs ?code$/i.test(e.name)) ?? editors[0];
   if (!main) return null;
-  const open = (id: string) => { setMenu(false); openProjectEditor(project, id).catch((e) => onError(String(e))); };
+  const open = (id: string) => {
+    setMenu(false);
+    setSaid({ text: `Opening ${editors.find((e) => e.id === id)?.name}…` });
+    openProjectEditor(project, id).then((text) => setSaid({ text }), (e) => setSaid({ text: String(e), bad: true }));
+  };
   return (
     <div className="code-openin" onKeyDown={(e) => { if (e.key === "Escape") setMenu(false); }} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setMenu(false); }}>
       <button type="button" className="sh-link" onClick={() => open(main.id)}><EditorMark name={main.name} />Open in {main.name}</button>
       {editors.length > 1 && <button type="button" className="sh-link" aria-label="Open in another editor" title="Open in another editor" aria-expanded={menu} onClick={() => setMenu(!menu)}><ChevronIcon size={12} up /></button>}
+      {said && !menu && (
+        <div className={`code-openin-note ${said.bad ? "code-openin-bad" : ""}`} role={said.bad ? "alert" : "status"}>
+          {said.text}
+          <button type="button" className="sh-link" aria-label="Dismiss" title="Dismiss" onClick={() => setSaid(null)}><CloseIcon size={11} /></button>
+        </div>
+      )}
       {menu && (
         <div className="code-openin-menu" role="menu">
           {editors.map((e) => <button key={e.id} type="button" role="menuitem" onClick={() => open(e.id)}><EditorMark name={e.name} />{e.name}</button>)}
@@ -435,7 +452,7 @@ export function CodeView({ onAdd, infos, fallback, chat, onBack, onProject }: { 
           {shown?.kind === "text" && <span>{language}</span>}
           <span>Read only</span>
           {canReturn && <button type="button" className="sh-link" onClick={onBack}>← Back to the chat</button>}
-          <OpenIn project={project} onError={setNote} />
+          <OpenIn project={project} />
         </footer>
       </section>
       {chatOpen === "1" && <>

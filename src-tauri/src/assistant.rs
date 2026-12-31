@@ -312,7 +312,7 @@ pub async fn available_project_editors(app: AppHandle) -> Result<Vec<actions::Ed
 }
 
 #[tauri::command]
-pub async fn open_project_editor(app: AppHandle, project: String, editor: String) -> Result<(), String> {
+pub async fn open_project_editor(app: AppHandle, project: String, editor: String) -> Result<String, String> {
     blocking(app, move |state| {
         let folder = folder_of(state, &project).ok_or_else(|| format!("I don't know where {project} is."))?;
         actions::open_project_editor(&folder, &editor)
