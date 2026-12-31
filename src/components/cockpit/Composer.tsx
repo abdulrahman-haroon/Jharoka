@@ -192,7 +192,6 @@ export function Composer({ placeholder, canSend, working, commands, help, voice,
           <li className="ck-queue-note sh-s sh-t3">They are sent one by one as soon as the chat is ready.</li>
         </ul>
       )}
-      {references.chips}
       <div className="ck-attach-row"><AttachmentList attachments={attachments} /></div>
       {choosing && (
         <div className="ck-ask" role="alertdialog" aria-label="Claude is still working. Queue this message or steer with it now?" onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); dismiss(); } }}>
@@ -219,7 +218,6 @@ export function Composer({ placeholder, canSend, working, commands, help, voice,
       />
       <div className="ck-tools">
         <MicButton voice={mine ? voice : { ...voice, view: null }} onError={onError} />
-        {references.button}
         {phase === "listening" ? (
           <span className="ck-listen" role="status"><Level level={voice.view?.level ?? 0} bars={8} /><span className="sh-accent-t sh-s">Listening</span><span className="sh-s sh-t3">{voice.settings?.mode === "toggle" ? `${hotkeyLabel(voice.settings.hotkey)} stops · ` : ""}Esc discards</span></span>
         ) : phase === "working" ? (
@@ -228,8 +226,9 @@ export function Composer({ placeholder, canSend, working, commands, help, voice,
           <span className="sh-s sh-t3 ck-hint">{names.length ? "Type / for commands · " : ""}Shift+Enter for a new line</span>
         )}
         <span className="sh-grow" />
+        {references.button}
         {onReadAloud && <button type="button" className="sh-icon-btn" onClick={onReadAloud} aria-label="Read the last reply aloud" title="Read the last reply aloud"><VolumeIcon size={15} /></button>}
-        <button type="button" className="sh-icon-btn" disabled={busy || attachments.items.length >= MAX_ATTACHMENTS} onClick={() => file.current?.click()} aria-label="Attach pictures" title="Attach pictures"><ClipIcon size={15} /></button>
+        <button type="button" className="sh-icon-btn" disabled={busy || attachments.items.length >= MAX_ATTACHMENTS} onClick={() => file.current?.click()} aria-label="Attach files" title="Attach files"><ClipIcon size={15} /></button>
         <input ref={file} type="file" accept={IMAGE_TYPES} multiple hidden onChange={(e) => { void attachments.add([...(e.target.files ?? [])]); e.target.value = ""; }} />
         {talking && <button type="button" className="sh-btn" onClick={stopSpoken} title={phase === "working" ? "Stop waiting and keep the words shown" : "Stop listening and keep the words"}><StopIcon size={13} />{phase === "working" ? "Stop waiting" : "Stop"}</button>}
         {!talking && working && (onInterrupt ?? onStop) && <button type="button" className="sh-btn" onClick={onInterrupt ?? onStop} title={onInterrupt ? "Stops what it is doing now. The chat stays open." : "Ends the chat's process. You can continue the conversation later from the list."}><StopIcon size={12} />Stop</button>}

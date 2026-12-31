@@ -1,44 +1,25 @@
 import { contextLevel } from "../../features/contextLevel";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { claudePlugins, sessionDiff, taskChanges, type Plugin, type AgentTask, type Changes, type SessionRow } from "../../api";
 import { modelName } from "../../features/models";
 import { ModelSelect } from "./ModelSelect";
-import { Diff } from "../Diff";
-import { GitBar } from "../GitBar";
-import { openCode } from "../../features/code";
+import { splitPatch, summarize, type ProjectSummary } from "../../features/changes";
+import { ProjectGroups } from "../ProjectChanges";
 import { CheckIcon, CloseIcon, GaugeIcon, InfoIcon, ListIcon, MessageIcon, PlugIcon, PrIcon } from "../Icons";
 import { duration, money, tokens } from "../../format";
 import { clock } from "../../features/projects";
 
 type Tab = "chats" | "changes" | "session" | "plan" | "plugins" | "cost";
-type FilePatch = { file: string; add: number; del: number; body: string };
-
-export function splitPatch(patch: string): FilePatch[] {
-  const out: { file: string; add: number; del: number; lines: string[] }[] = [];
-  for (const line of patch.split("\n")) {
-    const head = /^diff --git a\/(.+?) b\/(.+)$/.exec(line);
-    if (head) { out.push({ file: head[2], add: 0, del: 0, lines: [] }); continue; }
-    if (out.length === 0) {
-      if (!line.trim()) continue;
-      out.push({ file: "Changes", add: 0, del: 0, lines: [] });
-    }
-    const cur = out[out.length - 1];
-    if (/^(index |--- |\+\+\+ |new file mode|deleted file mode|similarity index|rename (from|to) |old mode|new mode)/.test(line)) continue;
-    cur.lines.push(line);
-    if (line.startsWith("+")) cur.add += 1;
-    else if (line.startsWith("-")) cur.del += 1;
-  }
-  return out.map(({ lines, ...rest }) => ({ ...rest, body: lines.join("\n").replace(/\n+$/, "") }));
-}
-
 export function useChanges(task: AgentTask | null, row: { id: string } | null) {
   const [changes, setChanges] = useState<Changes | null>(null);
   const [error, setError] = useState("");
   const id = task?.id ?? row?.id ?? "";
+  const asked = useRef("");
+  asked.current = id;
   const load = () => {
     if (!id) return;
     setError("");
-    (task ? taskChanges(task.id) : sessionDiff(id)).then(setChanges).catch((e) => setError(String(e)));
+    (task ? taskChanges(task.id) : sessionDiff(id)).then((c) => asked.current === id && setChanges(c)).catch((e) => asked.current === id && setError(String(e)));
   };
   useEffect(() => { setChanges(null); setError(""); }, [id]);
   useEffect(load, [id, task?.status, task?.files.length]);
@@ -46,145 +27,14 @@ export function useChanges(task: AgentTask | null, row: { id: string } | null) {
   return { id, changes, error, files, load };
 }
 
-type TreeNode = { name: string; path: string; folders: TreeNode[]; files: { name: string; index: number }[] };
-
-function buildTree(files: FilePatch[]): TreeNode {
-  const root: TreeNode = { name: "", path: "", folders: [], files: [] };
-  files.forEach((f, index) => {
-    const parts = f.file.split("/");
-    let node = root;
-    parts.slice(0, -1).forEach((part, i) => {
-      const path = parts.slice(0, i + 1).join("/");
-      let next = node.folders.find((x) => x.name === part);
-      if (!next) { next = { name: part, path, folders: [], files: [] }; node.folders.push(next); }
-      node = next;
-    });
-    node.files.push({ name: parts[parts.length - 1], index });
-  });
-  const squash = (n: TreeNode): TreeNode => {
-    n.folders = n.folders.map(squash);
-    while (n.path && n.files.length === 0 && n.folders.length === 1) {
-      const only = n.folders[0];
-      n = { ...only, name: `${n.name}/${only.name}` };
-    }
-    return n;
-  };
-  root.folders = root.folders.map(squash);
-  return root;
-}
-
-function counts(files: FilePatch[], node: TreeNode): { add: number; del: number } {
-  const own = node.files.reduce((t, f) => ({ add: t.add + files[f.index].add, del: t.del + files[f.index].del }), { add: 0, del: 0 });
-  return node.folders.reduce((t, c) => { const x = counts(files, c); return { add: t.add + x.add, del: t.del + x.del }; }, own);
-}
-
-function Tree({ files, node, depth, closed, toggle, current, onPick }: { files: FilePatch[]; node: TreeNode; depth: number; closed: Set<string>; toggle: (path: string) => void; current: number; onPick: (i: number) => void }) {
-  return (
-    <>
-      {node.folders.map((f) => {
-        const shut = closed.has(f.path);
-        const c = counts(files, f);
-        return (
-          <li key={f.path}>
-            <button type="button" className="ck-tree-dir" style={{ paddingLeft: 6 + depth * 12 }} aria-expanded={!shut} onClick={() => toggle(f.path)}>
-              <span className="ck-chev" aria-hidden="true">{shut ? "▸" : "▾"}</span>
-              <span className="ck-file-name sh-mono" title={f.path}>{f.name}</span>
-              <span className="ck-plus">+{c.add}</span><span className="ck-minus">−{c.del}</span>
-            </button>
-            {!shut && <ul><Tree files={files} node={f} depth={depth + 1} closed={closed} toggle={toggle} current={current} onPick={onPick} /></ul>}
-          </li>
-        );
-      })}
-      {node.files.map((f) => (
-        <li key={f.index}>
-          <button type="button" className={`ck-tree-file ${f.index === current ? "ck-file-on" : ""}`} style={{ paddingLeft: 20 + depth * 12 }} onClick={() => onPick(f.index)}>
-            <span className="ck-file-name sh-mono" title={files[f.index].file}>{f.name}</span>
-            {files[f.index].add > 0 && <span className="ck-plus">+{files[f.index].add}</span>}
-            {files[f.index].del > 0 && <span className="ck-minus">−{files[f.index].del}</span>}
-          </button>
-        </li>
-      ))}
-    </>
-  );
-}
-
-function ChangesTab({ data, project, isolated }: { data: ReturnType<typeof useChanges>; project: string; isolated: boolean }) {
-  const { id, changes, error, files, load } = data;
-  const [pick, setPick] = useState(0);
-  const [all, setAll] = useState(true);
-  const [wrap, setWrap] = useState(true);
-  const [closed, setClosed] = useState<Set<string>>(new Set());
-  const [folded, setFolded] = useState<Set<number>>(new Set());
-  const [showTree, setShowTree] = useState(true);
-  useEffect(() => { setPick(0); setFolded(new Set()); }, [id]);
-  const tree = useMemo(() => buildTree(files), [files]);
-  const shown = files[Math.min(pick, files.length - 1)];
-  const toggleDir = (path: string) => setClosed((c) => { const n = new Set(c); if (n.has(path)) n.delete(path); else n.add(path); return n; });
-  const toggleFile = (i: number) => setFolded((c) => { const n = new Set(c); if (n.has(i)) n.delete(i); else n.add(i); return n; });
-  const choose = (i: number) => {
-    setPick(i);
-    if (all) {
-      setFolded((c) => { const n = new Set(c); n.delete(i); return n; });
-      requestAnimationFrame(() => document.getElementById(`ck-f-${i}`)?.scrollIntoView({ block: "start", behavior: "smooth" }));
-    }
-  };
+function ChangesTab({ data, project, isolated, projects, onReload }: { data: ReturnType<typeof useChanges>; project: string; isolated: boolean; projects: ProjectSummary[]; onReload: () => void }) {
+  const { id, changes, error, load } = data;
   if (!id) return <p className="ck-insp-empty sh-s sh-t3">Pick a task or conversation to see what it changed.</p>;
-  const total = files.reduce((t, f) => ({ add: t.add + f.add, del: t.del + f.del }), { add: 0, del: 0 });
-  return (
-    <div className="ck-changes">
-      <div className="ck-changes-top">
-        {project && <button type="button" className="sh-link" onClick={() => openCode({ project, changes: true })}>Review in Code view</button>}
-        <span className="sh-grow" />
-        <button type="button" className="sh-link" onClick={load}>Refresh</button>
-      </div>
-      {project && !isolated && <GitBar key={project} project={project} stamp={changes} onDone={load} />}
-      {error.includes("isn't a git repository") ? <p className="ck-insp-empty sh-s sh-t3">Changes are tracked with Git, and this folder isn't a Git repository.</p> : error && <p className="sh-error" role="alert">{error}</p>}
-      {!changes && !error && <p className="ck-insp-empty sh-s sh-t3">Reading changes…</p>}
-      {changes && files.length === 0 && changes.untracked.length === 0 && <p className="ck-insp-empty sh-s sh-t3">No changes yet.</p>}
-      {files.length > 0 && (
-        <div className="ck-changes-tools">
-          <button type="button" className={`sh-chip-btn ${all ? "sh-chip-on" : ""}`} aria-pressed={all} onClick={() => setAll(true)}>All files</button>
-          <button type="button" className={`sh-chip-btn ${all ? "" : "sh-chip-on"}`} aria-pressed={!all} onClick={() => setAll(false)}>One file</button>
-          {all && <button type="button" className="sh-chip-btn" onClick={() => setFolded(folded.size ? new Set() : new Set(files.map((_, i) => i)))}>{folded.size ? "Expand all" : "Collapse all"}</button>}
-          <span className="sh-grow" />
-          <label className="ck-wrap-toggle sh-s"><input type="checkbox" checked={wrap} onChange={(e) => setWrap(e.target.checked)} /> Wrap lines</label>
-        </div>
-      )}
-      {files.length > 0 && (
-        <div className="ck-tree-box">
-          <button type="button" className="ck-tree-head" aria-expanded={showTree} onClick={() => setShowTree((v) => !v)}>
-            <span className="ck-chev" aria-hidden="true">{showTree ? "▾" : "▸"}</span>
-            <span>{files.length} file{files.length === 1 ? "" : "s"} changed</span>
-            <span className="sh-grow" />
-            <span className="ck-plus">+{total.add}</span><span className="ck-minus">−{total.del}</span>
-          </button>
-          {showTree && <ul className="ck-tree" aria-label="Changed files"><Tree files={files} node={tree} depth={0} closed={closed} toggle={toggleDir} current={pick} onPick={choose} /></ul>}
-        </div>
-      )}
-      {changes && changes.untracked.length > 0 && (
-        <div className="ck-untracked sh-s"><span className="sh-cap">New files</span>{changes.untracked.map((f) => <span key={f} className="sh-mono" title={f}>{f}</span>)}</div>
-      )}
-      {!all && shown && (
-        <section className={`ck-diff ${wrap ? "ck-wrap" : ""}`}>
-          <h3 className="ck-diff-head sh-mono">{shown.file}<span className="ck-plus">+{shown.add}</span><span className="ck-minus">−{shown.del}</span></h3>
-          <Diff patch={shown.body} />
-        </section>
-      )}
-      {all && files.map((f, i) => (
-        <section key={f.file + i} id={`ck-f-${i}`} className={`ck-diff ${wrap ? "ck-wrap" : ""} ${i === pick ? "ck-diff-cur" : ""}`}>
-          <h3 className="ck-diff-head sh-mono">
-            <button type="button" className="ck-diff-toggle" aria-expanded={!folded.has(i)} onClick={() => toggleFile(i)}>
-              <span className="ck-chev" aria-hidden="true">{folded.has(i) ? "▸" : "▾"}</span>
-              <span className="ck-diff-name" title={f.file}>{f.file}</span>
-            </button>
-            <span className="ck-plus">+{f.add}</span><span className="ck-minus">−{f.del}</span>
-          </h3>
-          {!folded.has(i) && <Diff patch={f.body} />}
-        </section>
-      ))}
-      {changes?.truncated && <p className="ck-insp-empty sh-s sh-t3">Shown in part.</p>}
-    </div>
-  );
+  if (error.includes("isn't a git repository") && projects.length < 2) return <p className="ck-insp-empty sh-s sh-t3">Changes are tracked with Git, and this folder isn't a Git repository.</p>;
+  if (error && projects.length < 2) return <p className="sh-error" role="alert">{error}</p>;
+  if (!changes && projects.length === 0) return <p className="ck-insp-empty sh-s sh-t3">Reading changes…</p>;
+  const list = projects.length > 0 ? projects : summarize([{ name: project, role: "", own: true, open: !isolated && !!project, mine: [], changes }]);
+  return <ProjectGroups list={list} onRefresh={() => { load(); onReload(); }} />;
 }
 
 function PlanTab({ task }: { task: AgentTask | null }) {
@@ -338,10 +188,11 @@ function CostTab({ task, row, whole }: { task: AgentTask | null; row: SessionRow
   );
 }
 
-export function Inspector({ chats, project, task, row, whole, wide, picked, canSwitchNow, onPickModel, onWide, onClose }: { chats: React.ReactNode; project: string; task: AgentTask | null; row: SessionRow | null; whole?: number; wide: boolean; picked: string; canSwitchNow: boolean; onPickModel: (id: string) => void; onWide: () => void; onClose: () => void }) {
+export function Inspector({ chats, project, task, row, whole, wide, picked, canSwitchNow, onPickModel, onWide, onClose, projects, onReload, showChanges }: { projects: ProjectSummary[]; onReload: () => void; showChanges: number; chats: React.ReactNode; project: string; task: AgentTask | null; row: SessionRow | null; whole?: number; wide: boolean; picked: string; canSwitchNow: boolean; onPickModel: (id: string) => void; onWide: () => void; onClose: () => void }) {
   const [tab, setTab] = useState<Tab>("chats");
+  useEffect(() => { if (showChanges) setTab("changes"); }, [showChanges]);
   const changes = useChanges(task, row);
-  const changed = changes.files.length + (changes.changes?.untracked.length ?? 0);
+  const changed = projects.length > 0 ? projects.reduce((n, p) => n + p.files.length, 0) : changes.files.length + (changes.changes?.untracked.length ?? 0);
   const tabs: { id: Tab; label: string; icon: React.ReactNode; count?: number; foot?: boolean }[] = [
     { id: "chats", label: "Chats", icon: <MessageIcon size={14} /> },
     { id: "changes", label: "Changes", icon: <PrIcon size={14} />, count: changed || undefined },
@@ -376,7 +227,7 @@ export function Inspector({ chats, project, task, row, whole, wide, picked, canS
       </div>
       <div id="ck-tabpanel" className="ck-tabpanel" role="tabpanel" aria-labelledby={`ck-tab-${tab}`}>
         {tab === "chats" && chats}
-        {tab === "changes" && <ChangesTab data={changes} project={project} isolated={!!task?.worktree} />}
+        {tab === "changes" && <ChangesTab data={changes} project={project} isolated={!!task?.worktree} projects={projects} onReload={onReload} />}
         {tab === "session" && <SessionTab task={task} row={row} picked={picked} canSwitchNow={canSwitchNow} onPickModel={onPickModel} />}
         {tab === "plan" && <PlanTab task={task} />}
         {tab === "plugins" && <PluginsTab task={task} row={row} />}

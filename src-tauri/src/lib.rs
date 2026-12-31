@@ -141,6 +141,7 @@ struct AppState {
     home_box: std::sync::atomic::AtomicBool,
     /// Saved conversation copies ("Keep history").
     saved_dir: PathBuf,
+    attachments_dir: PathBuf,
     /// Bake-offs the user started (one task, several agents, one git worktree each).
     bakeoff_path: PathBuf,
     turns: Arc<snapshot::Store>,
@@ -1548,7 +1549,7 @@ async fn task_start(app: AppHandle, project: String, prompt: String, resume: Opt
     let handle = app.clone();
     blocking(app, move |s| {
         let (model, effort) = (model.as_deref().filter(|m| !m.is_empty()), effort.as_deref().filter(|e| !e.is_empty()));
-        let (pictures, files) = images::prepare(images)?;
+        let (pictures, files) = prepare_for(s, agent.as_deref().unwrap_or("claude"), images)?;
         let picked = refs::resolve(s, &project, &prompt, refs)?;
         let prompt = format!("{prompt}{files}{}", picked.block);
         let options = assistant::NewChat { isolate: isolate == Some(true), lean: lean == Some(true), agent: assistant::Agent::named(agent.as_deref()), tools, plain: plain == Some(true) };
@@ -1745,7 +1746,7 @@ async fn studio_exists(app: AppHandle, prompt: String, model: String, effort: St
 }
 
 #[tauri::command]
-async fn studio_improve(app: AppHandle, project: String, prompt: String, agent: String, model: String, effort: String, session: Option<String>) -> Result<packs::studio::Better, String> {
+async fn studio_improve(app: AppHandle, project: String, prompt: String, agent: String, model: String, effort: String, session: Option<String>, choices: String) -> Result<packs::studio::Better, String> {
     blocking(app, move |s| {
         let claude = agent == "claude";
         if !["claude", "codex", "copilot"].contains(&agent.as_str()) || !(model.is_empty() && !claude || actions::valid_assistant_model(&model)) {
@@ -1774,6 +1775,7 @@ async fn studio_improve(app: AppHandle, project: String, prompt: String, agent: 
         }
         let always = catalog.iter().filter(|t| studio.tools.contains(&t.id)).map(|t| t.name.as_str()).collect::<Vec<_>>().join(", ");
         input.push_str(&format!("\n\nTools the user always adds, include each in your tools:\n{always}\n\nTools:\n{}", packs::studio::listing(&catalog, &prompt)));
+        input.push_str(&format!("\n\nChoices for setup:\n{}", choices.chars().take(6000).collect::<String>()));
         let wait = std::time::Duration::from_secs(120);
         let long = prompt.chars().count() > packs::studio::LONG_REQUEST;
         let system = if long { packs::studio::IMPROVE_LONG_SYSTEM } else { packs::studio::IMPROVE_SYSTEM };
@@ -1933,11 +1935,16 @@ fn task_list(state: TauriState<'_, AppState>) -> Vec<workspace::Task> {
     state.tasks.list()
 }
 
+fn prepare_for(s: &AppState, agent: &str, files: Vec<images::Attachment>) -> Result<(Vec<images::Image>, String), String> {
+    let copies = matches!(agent, "codex" | "copilot").then_some(images::Copies { dir: &s.attachments_dir, pictures: agent == "copilot" });
+    images::prepare(files, copies)
+}
+
 #[tauri::command]
 async fn task_queue(app: AppHandle, id: String, message: String, images: Vec<images::Attachment>, refs: Option<Vec<String>>) -> Result<(), String> {
     blocking(app, move |s| {
         let names: Vec<String> = images.iter().map(|a| a.name.chars().filter(|c| !c.is_control()).take(60).collect()).collect();
-        let (pictures, mut files) = images::prepare(images)?;
+        let (pictures, mut files) = prepare_for(s, s.tasks.agent_of(&id)?, images)?;
         let picked = refs::resolve(s, &s.tasks.project_of(&id)?, &message, refs)?;
         files.push_str(&picked.block);
         s.tasks.queue(&id, &message, names, &files, pictures)?;
@@ -1949,7 +1956,7 @@ async fn task_queue(app: AppHandle, id: String, message: String, images: Vec<ima
 #[tauri::command]
 async fn task_steer(app: AppHandle, id: String, message: String, images: Vec<images::Attachment>, refs: Option<Vec<String>>) -> Result<(), String> {
     blocking(app, move |s| {
-        let (pictures, mut files) = images::prepare(images)?;
+        let (pictures, mut files) = prepare_for(s, s.tasks.agent_of(&id)?, images)?;
         let picked = refs::resolve(s, &s.tasks.project_of(&id)?, &message, refs)?;
         files.push_str(&picked.block);
         s.tasks.steer(&id, &format!("{message}{files}"), &pictures)?;
@@ -1971,7 +1978,7 @@ async fn task_unqueue(app: AppHandle, id: String, index: usize) -> Result<(), St
 #[tauri::command]
 async fn task_send(app: AppHandle, id: String, message: String, images: Vec<images::Attachment>, refs: Option<Vec<String>>) -> Result<(), String> {
     blocking(app, move |s| {
-        let (pictures, mut files) = images::prepare(images)?;
+        let (pictures, mut files) = prepare_for(s, s.tasks.agent_of(&id)?, images)?;
         let picked = refs::resolve(s, &s.tasks.project_of(&id)?, &message, refs)?;
         files.push_str(&picked.block);
         s.tasks.send(&id, &format!("{message}{files}"), &pictures)?;
@@ -3570,6 +3577,7 @@ pub fn run() {
             assistant::project_file,
             assistant::project_reveal,
             assistant::task_changes,
+            refs::chat_projects,
             assistant::project_branch,
             code::code_git,
             code::git_commit,
@@ -3597,6 +3605,7 @@ pub fn run() {
             // Answers left from a previous run have no hook waiting for them.
             events::clear_stale_decisions(&data.join("decisions"));
             packs::store::purge_sessions(&data.join("packs"));
+            let _ = std::fs::remove_dir_all(data.join("attachments"));
             let script_path = data.join("hooks").join("notify.ps1");
             let _ = install_script(&script_path);
             // Point an existing login item at this copy of the app (it may have been registered
@@ -3687,6 +3696,7 @@ pub fn run() {
                 organize: Mutex::new(library::load(&data.join("organize.json"))),
                 organize_path: data.join("organize.json"),
                 saved_dir: data.join("saved"),
+                attachments_dir: data.join("attachments"),
                 bakeoff_path: data.join("bakeoffs.json"),
             });
             for window in app.config().app.windows.clone() {

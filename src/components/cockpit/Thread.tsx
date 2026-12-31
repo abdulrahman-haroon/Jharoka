@@ -3,7 +3,7 @@ import { readAgentThread, readSessionThread, chatMedia, chatPath, sessionImages,
 import { AgentIcon, providerName } from "../Agents";
 import { Markdown, OpenPath } from "../../features/Markdown";
 import { openCode } from "../../features/code";
-import { imagesFor, splitAttached, withoutPastedPaths } from "../../features/sentImages";
+import { fileFor, imagesFor, splitAttached, splitFiles, withoutPastedPaths } from "../../features/sentImages";
 import { useLightbox } from "../Lightbox";
 import { blobUrl } from "../Media";
 import { toolLine } from "../../features/tools";
@@ -238,8 +238,29 @@ export function QuestionCard({ taskId, r, onDone, onError }: { taskId: string; r
   );
 }
 
-function YouBubble({ taskId, text, sent, onOpen }: { taskId: string; text: string; sent?: Sent; onOpen: (src: string, alt: string) => void }) {
-  const { body, count } = splitAttached(text);
+function SentFiles({ id, names, onOpen }: { id: string; names: string[]; onOpen: (src: string, alt: string, type?: string) => void }) {
+  if (names.length === 0) return null;
+  return (
+    <ul className="ck-you-files" aria-label="Attached files">
+      {names.map((name, i) => {
+        const can = !!fileFor(id, name);
+        return (
+          <li key={i}>
+            <button type="button" className="attach-file" disabled={!can} title={can ? `Open ${name}` : `${name} can't be previewed here`} onClick={() => { const file = fileFor(id, name); if (file) onOpen(blobUrl(file.data, file.type), name, file.type); }}>
+              <b>{name.split(".").pop()?.slice(0, 4).toUpperCase() || "FILE"}</b>
+              <span>{name}</span>
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function YouBubble({ taskId, text, sent, onOpen }: { taskId: string; text: string; sent?: Sent; onOpen: (src: string, alt: string, type?: string) => void }) {
+  const attached = splitAttached(text);
+  const { body, names } = splitFiles(attached.body);
+  const { count } = attached;
   const shown = imagesFor(taskId, body);
   return (
     <div className="ck-you">
@@ -252,6 +273,7 @@ function YouBubble({ taskId, text, sent, onOpen }: { taskId: string; text: strin
       )}
       {sent && <SentPictures id={sent.id} at={sent.at} count={sent.count} onOpen={onOpen} />}
       {withoutPastedPaths(body)}
+      <SentFiles id={taskId} names={names} onOpen={onOpen} />
       {count > 0 && shown.length === 0 && <div className="ck-you-note sh-s sh-t3">{count} image{count === 1 ? "" : "s"} attached</div>}
     </div>
   );
@@ -353,7 +375,7 @@ export function SessionThread({ id, provider, running, agent }: { id: string; pr
       {data?.hidden ? <div className="ck-note sh-s sh-t3"><span>{data.hidden} older messages not shown</span></div> : null}
       {data && data.messages.length === 0 && <p className="sh-s sh-t3 ck-center">No conversation text found for this session.</p>}
       {data?.messages.map((m, i) => (m.role === "you"
-        ? <div key={i} className="ck-you">{agent && <span className="sh-cap ck-task">Task given</span>}{!agent && m.images > 0 && <SentPictures id={id} at={m.at} count={m.images} onOpen={lightbox.open} />}{withoutPastedPaths(m.text)}</div>
+        ? <div key={i} className="ck-you">{agent && <span className="sh-cap ck-task">Task given</span>}{!agent && m.images > 0 && <SentPictures id={id} at={m.at} count={m.images} onOpen={lightbox.open} />}{withoutPastedPaths(splitFiles(m.text).body)}<SentFiles id={id} names={splitFiles(m.text).names} onOpen={lightbox.open} /></div>
         : <div key={i} className="ck-agent">{(i === 0 || data.messages[i - 1].role !== "agent") && <Who name={providerName(provider)} provider={provider} />}{m.text && <Prose text={m.text} />}{m.steps.length > 0 && <Steps steps={m.steps} />}</div>))}
       {paths.alert}
     </Feed>

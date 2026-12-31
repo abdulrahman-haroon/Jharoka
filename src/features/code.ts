@@ -1,4 +1,4 @@
-export type CodeRequest = { project: string; path?: string; changes?: boolean; chat?: boolean };
+export type CodeRequest = { project: string; path?: string; changes?: boolean; chat?: boolean; diff?: boolean; back?: boolean };
 
 export const CODE_EVENT = "jharoka-code";
 let pending: CodeRequest | null = null;

@@ -131,11 +131,12 @@ const names = (json: string): string[] => {
   }
 };
 
-export function CodeView({ onAdd, infos, fallback, chat }: { onAdd: () => void; infos: ProjectInfo[]; fallback: string; chat: (project: string) => React.ReactNode }) {
+export function CodeView({ onAdd, infos, fallback, chat, onBack, onProject }: { onProject: (project: string, chatOpen: boolean) => void; onBack: () => void; onAdd: () => void; infos: ProjectInfo[]; fallback: string; chat: (project: string) => React.ReactNode }) {
   const projects = infos.map((p) => p.name);
   const [stored, setStored] = useStored("agentpulse.codeProject", "");
   const [first] = useState(takeCode);
   const [asked, setAsked] = useState(first?.project ?? "");
+  const [canReturn, setCanReturn] = useState(!!first?.back);
   const project = [asked, stored, fallback, projects[0] ?? ""].find((p) => p && (p === asked || projects.includes(p))) ?? "";
   const [state, setState] = useState<State>(() => fresh(project));
   const [owner, setOwner] = useState(project);
@@ -182,6 +183,7 @@ export function CodeView({ onAdd, infos, fallback, chat }: { onAdd: () => void; 
   const [chatOpen, setChatOpen] = useStored("agentpulse.codeChat", window.innerWidth >= 1200 ? "1" : "");
   const [chatWidth, chatHandle] = useResize("agentpulse.codeChatWidth", 400, 320, 640, "right");
   const pins = names(pinList);
+  useEffect(() => { if (project) onProject(project, !!chatOpen); }, [project, chatOpen]); // eslint-disable-line react-hooks/exhaustive-deps
   const kin = names(openList).filter((p) => projects.length === 0 || projects.includes(p));
   const opened = arrange(project && !kin.includes(project) ? [...kin, project] : kin, names(openList), pins);
   useEffect(() => { if (projects.length && opened.join("\n") !== names(openList).join("\n")) setOpenList(JSON.stringify(opened)); });
@@ -241,12 +243,14 @@ export function CodeView({ onAdd, infos, fallback, chat }: { onAdd: () => void; 
       if (!r) return;
       setAsked(r.project);
       setStored(r.project);
+      setCanReturn(!!r.back);
       if (r.chat) return setChatOpen("1");
       let next = kept.get(r.project) ?? EMPTY;
       next = { ...next, view: r.changes ? "changes" : "files" };
       if (r.path) {
-        const id = tabId(r.path);
-        next = { ...next, tabs: next.tabs.some((t) => t.id === id) ? next.tabs : [...next.tabs, { id, path: r.path }], active: id };
+        const rev = r.diff ? "work" : undefined;
+        const id = tabId(r.path, rev);
+        next = { ...next, tabs: next.tabs.some((t) => t.id === id) ? next.tabs : [...next.tabs, { id, path: r.path, rev }], active: id };
       }
       kept.set(r.project, next);
       setState(next);
@@ -412,6 +416,7 @@ export function CodeView({ onAdd, infos, fallback, chat }: { onAdd: () => void; 
           <span role="status">{note}</span>
           {shown?.kind === "text" && <span>{language}</span>}
           <span>Read only</span>
+          {canReturn && <button type="button" className="sh-link" onClick={onBack}>← Back to the chat</button>}
           <OpenIn project={project} onError={setNote} />
         </footer>
       </section>

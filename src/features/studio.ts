@@ -60,6 +60,20 @@ export const NAME_DROPS = [
   ["explain", "Explain simply", "Finish with a short explanation a non-developer can follow."],
 ] as const;
 
+export const SUB_AGENTS = ["", "auto", "2", "3", "4", "5", "6"] as const;
+
+export function subAgentLine(choice: string) {
+  if (!choice) return "";
+  const many = choice === "auto" ? "Split the work across sub-agents running in parallel" : `Use ${choice} sub-agents running in parallel`;
+  return `${many} for the parts that don't depend on each other, then check and combine their results yourself.`;
+}
+
+export const setupChoices = () => [
+  `techniques: ${NAME_DROPS.map(([id, name]) => `${id} (${name})`).join(", ")}`,
+  `rules: ${RULE_IDEAS.map(([name]) => name).join(", ")}`,
+  `roles: ${ROLES.map(([id, , hint]) => `${id} (${hint})`).join(", ")}`,
+].join("\n");
+
 export const ART: Record<string, [string, string]> = {
   design: ["#3b2a6b", "#c2559a"],
   development: ["#1b2440", "#3f63b5"],

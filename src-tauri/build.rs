@@ -187,6 +187,7 @@ fn main() {
         "project_file",
         "project_reveal",
         "task_changes",
+        "chat_projects",
         "project_branch",
         "code_git",
         "git_commit",

@@ -21,7 +21,28 @@ export function imagesFor(key: string, body: string): SentImage[] {
 
 const PICTURES: [string, string][] = [["iVBOR", "png"], ["/9j/", "jpeg"], ["R0lGOD", "gif"], ["UklGR", "webp"]];
 
+const BLOCK = /<attached_file name="([^"]*)">[\s\S]*?<\/attached_file>/g;
+const LINE = /^\[file: (.*)\]$/gm;
+
+export function splitFiles(text: string): { body: string; names: string[] } {
+  const names: string[] = [];
+  const take = (_: string, name: string) => { if (name) names.push(name); return ""; };
+  const body = text.replace(BLOCK, take).replace(LINE, take);
+  return { body: body === text ? text : body.replace(/\n{3,}/g, "\n\n").trim(), names };
+}
+
+const documents = new Map<string, string>();
+const fileKey = (key: string, name: string) => `${key}\n${name.replace(/\p{Cc}/gu, "").slice(0, 80).replace(/"/g, "'")}`;
+
+export function fileFor(key: string, name: string): { data: ArrayBuffer; type: string } | null {
+  const data = documents.get(fileKey(key, name));
+  if (data === undefined || /\.docx$/i.test(name)) return null;
+  const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+  return { data: bytes.buffer, type: data.startsWith("JVBER") ? "application/pdf" : "text/plain;charset=utf-8" };
+}
+
 export function rememberSent(key: string, text: string, files: { name: string; data: string }[]) {
+  for (const { name, data } of files) if (!PICTURES.some(([start]) => data.startsWith(start))) documents.set(fileKey(key, name), data);
   rememberImages(key, text, files.flatMap(({ name, data }) => {
     const type = PICTURES.find(([start]) => data.startsWith(start))?.[1];
     return type ? [{ name, src: `data:image/${type};base64,${data}` }] : [];

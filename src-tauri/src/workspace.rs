@@ -233,18 +233,26 @@ fn shown_text(text: &str, images: &[Image]) -> String {
         out.push_str(&rest[..i]);
         let after = &rest[i + FILE_OPEN.len()..];
         let (Some(q), Some(end)) = (after.find("\">"), after.find(FILE_CLOSE)) else { break };
-        out.push_str(&format!("[file: {}]", &after[..q]));
+        if q > 0 {
+            out.push_str(&format!("[file: {}]", &after[..q]));
+        }
         rest = &after[end + FILE_CLOSE.len()..];
     }
     out.push_str(rest);
     let out = out.trim_end().to_string();
-    let pdfs = images.iter().filter(|i| i.media_type == "application/pdf").count();
-    match (images.len(), pdfs) {
-        (0, _) => out,
-        (1, 0) => format!("{out}\n[1 image attached]"),
-        (n, 0) => format!("{out}\n[{n} images attached]"),
-        (n, _) => format!("{out}\n[{n} attachments]"),
+    match images.iter().filter(|i| i.media_type.starts_with("image/")).count() {
+        0 => out,
+        1 => format!("{out}\n[1 image attached]"),
+        n => format!("{out}\n[{n} images attached]"),
     }
+}
+
+pub struct Touched {
+    pub project: String,
+    pub folder: PathBuf,
+    pub files: Vec<String>,
+    pub refs: Vec<String>,
+    pub isolated: bool,
 }
 
 const REMOTE_REQUEST: &str = "jharoka-remote";
@@ -914,9 +922,6 @@ impl Tasks {
         let first = task.add_user(prompt, images);
         task.announce();
         task.push("note", "Copilot decides what to ask about. Its own settings can allow some actions without asking, which Jharoka cannot see.".into());
-        if !images.is_empty() {
-            task.push("note", "Pictures and files are not sent to Copilot yet, only the text.".into());
-        }
         let child = actions::spawn_copilot_acp(folder, model, effort, plugin.as_deref())?;
         let (bridge, initialize) = acp::Bridge::new(&folder.to_string_lossy(), resume);
         self.run_protocol(id, task, child, bridge, initialize, &first, on_ask)
@@ -1215,6 +1220,14 @@ impl Tasks {
 
     pub fn project_of(&self, id: &str) -> Result<String, String> {
         self.with(id, |e| e.task.project.clone())
+    }
+
+    pub fn agent_of(&self, id: &str) -> Result<&'static str, String> {
+        self.with(id, |e| e.task.agent)
+    }
+
+    pub fn touched(&self, id: &str) -> Result<Touched, String> {
+        self.with(id, |e| Touched { project: e.task.project.clone(), folder: e.task.folder().to_path_buf(), files: e.task.files.clone(), refs: e.task.refs.clone(), isolated: e.task.worktree.is_some() })
     }
 
     pub fn set_worktree(&self, id: &str, copy: crate::isolation::Worktree) -> Result<(), String> {

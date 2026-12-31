@@ -1,4 +1,5 @@
 import type { ReferenceEntry } from "./features/references";
+import type { ChatProject } from "./features/changes";
 import { rememberSent } from "./features/sentImages";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -323,8 +324,8 @@ export const studioResearch = (prompt: string, model: string, effort: string) =>
 export type StudioVerdict = { verdict: "exists" | "partly" | "new"; summary: string; found: StudioIdea[]; questions: string[] };
 export const studioExists = (prompt: string, model: string, effort: string) => invoke<StudioVerdict>("studio_exists", { prompt, model, effort });
 export type StudioPick = { name: string; line: string; tool: StudioTool | null; outside: StudioNeed["outside"][number] | null };
-export type StudioBetter = { prompt: string; words: { term: string; meaning: string }[]; questions: string[]; tools: StudioPick[]; used_tokens: number };
-export const studioImprove = (project: string, prompt: string, agent: string, model: string, effort: string, session: string | null) => invoke<StudioBetter>("studio_improve", { project, prompt, agent, model, effort, session });
+export type StudioBetter = { prompt: string; words: { term: string; meaning: string }[]; questions: string[]; tools: StudioPick[]; used_tokens: number; setup: { techniques: string[]; rules: string[]; roles: string[]; sub_agents: number; cleanup: boolean } };
+export const studioImprove = (project: string, prompt: string, agent: string, model: string, effort: string, session: string | null, choices: string) => invoke<StudioBetter>("studio_improve", { project, prompt, agent, model, effort, session, choices });
 export const packsChoose = () => invoke<PackPreview | null>("packs_choose");
 export const packsStarter = (id: string) => invoke<PackPreview>("packs_starter", { id });
 export const packsDraft = (description: string) => invoke<PackPreview>("packs_draft", { description });
@@ -628,6 +629,7 @@ export const projectFind = (project: string, query: string) => invoke<FileHit[]>
 export const projectReveal = (project: string, path: string) => invoke<void>("project_reveal", { project, path });
 export const projectFile = (project: string, path: string) => invoke<FileView>("project_file", { project, path });
 export const projectBranch = (project: string) => invoke<string | null>("project_branch", { project });
+export const chatProjects = (id: string) => invoke<ChatProject[]>("chat_projects", { id });
 export const taskChanges = (id: string) => invoke<Changes>("task_changes", { id });
 export const ttsVoices = () => invoke<string[]>("tts_voices");
 export const ttsTest = (speak: SpeakSettings) => invoke("tts_test", { speak });

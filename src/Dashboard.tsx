@@ -47,7 +47,7 @@ import { ProjectMark } from "./components/ProjectMark";
 import { arrange, moveTo, previousTab } from "./features/tabOrder";
 import { GridView } from "./views/GridView";
 import { addPane, inGrid, newGridName, readGrids, sameChat, type Grid, type Pane } from "./features/grids";
-import { GridIcon } from "./components/Icons";
+import { CodeIcon, GridIcon } from "./components/Icons";
 import { useBackForward } from "./features/useBackForward";
 import { CloseDialog } from "./components/ide/CloseDialog";
 import { dropDraft, hasDraft } from "./features/drafts";
@@ -118,13 +118,15 @@ export default function Dashboard() {
     setCockpit((c) => ({ project: name, task: target.task ?? null, session: target.session ?? null, fresh: target.fresh, seq: c.seq + 1 }));
     setPage("cockpit");
   }, []);
+  const pageRef = useRef<{ page: PageId | "grid"; chat: ChatTab | null }>({ page: "home", chat: null });
+  const returnTo = useRef<{ page: PageId | "grid"; chat: ChatTab | null } | null>(null);
   const showInCode = useCallback((name: string, target: { task?: string | null; session?: string | null; fresh?: boolean } = {}) => {
     setCockpit((c) => ({ project: name, task: target.task ?? null, session: target.session ?? null, fresh: target.fresh, seq: c.seq + 1 }));
     if (localStorage.getItem("agentpulse.codeProject") !== name) openCode({ project: name });
   }, []);
 
   useEffect(() => {
-    const show = () => { setOpenSessionId(null); setMenu(false); setPage("code"); };
+    const show = () => { if (pageRef.current.page !== "code") returnTo.current = pageRef.current; setOpenSessionId(null); setMenu(false); setPage("code"); };
     window.addEventListener(CODE_EVENT, show);
     return () => window.removeEventListener(CODE_EVENT, show);
   }, []);
@@ -319,6 +321,10 @@ export default function Dashboard() {
     if (known && tabKey(known) !== tabKey(tab)) renameTab.current(tabKey(known), tabKey(tab));
     setChats(place);
   }, []);
+  const followCode = (project: string, chatOpen: boolean) => {
+    if (chatOpen || chats.find((t) => tabKey(t) === selected)?.project === project) return;
+    onSelected({ project, task: null, session: null, title: "New task" });
+  };
   const openChat = (tab: ChatTab) => {
     const task = agentTasks.some((t) => t.id === tab.task) ? tab.task : null;
     openCockpit(tab.project, { task, session: tab.session, fresh: !task && !tab.session });
@@ -327,6 +333,13 @@ export default function Dashboard() {
   const [shownPane, setShownPane] = useState<{ id: string; seq: number } | null>(null);
   const here = page === "cockpit" && !openSessionId ? chats.find((t) => tabKey(t) === selected) : undefined;
   const hereKey = openSessionId ? `session:${openSessionId}` : page !== "cockpit" ? page : here ? `chat:${here.session ?? tabKey(here)}` : "";
+  pageRef.current = { page, chat: here ?? null };
+  const backToChat = () => {
+    const to = returnTo.current;
+    if (to?.page === "grid" && grid) openGrid(grid.id);
+    else if (to?.chat) openChat(to.chat);
+    else navigate("cockpit");
+  };
   useBackForward(hereKey, { page, session: openSessionId, chat: here ?? null }, (to) => {
     if (to.session) { setMenu(false); setPage(to.page); setOpenSessionId(to.session); }
     else if (to.chat) openChat(chats.find((t) => tabKey(t) === tabKey(to.chat!) || (!!to.chat!.session && t.session === to.chat!.session)) ?? to.chat);
@@ -455,7 +468,7 @@ export default function Dashboard() {
       return { id: `grid:${g.id}`, label: `${g.name} (${g.panes.length})`, title: `${g.name}: ${g.panes.length} chats side by side`, fixed: true, drop: true, icon: <><GridIcon size={13} />{dot && <span className={`sh-dot sh-${dot}`} role="img" aria-label={dot === "need" ? "needs you" : "working"} />}</> };
     }),
     ...chats.map((t) => (!t.task && !t.session
-      ? { id: tabKey(t), label: "New task", title: "New task", icon: null }
+      ? inCode ? { id: tabKey(t), label: t.project, title: `${t.project} in Code`, icon: <CodeIcon size={13} /> } : { id: tabKey(t), label: "New task", title: "New task", icon: null }
       : { id: tabKey(t), draggableInto: true, label: nameOf(t), title: `${t.project}: ${nameOf(t)}`, icon: <><ProjectMark project={t.project} />{agentOf(t) && <span className="tab-agent" role="img" aria-label={providerName(agentOf(t)!)}><AgentIcon provider={agentOf(t)!} /></span>}</> })),
     ...(openSessionId ? [detailsTab(details.id === openSessionId ? details.title : "")] : []),
   ];
@@ -688,7 +701,7 @@ export default function Dashboard() {
           onSelected={onSelected}
         />
       )}
-      {fullBleed && page === "code" && <CodeView onAdd={() => setAdding("add")} infos={infos} fallback={cockpitProject} chat={(name) => (
+      {fullBleed && page === "code" && <CodeView onProject={followCode} onBack={backToChat} onAdd={() => setAdding("add")} infos={infos} fallback={cockpitProject} chat={(name) => (
         <CodeChat
           project={name}
           target={cockpit}

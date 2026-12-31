@@ -110,7 +110,30 @@ pub fn media_type(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
-pub fn prepare(list: Vec<Attachment>) -> Result<(Vec<Image>, String), String> {
+/// Where an agent that can't take a file inside the message finds it on disk.
+#[derive(Clone, Copy)]
+pub struct Copies<'a> {
+    pub dir: &'a std::path::Path,
+    pub pictures: bool,
+}
+
+pub fn marker(name: &str, body: &str) -> String {
+    format!("\n\n{}{}\">\n{body}\n{}", crate::workspace::FILE_OPEN, name.replace('"', "'"), crate::workspace::FILE_CLOSE)
+}
+
+fn save_copy(dir: &std::path::Path, name: &str, bytes: &[u8]) -> Result<String, String> {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let safe: String = name.chars().map(|c| if c.is_control() || r#"\/:*?"<>|"#.contains(c) { '_' } else { c }).collect();
+    let safe = safe.trim_matches(|c: char| c == '.' || c == ' ');
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let folder = dir.join(format!("{now}-{n}"));
+    let path = folder.join(if safe.is_empty() { "attachment" } else { safe });
+    std::fs::create_dir_all(&folder).and_then(|_| std::fs::write(&path, bytes)).map_err(|e| format!("Couldn't save {}: {e}", display(name)))?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+pub fn prepare(list: Vec<Attachment>, copies: Option<Copies>) -> Result<(Vec<Image>, String), String> {
     if list.len() > MAX_ITEMS {
         return Err(format!("Attach at most {MAX_ITEMS} files at a time."));
     }
@@ -124,9 +147,19 @@ pub fn prepare(list: Vec<Attachment>) -> Result<(Vec<Image>, String), String> {
         }
         let pic = doc_from_bytes(&item.name, &bytes)?;
         match pic.text {
-            Some(text) => files.push_str(&format!("\n\n{}{}\">\n{text}\n{}", crate::workspace::FILE_OPEN, pic.name.replace('"', "'"), crate::workspace::FILE_CLOSE)),
+            Some(text) => files.push_str(&marker(&pic.name, &text)),
             None => {
-                pictures += usize::from(pic.image.media_type.starts_with("image/"));
+                let picture = pic.image.media_type.starts_with("image/");
+                pictures += usize::from(picture);
+                let saved = match copies {
+                    Some(c) if !picture || c.pictures => Some(save_copy(c.dir, &item.name, &bytes)?),
+                    _ => None,
+                };
+                match saved {
+                    Some(path) => files.push_str(&marker(if picture { "" } else { &pic.name }, &format!("Saved at: {path}"))),
+                    None if !picture => files.push_str(&marker(&pic.name, "(attached as a document)")),
+                    None => {}
+                }
                 images.push(pic.image);
             }
         }
@@ -195,6 +228,19 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn a_pdf_keeps_its_name_and_gets_a_copy_for_agents_that_need_a_path() {
+        let pdf = || vec![Attachment { name: "..\\..\\plan?.pdf".into(), data: STANDARD.encode(b"%PDF-1.7 x") }];
+        let (blocks, text) = prepare(pdf(), None).unwrap();
+        assert!(blocks.len() == 1 && text.contains("plan?.pdf") && !text.contains("Saved at"));
+        let dir = std::env::temp_dir().join(format!("jharoka-attach-{}", std::process::id()));
+        let (_, text) = prepare(pdf(), Some(Copies { dir: &dir, pictures: false })).unwrap();
+        let path = std::path::PathBuf::from(text.split("Saved at: ").nth(1).unwrap().lines().next().unwrap());
+        assert!(path.starts_with(&dir) && !path.components().any(|c| c.as_os_str() == ".."));
+        assert_eq!(std::fs::read(&path).unwrap(), b"%PDF-1.7 x");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     const PNG: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0];
 
     fn attachment(bytes: &[u8]) -> Attachment {
@@ -247,21 +293,21 @@ mod tests {
     fn prepare_sorts_pictures_pdfs_and_text_into_blocks_and_words() {
         let png = [&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A][..], &[0u8; 8][..]].concat();
         let attach = |name: &str, bytes: &[u8]| Attachment { name: name.into(), data: STANDARD.encode(bytes) };
-        let (images, files) = prepare(vec![attach("a.png", &png), attach("b.pdf", b"%PDF-1.4 x"), attach("notes \"x\".md", b"hello\nworld")]).unwrap();
+        let (images, files) = prepare(vec![attach("a.png", &png), attach("b.pdf", b"%PDF-1.4 x"), attach("notes \"x\".md", b"hello\nworld")], None).unwrap();
         assert_eq!(images.iter().map(|i| i.media_type).collect::<Vec<_>>(), ["image/png", "application/pdf"]);
         assert!(files.contains("<attached_file name=\"notes 'x'.md\">\nhello\nworld\n</attached_file>"));
-        assert_eq!(prepare(vec![]).unwrap(), (vec![], String::new()));
+        assert_eq!(prepare(vec![], None).unwrap(), (vec![], String::new()));
     }
 
     #[test]
     fn prepare_refuses_what_it_cannot_read_or_what_is_too_much() {
         let attach = |name: &str, bytes: &[u8]| Attachment { name: name.into(), data: STANDARD.encode(bytes) };
-        assert!(prepare(vec![attach("x.bin", &[0, 1, 2, 255])]).unwrap_err().contains("can't be read"));
-        assert!(prepare(vec![attach("e.txt", b"   ")]).unwrap_err().contains("no text"));
-        assert!(prepare(vec![Attachment { name: "bad".into(), data: "***".into() }]).is_err());
-        assert!(prepare((0..11).map(|i| attach(&format!("{i}.txt"), b"x")).collect()).unwrap_err().contains("at most 10"));
+        assert!(prepare(vec![attach("x.bin", &[0, 1, 2, 255])], None).unwrap_err().contains("can't be read"));
+        assert!(prepare(vec![attach("e.txt", b"   ")], None).unwrap_err().contains("no text"));
+        assert!(prepare(vec![Attachment { name: "bad".into(), data: "***".into() }], None).is_err());
+        assert!(prepare((0..11).map(|i| attach(&format!("{i}.txt"), b"x")).collect(), None).unwrap_err().contains("at most 10"));
         let png = [&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A][..], &[0u8; 8][..]].concat();
-        assert!(prepare((0..5).map(|i| attach(&format!("{i}.png"), &png)).collect()).unwrap_err().contains("at most 4 pictures"));
+        assert!(prepare((0..5).map(|i| attach(&format!("{i}.png"), &png)).collect(), None).unwrap_err().contains("at most 4 pictures"));
     }
 
     #[test]

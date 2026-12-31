@@ -18,6 +18,7 @@ import { useStudioAsk } from "../components/studio/useStudioAsk";
 import type { Run } from "../components/RunPicker";
 import { HandoffPanel } from "../components/SessionPanels";
 import { Inspector } from "../components/cockpit/Inspector";
+import { ChangedButton, useProjectChanges } from "../components/ProjectChanges";
 import { ContextWarning } from "../components/cockpit/ContextWarning";
 import { PermissionSelect } from "../components/cockpit/PermissionSelect";
 import { SessionStrip } from "../components/cockpit/SessionStrip";
@@ -254,6 +255,8 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
   const copilotSeen = history.filter((s) => s.provider === "copilot").map((s) => s.model ?? "");
   const row = sel.kind === "session" ? history.find((s) => s.id === sel.id) ?? null : null;
   const [approvalsOn, setApprovalsOn] = useState(true);
+  const projectChanges = useProjectChanges(task);
+  const [showChanges, setShowChanges] = useState(0);
   useEffect(() => { getSettings().then((s) => setApprovalsOn(s.approvals.enabled)).catch(() => {}); }, []);
   const liveSession = data?.sessions.find((s) => s.id === (task?.session_id ?? (sel.kind === "session" ? sel.id : undefined))) ?? null;
   const runningElsewhere = sel.kind === "session" && !!liveSession && isBusy(liveSession);
@@ -567,6 +570,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
           )}
           {task && task.agent !== "claude" && task.context_pct != null && <ContextWarning used={task.context_tokens} pct={task.context_pct} busy={!(task.status === "idle" || ((task.status === "error" || task.status === "stopped") && !!task.session_id))} onCompact={() => (task.status === "idle" ? run(taskSend(task.id, "/compact", []).then(onChange)) : run(startTask(task.project, "/compact", task.session_id, [])))} />}
           {(chatAgent || !!heldTokens) && <SessionStrip busy={task?.status === "working"} model={chatAgent ? modelControl : null} note={modelNote} context={task?.context_pct ?? null} contextTokens={heldTokens} cacheUntil={task?.cache_until} permission={chatAgent ? permission : null}
+            changed={<ChangedButton list={projectChanges.list} onReload={projectChanges.reload} onPanel={side ? undefined : () => { setShowChanges((n) => n + 1); if (!inspector) toggleInspector(); }} />}
             onHandoff={chatSession ? () => setBriefFor(briefFor === chatSession ? "" : chatSession) : undefined} onPlugins={chatAgent === "claude" ? () => setPluginsOpen(true) : undefined} />}
           {!!chatSession && briefFor === chatSession && createPortal(
             <div className="ob-scrim" role="dialog" aria-modal="true" aria-label="Handoff" onMouseDown={(e) => e.target === e.currentTarget && setBriefFor("")} onKeyDown={(e) => e.key === "Escape" && setBriefFor("")}>
@@ -626,7 +630,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
       {inspector && (
         <>
           {!side && <div className="ck-resizer" role="separator" aria-orientation="vertical" aria-label="Resize the inspector" aria-valuenow={insp} aria-valuemin={MIN_INSPECTOR} aria-valuemax={maxInspector} tabIndex={0} onPointerDown={dragInspector} onKeyDown={nudgeInspector} onDoubleClick={() => setWide((w) => !w)} style={{ right: insp - 3 }} />}
-          <Inspector chats={chats} project={project} task={task} row={row} whole={task?.agent === "claude" ? liveSession?.cost ?? history.find((s) => s.id === task.session_id)?.cost : undefined} wide={wide} picked={liveTask ? "" : modelPick} canSwitchNow={liveTask} onPickModel={pickModel} onWide={() => setWide((w) => !w)} onClose={toggleInspector} />
+          <Inspector projects={projectChanges.list} onReload={projectChanges.reload} showChanges={showChanges} chats={chats} project={project} task={task} row={row} whole={task?.agent === "claude" ? liveSession?.cost ?? history.find((s) => s.id === task.session_id)?.cost : undefined} wide={wide} picked={liveTask ? "" : modelPick} canSwitchNow={liveTask} onPickModel={pickModel} onWide={() => setWide((w) => !w)} onClose={toggleInspector} />
         </>
       )}
       {pluginsOpen && <PluginsModal onClose={() => setPluginsOpen(false)} />}

@@ -3,10 +3,12 @@ import { createPortal } from "react-dom";
 import { projectLink, projectLinks, referenceAddFolder, referenceForget, referenceList, referenceRole } from "../api";
 import { chipsFor, linkedKeys, matching, roleChoices, roleTone, MAX_ROLE, type ReferenceEntry } from "../features/references";
 import { NO_PROJECT } from "../features/projectOptions";
-import { CheckIcon, FolderIcon, LinkIcon, PlusIcon, SearchIcon } from "./Icons";
+import { initials } from "../features/projectMark";
+import { ArrowLeftIcon, CheckIcon, FolderIcon, LinkIcon, SearchIcon } from "./Icons";
 
 const CHANGED = "jharoka-references";
 const picks = new Map<string, string[]>();
+const STACK = 3;
 const WIDTH = 520;
 const HEIGHT = 380;
 
@@ -46,33 +48,30 @@ export function useReferences(store: string, project: string, inChat: readonly s
     void remember(key, on);
   };
 
+  const sent = chips.filter((c) => c.state !== "off").map((c) => c.entry);
+  const saved = chips.length - sent.length;
+  const names = (sent.length ? sent : chips.map((c) => c.entry)).map((e) => (e.role ? `${e.name} (${e.role})` : e.name));
+  const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
+  const label = sent.length ? count(sent.length, "reference") : saved ? count(saved, "saved reference") : "Reference";
+
   return {
     keys,
     clear: () => select([]),
-    chips: chips.length > 0 && (
-      <ul className="ref-chips" aria-label="Referenced projects">
-        {chips.map(({ entry, state }) => (
-          <li key={entry.key}>
-            <button type="button" className={`ref-chip ref-chip-${state}`} disabled={state === "chat"} aria-pressed={state !== "off"} title={entry.path}
-              aria-label={`${state === "on" ? "Leave out" : state === "off" ? "Include" : "Already in this chat:"} ${entry.name}`}
-              onClick={() => select(state === "on" ? selected.filter((k) => k !== entry.key) : [...selected, entry.key])}>
-              {state === "off" && <PlusIcon size={11} />}
-              {state === "on" && <CheckIcon size={11} />}
-              {entry.role && <span className={`ref-role ref-${roleTone(entry.role)}`}>{entry.role}</span>}
-              <span className="ref-chip-name">{entry.name}</span>
-              {state === "on" && <span className="sh-t3" aria-hidden="true">×</span>}
-              {state === "chat" && <span className="sh-t3">in this chat</span>}
-            </button>
-          </li>
-        ))}
-      </ul>
-    ),
     button: usable && (
       <>
-        <button ref={button} type="button" className="sh-btn ref-btn" aria-haspopup="dialog" aria-expanded={open} title="Point the agent at other projects" onClick={() => setOpen((was) => !was)}>
-          <LinkIcon size={13} />Reference{keys.length ? ` · ${keys.length}` : ""}
+        <button ref={button} type="button" className={`sh-btn ref-btn ${!sent.length && saved ? "ref-btn-saved" : ""}`} aria-haspopup="dialog" aria-expanded={open} aria-label={label}
+          title={names.length ? names.join("\n") : "Point the agent at other projects"} onClick={() => setOpen((was) => !was)}>
+          {sent.length ? (
+            <span className="ref-stack" aria-hidden="true">
+              {sent.slice(0, STACK).map((e) => <span key={e.key} className="ref-av">{initials(e.name)}</span>)}
+              {sent.length > STACK && <span className="ref-av">+{sent.length - STACK}</span>}
+            </span>
+          ) : <LinkIcon size={13} />}
+          {sent.length > 0 && <span className="ref-narrow"><LinkIcon size={13} /></span>}
+          <span className="ref-label">{label}</span>
+          {sent.length > 0 && <span className="ref-num" aria-hidden="true">{sent.length}</span>}
         </button>
-        {open && <Picker anchor={button} project={project} entries={entries} checked={[...selected, ...inChat]} onToggle={toggle} onChanged={changed} onError={onError}
+        {open && <Picker anchor={button} project={project} entries={entries} selected={selected} inChat={inChat} remembered={remembered} onToggle={toggle} onClear={() => select([])} onChanged={changed} onError={onError}
           onAdded={(key) => { if (!selected.includes(key)) select([...selected, key]); void remember(key, true); }} onClose={(refocus) => { setOpen(false); if (refocus) button.current?.focus(); }} />}
       </>
     ),
@@ -83,15 +82,18 @@ type PickerProps = {
   anchor: React.RefObject<HTMLButtonElement | null>;
   project: string;
   entries: ReferenceEntry[];
-  checked: string[];
+  selected: string[];
+  inChat: readonly string[];
+  remembered: string[];
   onToggle: (key: string) => void;
+  onClear: () => void;
   onAdded: (key: string) => void;
   onChanged: () => void;
   onError: (m: string) => void;
   onClose: (refocus: boolean) => void;
 };
 
-function Picker({ anchor, project, entries, checked, onToggle, onAdded, onChanged, onError, onClose }: PickerProps) {
+function Picker({ anchor, project, entries, selected, inChat, remembered, onToggle, onClear, onAdded, onChanged, onError, onClose }: PickerProps) {
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const [roleFor, setRoleFor] = useState<string | null>(null);
@@ -100,7 +102,10 @@ function Picker({ anchor, project, entries, checked, onToggle, onAdded, onChange
   const pop = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const editing = entries.find((e) => e.key === roleFor);
-  const shown = matching(entries, project, query);
+  const checked = [...selected, ...inChat];
+  const [first] = useState(() => ({ checked: checked.map((k) => k.toLowerCase()), saved: remembered.map((k) => k.toLowerCase()) }));
+  const rank = (key: string) => (first.checked.includes(key.toLowerCase()) ? 0 : first.saved.includes(key.toLowerCase()) ? 1 : 2);
+  const shown = matching(entries, project, query).sort((a, b) => rank(a.key) - rank(b.key));
   const roles = roleChoices(entries, query);
   const rows = editing ? [...roles.options, ...(roles.add ? [roles.add] : []), ""] : shown.map((e) => e.key);
   const at = Math.min(active, Math.max(0, rows.length - 1));
@@ -111,7 +116,7 @@ function Picker({ anchor, project, entries, checked, onToggle, onAdded, onChange
     const width = Math.min(WIDTH, innerWidth - 16);
     const up = r.top > innerHeight - r.bottom;
     const room = (up ? r.top : innerHeight - r.bottom) - 12;
-    setPlace({ width, left: Math.max(8, Math.min(r.left, innerWidth - width - 8)), maxHeight: Math.min(HEIGHT, room), ...(up ? { bottom: innerHeight - r.top + 4 } : { top: r.bottom + 4 }) });
+    setPlace({ width, left: Math.max(8, Math.min(r.right - width, innerWidth - width - 8)), maxHeight: Math.min(HEIGHT, room), ...(up ? { bottom: innerHeight - r.top + 4 } : { top: r.bottom + 4 }) });
   }, []);
   useEffect(() => { search.current?.focus(); }, [roleFor]);
   useEffect(() => {
@@ -149,16 +154,27 @@ function Picker({ anchor, project, entries, checked, onToggle, onAdded, onChange
     } else if (e.key === "Enter" && e.target === search.current) {
       e.preventDefault();
       if (rows[at] === undefined) return;
-      if (editing) void setRole(editing.key, rows[at]); else onToggle(rows[at]);
+      if (editing) void setRole(editing.key, rows[at]); else if (!inChat.includes(rows[at])) onToggle(rows[at]);
     }
   };
 
   return createPortal(
     <div ref={pop} className="ss-pop ref-pop" style={place} role="dialog" aria-label={editing ? `Role for ${editing.name}` : "Reference other projects"} onKeyDown={onKeyDown}>
+      {editing && (
+        <header className="ref-head">
+          <button type="button" className="sh-icon-btn" onClick={() => show(null)} aria-label="Back to the project list" title="Back"><ArrowLeftIcon size={14} /></button>
+          <span className="ref-av ref-av-big" aria-hidden="true">{initials(editing.name)}</span>
+          <span className="ref-head-text">
+            <span className="ref-name">Role for {editing.name}</span>
+            <span className="ref-path" title={editing.path}><bdi>{editing.path}</bdi></span>
+          </span>
+          <span className={`ref-role ref-${roleTone(editing.role)}`}>{editing.role || "No role yet"}</span>
+        </header>
+      )}
       <div className="ss-search">
         <SearchIcon size={13} />
         <input ref={search} value={query} maxLength={editing ? MAX_ROLE : 200} spellCheck={false} aria-label={editing ? "Search or type a role" : "Search projects"}
-          placeholder={editing ? `Role for ${editing.name}: search, or type a new one` : "Search projects…"} onChange={(e) => { setQuery(e.target.value); setActive(0); }} />
+          placeholder={editing ? "Search, or type a new role" : "Search projects…"} onChange={(e) => { setQuery(e.target.value); setActive(0); }} />
       </div>
       {editing ? (
         <div className="ss-list" role="listbox" aria-label="Roles">
@@ -176,11 +192,12 @@ function Picker({ anchor, project, entries, checked, onToggle, onAdded, onChange
             const on = checked.includes(e.key);
             return (
               <div key={e.key} className={`ref-row ${i === at ? "ss-active" : ""}`} onPointerMove={() => setActive(i)}>
-                <button type="button" role="option" aria-selected={on} className="ref-pick" onClick={() => onToggle(e.key)}>
+                <button type="button" role="option" aria-selected={on} className="ref-pick" disabled={inChat.includes(e.key)} onClick={() => onToggle(e.key)}>
                   <span className={`ref-box ${on ? "ref-box-on" : ""}`}>{on && <CheckIcon size={11} />}</span>
                   <span className="ref-name">{e.name}</span>
                   <span className="ref-path" title={e.path}><bdi>{e.path}</bdi></span>
                 </button>
+                {inChat.includes(e.key) && <span className="ref-sent sh-t3">in this chat</span>}
                 <button type="button" className={`ref-role ref-role-btn ref-${roleTone(e.role)}`} onClick={() => show(e.key)} aria-label={`Set the role of ${e.name}`}>{e.role || "Add role"}</button>
                 {e.extra && <button type="button" className="ref-x" title="Take this folder off the list. The folder is not touched." aria-label={`Remove ${e.path} from the list`} onClick={() => referenceForget(e.key).then(() => { if (checked.includes(e.key)) onToggle(e.key); onChanged(); }).catch((err) => onError(String(err)))}>×</button>}
               </div>
@@ -189,11 +206,10 @@ function Picker({ anchor, project, entries, checked, onToggle, onAdded, onChange
         </div>
       )}
       <div className="ref-foot">
-        {editing
-          ? <button type="button" className="sh-btn" onClick={() => show(null)}>Back</button>
-          : <button type="button" className="sh-btn" disabled={adding} onClick={browse}><FolderIcon size={13} />{adding ? "Choosing…" : "Browse for a folder…"}</button>}
+        {!editing && <button type="button" className="sh-btn" disabled={adding} onClick={browse}><FolderIcon size={13} />{adding ? "Choosing…" : "Browse for a folder…"}</button>}
         <span className="sh-grow" />
-        <span className="sh-s sh-t3">{editing ? "A role is set once per project" : "Name, role and path go into your message"}</span>
+        {!editing && selected.some((k) => !inChat.includes(k)) && <button type="button" className="sh-btn sh-ghost" onClick={onClear}>Clear</button>}
+        <span className="sh-s sh-t3">{editing ? "A role is set once per project and shown everywhere" : "Name, role and path go into your message"}</span>
       </div>
     </div>,
     document.querySelector(".shell") ?? document.body,

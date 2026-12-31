@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { agentClis, getSettings, saveSettings, studioSave, packsChecks, packsView, studioExists, studioGet, studioImprove, studioResearch, studioView, type PacksView, type StudioBetter, type StudioIdea, type StudioPlan, type StudioTool, type StudioVerdict, type Provider } from "../../api";
 import { tokens as short } from "../../format";
-import { ART, NAME_DROPS, ROLES, RULE_IDEAS, costLabel, installsLabel, prettyName, runsCode } from "../../features/studio";
+import { ART, NAME_DROPS, ROLES, RULE_IDEAS, SUB_AGENTS, costLabel, installsLabel, prettyName, runsCode, setupChoices, subAgentLine } from "../../features/studio";
 import { providerName } from "../Agents";
 import { RunPicker, type Run, type RunAgent } from "../RunPicker";
 import { ToolCard } from "./ToolCard";
@@ -14,8 +14,23 @@ const OFFERED = 16;
 const TICKED = 4;
 const TIDY_KEY = "agentpulse.tidyUp";
 const PAGE = 24;
+const AGENTS_KEY = "agentpulse.subAgents";
 
-type Draft = { better: StudioBetter; text: string; off: string[] };
+type Picked = { drops: string[]; rules: string[]; roles: string[]; agents: string; tidy: boolean };
+type Draft = { better: StudioBetter; text: string; off: string[]; picked: Picked };
+
+const nothingPicked = (): Picked => ({ drops: [], rules: [], roles: [], agents: localStorage.getItem(AGENTS_KEY) ?? "", tidy: localStorage.getItem(TIDY_KEY) === "on" });
+
+function fromModel(setup: StudioBetter["setup"]): Picked {
+  const mine = nothingPicked();
+  return {
+    drops: setup.techniques.filter((id) => NAME_DROPS.some(([known]) => known === id)),
+    rules: setup.rules.filter((name) => RULE_IDEAS.some(([known]) => known === name)),
+    roles: setup.roles.filter((id) => ROLES.some(([known]) => known === id)),
+    agents: setup.sub_agents ? String(setup.sub_agents) : mine.agents,
+    tidy: mine.tidy || setup.cleanup,
+  };
+}
 const drafts = new Map<string, Draft>();
 
 export type Choice = { tools: string[]; team: string[]; plain: boolean; text?: string; changed?: boolean; tidy?: boolean };
@@ -62,7 +77,10 @@ export function PlanCard({ runs, onThrifty, agent, session, context, project, pr
   const [team, setTeam] = useState(plan.studio.team);
   const [rules, setRules] = useState(plan.studio.rules);
   const [noComments, setNoComments] = useState<boolean | null>(null);
-  const [tidy, setTidy] = useState(() => localStorage.getItem(TIDY_KEY) === "on");
+  const [picked, setPicked] = useState<Picked>(() => saved?.picked ?? nothingPicked());
+  const { tidy, agents } = picked;
+  const pick = (change: Partial<Picked>) => setPicked((now) => ({ ...now, ...change }));
+  const without = (list: string[], item: string) => (list.includes(item) ? list.filter((x) => x !== item) : [...list, item]);
   useEffect(() => { getSettings().then((s) => setNoComments(s.packs.no_comments)).catch(() => {}); }, []);
   const toggleRule = (line: string) => {
     const lines = rules.split("\n").filter((l) => l.trim());
@@ -79,7 +97,7 @@ export function PlanCard({ runs, onThrifty, agent, session, context, project, pr
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("");
   const [shown, setShown] = useState(PAGE);
-  const [drops, setDrops] = useState<string[]>([]);
+  const drops = picked.drops;
   const [writers, setWriters] = useState<string[]>([]);
   const [dropped, setDropped] = useState<string[]>([]);
   const [checks, setChecks] = useState<PacksView["checks"]>([]);
@@ -105,7 +123,12 @@ export function PlanCard({ runs, onThrifty, agent, session, context, project, pr
   const popular = [...(catalog ?? [])].filter((t) => !t.name.endsWith("-lsp")).sort((a, b) => b.installs - a.installs);
   const offered = [...new Map([...plan.needs.flatMap((n) => n.options), ...popular].map((t) => [t.id, t])).values()].filter((t) => !listed(t) && !(claude && t.always)).slice(0, OFFERED);
   const rows = [...offered, ...extras.filter((t) => !offered.some((o) => o.id === t.id))];
+  const messageRules = RULE_IDEAS.filter(([name, line]) => picked.rules.includes(name) && !rules.split("\n").includes(line));
+  const messageRoles = ROLES.filter(([id]) => picked.roles.includes(id) && !team.includes(id));
   const notes = [
+    ...(agent === "local" || !agents ? [] : [subAgentLine(agents)]),
+    ...messageRules.map(([, line]) => line),
+    ...messageRoles.map(([, name, hint]) => `Also act as the ${name.toLowerCase()}: ${hint}.`),
     ...(claude ? [] : extras.map((t) => `Work the way the ${prettyName(t.name)} add-on would: ${t.description}`)),
     ...NAME_DROPS.filter(([id]) => drops.includes(id)).map(([, , line]) => line),
   ];
@@ -128,7 +151,7 @@ export function PlanCard({ runs, onThrifty, agent, session, context, project, pr
     return () => behind.forEach((c) => (c.inert = false));
   }, []);
   useEffect(() => { agentClis().then((all) => setWriters(all.filter((c) => c.installed).map((c) => c.id))).catch(() => setWriters(["claude"])); }, []);
-  useEffect(() => { if (better) drafts.set(key, { better, text, off }); else drafts.delete(key); }, [key, better, text, off]);
+  useEffect(() => { if (better) drafts.set(key, { better, text, off, picked }); else drafts.delete(key); }, [key, better, text, off, picked]);
 
   const costly = [...chosen, ...wanted].filter((t) => !t.always);
   const extra = costly.reduce((sum, t) => sum + (t.tokens ?? 0), later ? 0 : plan.base_tokens);
@@ -162,8 +185,9 @@ export function PlanCard({ runs, onThrifty, agent, session, context, project, pr
     localStorage.setItem(WRITER_KEY, current);
     if (current === "claude") localStorage.setItem(`${WRITER_KEY}.claude`, writerModel);
     localStorage.setItem(EFFORT_KEY, writerEffort);
-    studioImprove(project, prompt, current, writerModel, writerEffort, session).then((b) => {
+    studioImprove(project, prompt, current, writerModel, writerEffort, session, setupChoices()).then((b) => {
       setBetter(b);
+      setPicked(fromModel(b.setup));
       setOff(b.tools.slice(TICKED).map((t) => t.name));
       setText([b.prompt, ...b.tools.slice(0, TICKED).filter((t) => t.tool).map((t) => `- ${t.line}`)].join("\n"));
     }).catch((e) => setError(String(e))).finally(() => setBusy(""));
@@ -263,7 +287,7 @@ export function PlanCard({ runs, onThrifty, agent, session, context, project, pr
           <section className="st-col" aria-label="Tools">
             <h3><i>2</i>Tools and techniques</h3>
             <span className="sh-cap">Say it by name · works with every agent</span>
-            <div className="st-chips">{NAME_DROPS.map(([id, name, line]) => <button key={id} type="button" className="st-chip" title={line} aria-pressed={drops.includes(id)} onClick={() => setDrops(drops.includes(id) ? drops.filter((d) => d !== id) : [...drops, id])}>{name}</button>)}</div>
+            <div className="st-chips">{NAME_DROPS.map(([id, name, line]) => <button key={id} type="button" className="st-chip" title={line} aria-pressed={drops.includes(id)} onClick={() => pick({ drops: without(drops, id) })}>{name}</button>)}</div>
             {drops.includes("higgsfield") && <button type="button" className="sh-link sh-s" title={`${plan.higgsfield.about}\n${plan.higgsfield.command}`} onClick={() => navigator.clipboard.writeText(plan.higgsfield.command).catch(() => setError(plan.higgsfield.command))}>Want real Higgsfield images? Copy the paid setup command</button>}
             <span className="sh-cap">{claude ? "Add-ons loaded into the chat" : `Add-ons · ${providerName(agent as Provider)} can't load them, so ticking one adds it to your message by name`}</span>
             <div className="st-tools">
@@ -294,16 +318,22 @@ export function PlanCard({ runs, onThrifty, agent, session, context, project, pr
             {claude && onThrifty && plan.size === "small" && (
               <div className="st-hint sh-s"><b>This looks small.</b> Sonnet costs less per token and is usually enough. <button type="button" className="sh-link" onClick={onThrifty}>Use it</button></div>
             )}
+            {better && <p className="st-hint sh-s sh-t2">✦ marks what the model picked for this message only. Your defaults stay as they are.</p>}
+            {agent !== "local" && <>
+              <span className="sh-cap">Sub-agents · your choice is remembered</span>
+              <div className="st-chips" role="group" aria-label="Sub-agents">{SUB_AGENTS.map((n) => <button key={n || "off"} type="button" className="st-chip" aria-pressed={agents === n} onClick={() => { localStorage.setItem(AGENTS_KEY, n); pick({ agents: n }); }}>{n === "" ? "Off" : n === "auto" ? "Agent decides" : n}</button>)}</div>
+              {!!agents && <p className="sh-s sh-t3">{subAgentLine(agents)} Each one uses its own tokens.</p>}
+            </>}
             <span className="sh-cap">Team</span>
-            <div className="st-chips">{ROLES.map(([id, name, hint]) => <button key={id} type="button" className="st-chip" title={hint} aria-pressed={team.includes(id)} onClick={() => setTeam(team.includes(id) ? team.filter((r) => r !== id) : [...team, id])}>{name}</button>)}</div>
+            <div className="st-chips">{ROLES.map(([id, name, hint]) => { const mine = messageRoles.some(([known]) => known === id); return <button key={id} type="button" className="st-chip" title={hint} aria-pressed={team.includes(id) || mine} onClick={() => (mine ? pick({ roles: without(picked.roles, id) }) : setTeam(without(team, id)))}>{mine ? "✦ " : ""}{name}</button>; })}</div>
             <ul className="st-questions sh-s sh-t3">{ROLES.filter(([id]) => team.includes(id)).map(([id, name, hint]) => <li key={id}>{name}: {hint}</li>)}</ul>
             <span className="sh-cap">Rules · tick once, every new chat remembers</span>
             <div className="st-chips">
               {noComments !== null && <button type="button" className="st-chip" title="Jharoka also checks the changes for added comments" aria-pressed={noComments} onClick={toggleComments}>No code comments</button>}
-              {RULE_IDEAS.map(([name, line]) => <button key={name} type="button" className="st-chip" title={line} aria-pressed={rules.split("\n").includes(line)} onClick={() => toggleRule(line)}>{name}</button>)}
+              {RULE_IDEAS.map(([name, line]) => { const mine = messageRules.some(([known]) => known === name); return <button key={name} type="button" className="st-chip" title={line} aria-pressed={rules.split("\n").includes(line) || mine} onClick={() => (mine ? pick({ rules: without(picked.rules, name) }) : toggleRule(line))}>{mine ? "✦ " : ""}{name}</button>; })}
             </div>
             {later && <p className="sh-s sh-t3">A rule ticked now applies to chats you start from now on.</p>}
-            {claude && <label className="st-check"><input type="checkbox" checked={tidy} onChange={(e) => { setTidy(e.target.checked); localStorage.setItem(TIDY_KEY, e.target.checked ? "on" : "off"); }} /><span className="sh-s">When it finishes, clean up the code with /simplify (costs extra tokens)</span></label>}
+            {claude && <label className="st-check"><input type="checkbox" checked={tidy} onChange={(e) => { pick({ tidy: e.target.checked }); localStorage.setItem(TIDY_KEY, e.target.checked ? "on" : "off"); }} /><span className="sh-s">When it finishes, clean up the code with /simplify (costs extra tokens)</span></label>}
             {checks.length > 0 && (
             <fieldset className="st-need">
               <legend className="sh-cap">Check the work by running</legend>

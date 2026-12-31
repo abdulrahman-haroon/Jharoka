@@ -92,6 +92,56 @@ pub fn set_role(store: &mut Store, key: &str, role: &str) -> Result<(), String> 
     Ok(())
 }
 
+#[derive(serde::Serialize)]
+pub struct ProjectChanges {
+    name: String,
+    role: String,
+    own: bool,
+    open: bool,
+    mine: Vec<String>,
+    changes: Option<crate::actions::Changes>,
+}
+
+fn edited_in(folder: &Path, own: &Path, files: &[String]) -> Vec<String> {
+    let slashed = |p: &Path| p.to_string_lossy().split(['/', '\\']).filter(|part| !part.is_empty()).collect::<Vec<_>>().join("/");
+    let root = format!("{}/", slashed(folder));
+    files
+        .iter()
+        .filter_map(|f| {
+            let full = slashed(&own.join(f));
+            full.get(..root.len()).filter(|head| head.eq_ignore_ascii_case(&root))?;
+            Some(full[root.len()..].to_string())
+        })
+        .collect()
+}
+
+#[tauri::command]
+pub async fn chat_projects(app: AppHandle, id: String) -> Result<Vec<ProjectChanges>, String> {
+    blocking(app, move |state| {
+        let chat = state.tasks.touched(&id)?;
+        let known = all(state);
+        let one = |name: String, role: String, folder: &Path, own: bool, open: bool| ProjectChanges {
+            name,
+            role,
+            own,
+            open,
+            mine: edited_in(folder, &chat.folder, &chat.files),
+            changes: crate::actions::git_changes(&folder.to_string_lossy()).ok(),
+        };
+        let mut out = vec![one(chat.project.clone(), String::new(), &chat.folder, true, !chat.isolated)];
+        for entry in chat.refs.iter().filter_map(|key| known.iter().find(|e| e.key == *key)) {
+            let open = assistant::folder_of(state, &entry.name).is_some_and(|f| same_folder(&f, &entry.path));
+            out.push(one(entry.name.clone(), entry.role.clone(), Path::new(&entry.path), false, open));
+        }
+        Ok(out)
+    })
+    .await
+}
+
+pub fn folder_named(state: &AppState, name: &str) -> Option<String> {
+    load(&file(state)).folders.into_iter().find(|path| crate::logs::project_name(path) == name)
+}
+
 fn all(state: &AppState) -> Vec<Entry> {
     let projects: Vec<(String, String)> = assistant::known_projects(state).into_iter().map(|p| (p.name, p.path)).collect();
     entries(&load(&file(state)), &projects)
@@ -182,6 +232,14 @@ pub async fn reference_forget(app: AppHandle, key: String) -> Result<(), String>
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_files_inside_a_project_count_as_its_edits() {
+        let own = std::path::Path::new("/work/Shop_FE");
+        let files = vec!["src/a.ts".to_string(), "/work//Billing_BE\\src/b.ts".to_string(), "/work/Billing_BE_old/c.ts".to_string()];
+        assert_eq!(super::edited_in(std::path::Path::new("/work/billing_be"), own, &files), ["src/b.ts"]);
+        assert_eq!(super::edited_in(own, own, &files), ["src/a.ts"]);
+    }
+
     use super::*;
 
     fn store() -> Store {

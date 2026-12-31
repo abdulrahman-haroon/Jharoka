@@ -41,20 +41,23 @@ type Props = {
   contextTokens: number | null;
   cacheUntil?: number;
   permission: ReactNode;
+  changed?: ReactNode;
   onPlugins?: () => void;
   onHandoff?: () => void;
 };
 
-export function SessionStrip({ busy, model, note, context, contextTokens, cacheUntil, permission, onPlugins, onHandoff }: Props) {
+export function SessionStrip({ busy, model, note, context, contextTokens, cacheUntil, permission, changed, onPlugins, onHandoff }: Props) {
   const level = contextLevel(contextTokens ?? 0, context);
   return (
     <>
     {!busy && !!contextTokens && <ContextNote used={contextTokens} level={level} cacheUntil={cacheUntil} />}
     <div className="ck-strip sh-s" aria-label="Session">
-      <span className="ck-strip-item">
-        {model}
-        {note && <span className="sh-t3">{note}</span>}
-      </span>
+      {(!!model || !!note) && (
+        <span className="ck-strip-item">
+          {model}
+          {note && <span className="sh-t3">{note}</span>}
+        </span>
+      )}
       {!!contextTokens && (
         <span className={`ck-strip-item ck-ctx-${level}`} title={`What this chat holds now${context != null ? `, ${context}% of its window` : ""}. Every step reads all of it again.`}>
           {level !== "ok" && <AlertIcon size={13} />}
@@ -63,6 +66,7 @@ export function SessionStrip({ busy, model, note, context, contextTokens, cacheU
       )}
       {!!cacheUntil && <CacheClock until={cacheUntil} />}
       {permission}
+      {changed}
       {(onHandoff || onPlugins) && (
         <span className="ck-strip-actions">
           {onHandoff && <button type="button" className={`ck-strip-item ck-strip-btn ${level === "handoff" ? "ck-strip-now" : ""}`} title="A short brief of this chat, to copy or to start fresh with. Uses no tokens." onClick={onHandoff}><ListIcon size={13} />Handoff</button>}

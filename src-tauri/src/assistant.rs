@@ -114,7 +114,7 @@ pub fn folder_of(state: &AppState, name: &str) -> Option<String> {
         std::fs::create_dir_all(&dir).ok()?;
         return Some(dir.to_string_lossy().into_owned());
     }
-    known_projects(state).into_iter().find(|p| p.name == name).map(|p| p.path)
+    known_projects(state).into_iter().find(|p| p.name == name).map(|p| p.path).or_else(|| crate::refs::folder_named(state, name))
 }
 
 pub fn request_nav(state: &AppState, nav: Nav) {
@@ -374,7 +374,7 @@ pub fn with_waiting_files<T>(state: &AppState, prompt: &str, send: impl FnOnce(&
     let pics = state.pics.lock().map(|mut p| std::mem::take(&mut *p)).unwrap_or_default();
     sync_screen(state);
     let images: Vec<Image> = pics.iter().filter(|p| p.text.is_none()).map(|p| p.image.clone()).collect();
-    let files: String = pics.iter().filter_map(|p| p.text.as_ref().map(|t| format!("\n\n{}{}\">\n{t}\n{}", workspace::FILE_OPEN, p.name.replace('"', "'"), workspace::FILE_CLOSE))).collect();
+    let files: String = pics.iter().filter_map(|p| p.text.as_deref().or((p.image.media_type == "application/pdf").then_some("(attached as a document)")).map(|t| crate::images::marker(&p.name, t))).collect();
     let sent = send(&format!("{prompt}{files}"), &images);
     if sent.is_err() && !pics.is_empty() {
         if let Ok(mut p) = state.pics.lock() {

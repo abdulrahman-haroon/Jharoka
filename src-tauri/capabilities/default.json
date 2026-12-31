@@ -185,6 +185,7 @@
     "allow-project-file",
     "allow-project-reveal",
     "allow-task-changes",
+    "allow-chat-projects",
     "allow-project-branch",
     "allow-code-git",
     "allow-git-commit",
