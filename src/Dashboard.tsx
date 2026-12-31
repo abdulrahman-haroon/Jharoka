@@ -37,7 +37,7 @@ import { WorklistHome } from "./views/WorklistHome";
 import { CockpitView, type CockpitTarget } from "./views/CockpitView";
 import { CodeView } from "./views/CodeView";
 import { CodeChat } from "./components/code/CodeChat";
-import { CODE_EVENT, openCode } from "./features/code";
+import { CODE_EVENT, openCode, type CodeRequest } from "./features/code";
 import { LOCAL_EVENT } from "./features/localModels";
 import { Palette } from "./components/Palette";
 import { TitleBar } from "./components/ide/TitleBar";
@@ -73,6 +73,13 @@ function readList(json: string): string[] {
   } catch {
     return [];
   }
+}
+
+const fileTabId = (r: CodeRequest) => `file:${JSON.stringify([r.project, r.path, !!r.diff])}`;
+
+function fileOf(id: string): { project: string; path: string; diff: boolean } {
+  const [project, path, diff] = JSON.parse(id.slice(5));
+  return { project, path, diff };
 }
 
 function savedChats(): ChatTab[] {
@@ -125,8 +132,21 @@ export default function Dashboard() {
     if (localStorage.getItem("agentpulse.codeProject") !== name) openCode({ project: name });
   }, []);
 
+  const [fileTabsJson, setFileTabs] = useStored("agentpulse.fileTabs", "[]");
+  const fileTabs = readList(fileTabsJson);
+  const [fileTab, setFileTab] = useState("");
+  useEffect(() => { if (page !== "code") setFileTab(""); }, [page]);
   useEffect(() => {
-    const show = () => { if (pageRef.current.page !== "code") returnTo.current = pageRef.current; setOpenSessionId(null); setMenu(false); setPage("code"); };
+    const show = (e: Event) => {
+      const request = (e as CustomEvent<CodeRequest>).detail;
+      const id = request.path ? fileTabId(request) : "";
+      if (id) setFileTabs(JSON.stringify([...readList(localStorage.getItem("agentpulse.fileTabs") ?? "[]").filter((x) => x !== id), id].slice(-12)));
+      setFileTab(id);
+      if (pageRef.current.page !== "code") returnTo.current = pageRef.current;
+      setOpenSessionId(null);
+      setMenu(false);
+      setPage("code");
+    };
     window.addEventListener(CODE_EVENT, show);
     return () => window.removeEventListener(CODE_EVENT, show);
   }, []);
@@ -266,7 +286,7 @@ export default function Dashboard() {
   };
 
   const [workMode, setWorkMode] = useStored("agentpulse.workMode", "cockpit");
-  useEffect(() => { if (page === "cockpit" || page === "code") setWorkMode(page); }, [page, setWorkMode]);
+  useEffect(() => { if (page === "cockpit" || (page === "code" && !fileTab)) setWorkMode(page); }, [page, fileTab, setWorkMode]);
   const showCode = () => {
     const name = cockpit.project || infos[0]?.name;
     setMenu(false);
@@ -322,6 +342,7 @@ export default function Dashboard() {
     setChats(place);
   }, []);
   const followCode = (project: string, chatOpen: boolean) => {
+    if (fileTab) return fileOf(fileTab).project === project ? undefined : setFileTab("");
     if (chatOpen || chats.find((t) => tabKey(t) === selected)?.project === project) return;
     onSelected({ project, task: null, session: null, title: "New task" });
   };
@@ -359,7 +380,7 @@ export default function Dashboard() {
   };
   const inCode = page === "code" && !openSessionId;
   const workspaceInCode = useRef(workMode === "code");
-  if (page === "cockpit" || page === "code") workspaceInCode.current = page === "code";
+  if (page === "cockpit" || (page === "code" && !fileTab)) workspaceInCode.current = page === "code";
   const closeChat = (tab: ChatTab) => (draftKeys(tab).some(hasDraft) ? setClosing(tab) : removeChat(tab));
   const removeChat = (tab: ChatTab) => {
     draftKeys(tab).forEach(dropDraft);
@@ -471,6 +492,10 @@ export default function Dashboard() {
     ...chats.map((t) => (!t.task && !t.session
       ? workspaceInCode.current ? { id: tabKey(t), label: t.project, title: `${t.project} in Code`, icon: <CodeIcon size={13} /> } : { id: tabKey(t), label: "New task", title: "New task", icon: null }
       : { id: tabKey(t), draggableInto: true, label: nameOf(t), title: `${t.project}: ${nameOf(t)}`, icon: <><ProjectMark project={t.project} />{agentOf(t) && <span className="tab-agent" role="img" aria-label={providerName(agentOf(t)!)}><AgentIcon provider={agentOf(t)!} /></span>}</> })),
+    ...fileTabs.map((id) => {
+      const f = fileOf(id);
+      return { id, label: f.path.slice(f.path.lastIndexOf("/") + 1), title: `${f.project}: ${f.path}${f.diff ? " (changes)" : ""}`, icon: <><ProjectMark project={f.project} /><CodeIcon size={13} /></> };
+    }),
     ...(openSessionId ? [detailsTab(details.id === openSessionId ? details.title : "")] : []),
   ];
   const tabIds = arrange(candidates.map((t) => t.id), openOrder, pinnedTabs);
@@ -486,12 +511,23 @@ export default function Dashboard() {
   const openTab = (id: string) => {
     if (id.startsWith("page:")) return navigate(lastIn(id.slice(5)));
     if (id.startsWith("grid:")) return openGrid(id.slice(5));
+    if (id.startsWith("file:")) {
+      const f = fileOf(id);
+      return openCode({ ...f, changes: f.diff, back: true });
+    }
+    setFileTab("");
     const chat = chats.find((t) => tabKey(t) === id);
     if (chat) (workspaceInCode.current ? chatInCode : openChat)(chat);
   };
   const closeTab = (id: string) => {
     if (pinnedTabs.includes(id)) setPins(JSON.stringify(pinnedTabs.filter((p) => p !== id)));
     if (id.startsWith("page:")) return closePage(id);
+    if (id.startsWith("file:")) {
+      const here = activeTab === id;
+      setFileTabs(JSON.stringify(fileTabs.filter((x) => x !== id)));
+      if (here) goBack(id);
+      return;
+    }
     const chat = chats.find((t) => tabKey(t) === id);
     if (chat) closeChat(chat);
     else goBack(id);
@@ -500,6 +536,7 @@ export default function Dashboard() {
     const gone = new Set(ids.filter((id) => !chats.some((t) => tabKey(t) === id && draftKeys(t).some(hasDraft))));
     const shown = activeTab;
     dropPages(gone);
+    setFileTabs(JSON.stringify(fileTabs.filter((id) => !gone.has(id))));
     setChats((all) => all.filter((t) => !gone.has(tabKey(t))));
     if (gone.has("session")) setOpenSessionId(null);
     if (gone.has(shown)) openTab(keep);
@@ -510,7 +547,7 @@ export default function Dashboard() {
     if (!chat || !(chat.task || chat.session)) return [];
     return [...grids.map((g) => ({ label: `Add to ${g.name}`, run: () => intoGrid(g.id, chat) })), { label: "Add to new group", run: () => makeGrid(chat) }];
   };
-  const activeTab = openSessionId ? "session" : page === "grid" ? `grid:${grid?.id}` : page === "cockpit" || page === "code" ? selected : hubTab(page);
+  const activeTab = openSessionId ? "session" : page === "grid" ? `grid:${grid?.id}` : page === "code" && fileTab ? fileTab : page === "cockpit" || page === "code" ? selected : hubTab(page);
   const recent = useRef<string[]>([]);
   useEffect(() => {
     if (!activeTab) return;

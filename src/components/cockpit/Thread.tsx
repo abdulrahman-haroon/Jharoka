@@ -86,26 +86,33 @@ function usePaths(id: string) {
   return { lightbox, open: id ? open : null, alert };
 }
 
-export function Feed({ children, follow }: { children: ReactNode; follow: unknown }) {
+const places = new Map<string, number>();
+
+export function Feed({ children, follow, at = "" }: { children: ReactNode; follow: unknown; at?: string }) {
   const box = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
+  const want = useRef<number | undefined>(undefined);
   const pinned = useRef(true);
+  const place = () => `${at}@${box.current!.offsetWidth}`;
   const lastTop = useRef(0);
   const touched = useRef(0);
-  const touch = () => { touched.current = Date.now(); };
+  const touch = () => { touched.current = Date.now(); want.current = undefined; };
   const hold = () => {
     touched.current = Infinity;
+    want.current = undefined;
     window.addEventListener("pointerup", touch, { once: true });
   };
   const [away, setAway] = useState({ top: false, bottom: false });
 
   const measure = () => {
     const el = box.current;
-    if (!el) return;
+    if (!el || want.current !== undefined) return;
     const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
     const byUser = Date.now() - touched.current < 1000;
-    pinned.current = gap < 80 || (pinned.current && (!byUser || el.scrollTop >= lastTop.current));
+    pinned.current = (gap < 80 && (byUser || pinned.current)) || (pinned.current && (!byUser || el.scrollTop >= lastTop.current));
     lastTop.current = el.scrollTop;
+    if (at && pinned.current) places.delete(place());
+    else if (at) places.set(place(), el.scrollTop);
     const next = { top: el.scrollTop > 600, bottom: gap > 240 };
     setAway((cur) => (cur.top === next.top && cur.bottom === next.bottom ? cur : next));
   };
@@ -113,19 +120,28 @@ export function Feed({ children, follow }: { children: ReactNode; follow: unknow
     const el = box.current;
     if (el) el.scrollTop = el.scrollHeight;
   };
+  const restore = () => {
+    const el = box.current;
+    if (!el || want.current === undefined || el.scrollHeight - el.clientHeight < want.current) return;
+    el.scrollTop = want.current;
+    want.current = undefined;
+  };
 
   useEffect(() => { if (pinned.current) toBottom(); }, [follow]);
   useEffect(() => {
     const thread = box.current?.closest(".ck-thread");
-    const latest = () => { pinned.current = true; toBottom(); };
+    const latest = () => { want.current = undefined; pinned.current = true; toBottom(); };
     thread?.addEventListener("ck-sent", latest);
     return () => thread?.removeEventListener("ck-sent", latest);
   }, []);
   useEffect(() => {
     const content = inner.current;
     if (!content) return;
-    toBottom();
-    const watch = new ResizeObserver(() => { if (pinned.current) toBottom(); measure(); });
+    want.current = places.get(place());
+    pinned.current = want.current === undefined;
+    if (pinned.current) toBottom();
+    else restore();
+    const watch = new ResizeObserver(() => { restore(); if (pinned.current) toBottom(); measure(); });
     watch.observe(content);
     watch.observe(box.current!);
     return () => watch.disconnect();
@@ -134,6 +150,7 @@ export function Feed({ children, follow }: { children: ReactNode; follow: unknow
   const jump = (top: boolean) => {
     const el = box.current;
     if (!el) return;
+    want.current = undefined;
     pinned.current = !top;
     el.scrollTo({ top: top ? 0 : el.scrollHeight, behavior: "smooth" });
   };
@@ -307,7 +324,7 @@ export function TaskThread({ t, onChange, onError, onFix }: { t: AgentTask; onCh
   const { lightbox, open, alert } = usePaths(t.session_id ?? t.resumed ?? "");
   return (
     <OpenPath.Provider value={open}>
-    <Feed follow={`${t.items.length}:${t.pending.length}:${t.status}`}>
+    <Feed key={t.id} at={t.id} follow={`${t.items.length}:${t.pending.length}:${t.status}`}>
       {lightbox.node}
       {list.map((b, i) => (b.kind === "you"
         ? <YouBubble key={i} taskId={t.id} text={b.text} sent={b.sent} onOpen={lightbox.open} />
@@ -368,7 +385,7 @@ export function SessionThread({ id, provider, running, agent }: { id: string; pr
   }, [id, running, agent]);
   return (
     <OpenPath.Provider value={paths.open}>
-    <Feed follow={data}>
+    <Feed key={`${id}:${agent ?? ""}`} at={`${id}:${agent ?? ""}`} follow={data}>
       {lightbox.node}
       {error && <p className="sh-error" role="alert">{error}</p>}
       {!data && !error && <p className="sh-s sh-t3 ck-center">Reading the conversation…</p>}

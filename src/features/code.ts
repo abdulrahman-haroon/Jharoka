@@ -5,7 +5,7 @@ let pending: CodeRequest | null = null;
 
 export function openCode(request: CodeRequest) {
   pending = request;
-  window.dispatchEvent(new Event(CODE_EVENT));
+  window.dispatchEvent(new CustomEvent(CODE_EVENT, { detail: request }));
 }
 
 export function takeCode() {
