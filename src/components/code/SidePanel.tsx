@@ -22,6 +22,8 @@ export function FileMark({ name }: { name: string }) {
 
 type TreeProps = { project: string; expanded: ReadonlySet<string>; onToggle: (dir: string) => void; active: string; changes: CodeChange[]; stamp: number; onOpen: Open };
 
+const intoView = (el: HTMLElement | null) => el?.scrollIntoView({ block: "nearest" });
+
 export function Tree({ project, expanded, onToggle, active, changes, stamp, onOpen }: TreeProps) {
   const [entries, setEntries] = useState<Record<string, FileEntry[]>>({});
   const [error, setError] = useState("");
@@ -45,7 +47,7 @@ export function Tree({ project, expanded, onToggle, active, changes, stamp, onOp
       const dirty = e.dir && changes.some((c) => c.path.startsWith(`${path}/`));
       return (
         <li key={path}>
-          <button type="button" className={`code-row ${active === path ? "code-row-on" : ""} ${status || dirty ? "code-row-dirty" : ""}`} style={{ paddingLeft: 8 + depth * 12 }} aria-expanded={e.dir ? open : undefined} title={path} data-path={path} onClick={() => (e.dir ? onToggle(path) : onOpen({ path }))} onDoubleClick={() => !e.dir && onOpen({ path }, true)}>
+          <button type="button" ref={active === path ? intoView : undefined} className={`code-row ${active === path ? "code-row-on" : ""} ${status || dirty ? "code-row-dirty" : ""}`} style={{ paddingLeft: 8 + depth * 12 }} aria-expanded={e.dir ? open : undefined} title={path} data-path={path} onClick={() => (e.dir ? onToggle(path) : onOpen({ path }))} onDoubleClick={() => !e.dir && onOpen({ path }, true)}>
             <span className={`code-chev ${open ? "code-chev-open" : ""}`} aria-hidden="true">{e.dir && <ChevronIcon size={12} />}</span>
             {e.dir ? <FolderIcon size={14} /> : <FileMark name={e.name} />}
             <span className="code-name">{e.name}</span>

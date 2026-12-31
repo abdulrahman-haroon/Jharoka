@@ -326,6 +326,7 @@ export default function Dashboard() {
     onSelected({ project, task: null, session: null, title: "New task" });
   };
   const openChat = (tab: ChatTab) => {
+    if (!tab.task && !tab.session && workspaceInCode.current) return openCode({ project: tab.project });
     const task = agentTasks.some((t) => t.id === tab.task) ? tab.task : null;
     openCockpit(tab.project, { task, session: tab.session, fresh: !task && !tab.session });
   };
@@ -357,7 +358,7 @@ export default function Dashboard() {
     openCode({ project: tab.project, chat: true });
   };
   const inCode = page === "code" && !openSessionId;
-  const workspaceInCode = useRef(false);
+  const workspaceInCode = useRef(workMode === "code");
   if (page === "cockpit" || page === "code") workspaceInCode.current = page === "code";
   const closeChat = (tab: ChatTab) => (draftKeys(tab).some(hasDraft) ? setClosing(tab) : removeChat(tab));
   const removeChat = (tab: ChatTab) => {
@@ -468,7 +469,7 @@ export default function Dashboard() {
       return { id: `grid:${g.id}`, label: `${g.name} (${g.panes.length})`, title: `${g.name}: ${g.panes.length} chats side by side`, fixed: true, drop: true, icon: <><GridIcon size={13} />{dot && <span className={`sh-dot sh-${dot}`} role="img" aria-label={dot === "need" ? "needs you" : "working"} />}</> };
     }),
     ...chats.map((t) => (!t.task && !t.session
-      ? inCode ? { id: tabKey(t), label: t.project, title: `${t.project} in Code`, icon: <CodeIcon size={13} /> } : { id: tabKey(t), label: "New task", title: "New task", icon: null }
+      ? workspaceInCode.current ? { id: tabKey(t), label: t.project, title: `${t.project} in Code`, icon: <CodeIcon size={13} /> } : { id: tabKey(t), label: "New task", title: "New task", icon: null }
       : { id: tabKey(t), draggableInto: true, label: nameOf(t), title: `${t.project}: ${nameOf(t)}`, icon: <><ProjectMark project={t.project} />{agentOf(t) && <span className="tab-agent" role="img" aria-label={providerName(agentOf(t)!)}><AgentIcon provider={agentOf(t)!} /></span>}</> })),
     ...(openSessionId ? [detailsTab(details.id === openSessionId ? details.title : "")] : []),
   ];

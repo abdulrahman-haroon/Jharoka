@@ -1,5 +1,6 @@
+import { convertFileSrc } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
-import { availableProjectEditors, codeBlob, codeGit, openProjectEditor, projectFile, projectFind, projectMedia, projectReveal, type CodeGit, type FileHit, type ProjectEditor } from "../api";
+import { availableProjectEditors, codeBlob, codeGit, openProjectEditor, projectFile, projectFind, projectMedia, projectPreview, projectReveal, type CodeGit, type FileHit, type ProjectEditor } from "../api";
 import { blobUrl, Media } from "../components/Media";
 import { EditorMark } from "../components/EditorMark";
 import { CodePane, type Cursor } from "../components/code/CodePane";
@@ -17,6 +18,18 @@ import { useStored } from "../features/useStored";
 import "../code.css";
 
 type Tab = { id: string; path: string; rev?: string };
+function HtmlPreview({ project, path }: { project: string; path: string }) {
+  const [src, setSrc] = useState("");
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let live = true;
+    projectPreview(project, path).then((at) => live && setSrc(`${convertFileSrc("", "preview")}${at}/${path.split("/").map(encodeURIComponent).join("/")}`), (e) => live && setError(String(e)));
+    return () => { live = false; };
+  }, [project, path]);
+  if (error) return <p className="code-empty">{error}</p>;
+  return src ? <iframe className="code-html" sandbox="" src={src} title={`Preview of ${path}`} /> : <p className="code-empty">Loading…</p>;
+}
+
 type State = { tabs: Tab[]; active: string; preview: string; expanded: string[]; view?: View };
 type Content =
   | { kind: "text"; text: string; original?: string; truncated?: boolean }
@@ -250,7 +263,9 @@ export function CodeView({ onAdd, infos, fallback, chat, onBack, onProject }: { 
       if (r.path) {
         const rev = r.diff ? "work" : undefined;
         const id = tabId(r.path, rev);
-        next = { ...next, tabs: next.tabs.some((t) => t.id === id) ? next.tabs : [...next.tabs, { id, path: r.path, rev }], active: id };
+        const parts = r.path.split("/").slice(0, -1);
+        const expanded = [...new Set([...next.expanded, ...parts.map((_, i) => parts.slice(0, i + 1).join("/"))])];
+        next = { ...next, expanded, tabs: next.tabs.some((t) => t.id === id) ? next.tabs : [...next.tabs, { id, path: r.path, rev }], active: id };
       }
       kept.set(r.project, next);
       setState(next);
@@ -296,7 +311,8 @@ export function CodeView({ onAdd, infos, fallback, chat, onBack, onProject }: { 
 
   const shown = content && tab && content.id === tab.id ? content.value : null;
   const markdown = !!tab && !tab.rev && /\.(md|markdown|mdx)$/i.test(tab.path);
-  const preview = markdown && !source.has(tab.id);
+  const page = !!tab && !tab.rev && /\.html?$/i.test(tab.path);
+  const preview = (markdown || page) && !source.has(tab.id);
   const changed = !!tab && !tab.rev && !!git?.changes.some((c) => c.path === tab.path);
   const lines = useMemo(() => (shown?.kind === "text" ? shown.text.split("\n").length : 0), [shown]);
   const active = tab ? (tab.rev ? `${tab.rev}:${tab.path}` : tab.path) : "";
@@ -371,7 +387,7 @@ export function CodeView({ onAdd, infos, fallback, chat, onBack, onProject }: { 
                 <button key={i} type="button" title="Show in the explorer" onClick={() => reveal(all.slice(0, Math.min(i + 1, all.length - 1)).join("/") || part)}>{part}</button>
               ))}
             </nav>
-            {markdown && (
+            {(markdown || page) && (
               <span className="code-seg">
                 <button type="button" aria-pressed={preview} onClick={() => setSource((s) => { const n = new Set(s); n.delete(tab.id); return n; })}>Preview</button>
                 <button type="button" aria-pressed={!preview} onClick={() => setSource((s) => new Set(s).add(tab.id))}>Source</button>
@@ -387,6 +403,7 @@ export function CodeView({ onAdd, infos, fallback, chat, onBack, onProject }: { 
             {tab.rev && <button type="button" className="code-act" onClick={() => open({ path: tab.path }, true)}>Open file</button>}
             {git?.repo && <button type="button" className="code-act" onClick={() => { setHistoryPath(tab.path); setView("history"); }}>File history</button>}
             {!preview && shown?.kind === "text" && <button type="button" className="code-act" aria-pressed={wrap === "1"} onClick={() => setWrap(wrap === "1" ? "" : "1")}>Wrap</button>}
+            {!tab.rev && <button type="button" className="code-act" title="Show this file in File Explorer" onClick={() => projectReveal(project, tab.path).catch((e) => setNote(String(e)))}>Show in folder</button>}
             <button type="button" className="code-act" onClick={() => navigator.clipboard.writeText(tab.path).then(() => setNote("Path copied."), () => setNote("Couldn't copy."))}>Copy path</button>
           </div>
         )}
@@ -405,7 +422,8 @@ export function CodeView({ onAdd, infos, fallback, chat, onBack, onProject }: { 
           {tab && !shown && <p className="code-empty">Loading…</p>}
           {shown?.kind === "note" && <p className="code-empty">{shown.note}</p>}
           {shown?.kind === "media" && <ProjectMedia key={tab!.id} project={project} path={tab!.path} type={shown.type} size={shown.size} />}
-          {shown?.kind === "text" && preview && <div className="code-preview"><Markdown text={shown.text} /></div>}
+          {shown?.kind === "text" && preview && markdown && <div className="code-preview"><Markdown text={shown.text} /></div>}
+          {shown?.kind === "text" && preview && page && <HtmlPreview key={`${tab!.id}:${stamp}`} project={project} path={tab!.path} />}
           {shown?.kind === "text" && !preview && <CodePane key={tab!.id} path={tab!.path} text={shown.text} original={shown.original} sideBySide={split === "1"} wrap={wrap === "1"} line={line} onCursor={setCursor} onLanguage={setLanguage} />}
         </div>
         <footer className="code-status-bar">

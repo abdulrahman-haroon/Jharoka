@@ -186,6 +186,7 @@ fn main() {
         "project_find",
         "project_file",
         "project_reveal",
+        "project_preview",
         "task_changes",
         "chat_projects",
         "project_branch",

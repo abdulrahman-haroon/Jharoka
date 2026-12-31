@@ -37,6 +37,7 @@ mod piper;
 mod policy;
 mod pricing;
 mod projectfiles;
+mod preview;
 mod push;
 mod recap;
 mod remote;
@@ -69,6 +70,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Manager, State as TauriState, WindowEvent};
 
 struct AppState {
+    previews: preview::Previews,
     claude_dir: PathBuf,
     codex_dir: PathBuf,
     pack_offer: Mutex<Option<PathBuf>>,
@@ -3370,6 +3372,7 @@ pub fn run() {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)));
     }
     builder
+        .register_uri_scheme_protocol("preview", |ctx, request| preview::serve(ctx.app_handle(), ctx.webview_label(), request.uri().path()))
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
@@ -3576,6 +3579,7 @@ pub fn run() {
             assistant::project_find,
             assistant::project_file,
             assistant::project_reveal,
+            preview::project_preview,
             assistant::task_changes,
             refs::chat_projects,
             assistant::project_branch,
@@ -3625,6 +3629,7 @@ pub fn run() {
             let turns = Arc::new(snapshot::Store::load(&data));
             app.manage(AppState {
                 turns: turns.clone(),
+                previews: Default::default(),
                 mutes: Mutex::new(mutes::load(&mutes_path)),
                 mutes_path,
                 groups_path,

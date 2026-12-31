@@ -626,6 +626,7 @@ export type FileView = { path: string; text: string; truncated: boolean; binary:
 export const projectTree = (project: string, path: string) => invoke<FileEntry[]>("project_tree", { project, path });
 export type FileHit = { path: string; dir: boolean };
 export const projectFind = (project: string, query: string) => invoke<FileHit[]>("project_find", { project, query });
+export const projectPreview = (project: string, path: string) => invoke<number>("project_preview", { project, path });
 export const projectReveal = (project: string, path: string) => invoke<void>("project_reveal", { project, path });
 export const projectFile = (project: string, path: string) => invoke<FileView>("project_file", { project, path });
 export const projectBranch = (project: string) => invoke<string | null>("project_branch", { project });
