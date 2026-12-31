@@ -104,7 +104,7 @@ function savedCommands(agent: string): { commands: string[]; help: Record<string
   return { commands: [], help: {} };
 }
 
-function RunningCard({ agents, total, commands, onOpen }: { agents: Agent[]; total: number; commands: Session["background"]; onOpen?: (a: Agent) => void }) {
+function RunningCard({ agents, total, commands, onOpen }: { agents: Agent[]; total: number; commands: Session["background"]; onOpen: (a: Agent) => void }) {
   const [open, setOpen] = useState(false);
   const running = agents.filter((a) => a.running);
   const spin = <span className="ck-agents-spin" aria-hidden="true" />;
@@ -123,13 +123,13 @@ function RunningCard({ agents, total, commands, onOpen }: { agents: Agent[]; tot
           <ul>
             {[...running, ...agents.filter((a) => !a.running)].map((a) => (
               <li key={a.id}>
-                <button type="button" className="ck-agents-row" disabled={!onOpen} onClick={() => onOpen?.(a)} title={onOpen ? "See what this agent is doing" : "This agent does not keep a separate log to open"}>
+                <button type="button" className="ck-agents-row" onClick={() => onOpen(a)} title="See what this agent is doing">
                   {a.running ? spin : done}
                   <span className="ck-agents-kind">{a.kind}</span>
                   <span className="ck-agents-what">{a.description || "Working"}</span>
                   {a.background && <span className="ck-agents-bg">background</span>}
                   <span className="ck-agents-time sh-t3">{a.started ? since(a.started) : ""}</span>
-                  {onOpen && <span className="ck-agents-open sh-accent-t">View</span>}
+                  <span className="ck-agents-open sh-accent-t">View</span>
                 </button>
               </li>
             ))}
@@ -255,7 +255,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
   const copilotSeen = history.filter((s) => s.provider === "copilot").map((s) => s.model ?? "");
   const row = sel.kind === "session" ? history.find((s) => s.id === sel.id) ?? null : null;
   const [approvalsOn, setApprovalsOn] = useState(true);
-  const projectChanges = useProjectChanges(task);
+  const projectChanges = useProjectChanges(task, row?.id);
   const [showChanges, setShowChanges] = useState(0);
   useEffect(() => { getSettings().then((s) => setApprovalsOn(s.approvals.enabled)).catch(() => {}); }, []);
   const liveSession = data?.sessions.find((s) => s.id === (task?.session_id ?? (sel.kind === "session" ? sel.id : undefined))) ?? null;
@@ -544,7 +544,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
         )}
         {!openAgent && liveSession && (() => {
           const agents = liveSession.agents;
-          return (agents.length > 0 || liveSession.background.length > 0) && <div className="ck-bg"><RunningCard agents={agents} total={liveSession.agents_total} commands={liveSession.background} onOpen={liveSession.provider === "claude" || liveSession.provider === "local" ? setOpenAgent : undefined} /></div>;
+          return (agents.length > 0 || liveSession.background.length > 0) && <div className="ck-bg"><RunningCard agents={agents} total={liveSession.agents_total} commands={liveSession.background} onOpen={setOpenAgent} /></div>;
         })()}
         {task && !openAgent && <TaskThread t={task} onChange={onChange} onError={setError} onFix={task.status === "stopped" || task.status === "error" ? undefined : (text) => (task.status === "idle" ? taskSend(task.id, text, []) : taskQueue(task.id, text, [])).then(onChange).catch((e) => { setError(String(e)); throw e; })} />}
         {openAgent && (

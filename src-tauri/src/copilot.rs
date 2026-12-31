@@ -164,6 +164,9 @@ pub fn ingest(d: &mut FileData, line: &str, session: &str) {
     let Some(kind) = v["type"].as_str() else { return };
     let p = if v["data"].is_object() { &v["data"] } else if v["payload"].is_object() { &v["payload"] } else { &v };
     let ts = v["timestamp"].as_str().and_then(|t| t.parse::<Timestamp>().ok());
+    if v["agentId"].is_string() && matches!(kind, "user.message" | "assistant.turn_start" | "session.model_change") {
+        return;
+    }
     let m = d.meta.entry(session.to_string()).or_default();
     m.provider = Provider::Copilot;
     if m.entrypoint.is_empty() {
@@ -299,6 +302,18 @@ mod tests {
         assert_eq!(got.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["claude-opus-5.6"]);
         assert_eq!(got[0].efforts, ["low", "max"]);
         assert!(models_from_log("nothing here").is_empty());
+    }
+
+    #[test]
+    fn a_sub_agents_lines_never_change_the_chat() {
+        let d = feed(&[
+            r#"{"type":"session.start","data":{"selectedModel":"gpt-5","context":{"cwd":"C:\\code\\demo"}},"timestamp":"2026-06-15T12:00:00Z"}"#,
+            r#"{"type":"user.message","data":{"content":"mine"},"timestamp":"2026-06-15T12:00:01Z"}"#,
+            r#"{"type":"session.model_change","data":{"newModel":"claude-haiku-5"},"agentId":"agent-1","timestamp":"2026-06-15T12:00:02Z"}"#,
+            r#"{"type":"user.message","data":{"content":"its task","source":"agent-1"},"agentId":"agent-1","timestamp":"2026-06-15T12:00:03Z"}"#,
+        ]);
+        let m = &d.meta["cs1"];
+        assert_eq!((m.last_prompt.as_str(), m.model.as_deref(), d.turns["cs1"].len()), ("mine", Some("gpt-5"), 1));
     }
 
     #[test]

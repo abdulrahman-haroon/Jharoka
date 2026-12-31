@@ -118,7 +118,23 @@ fn edited_in(folder: &Path, own: &Path, files: &[String]) -> Vec<String> {
 #[tauri::command]
 pub async fn chat_projects(app: AppHandle, id: String) -> Result<Vec<ProjectChanges>, String> {
     blocking(app, move |state| {
-        let chat = state.tasks.touched(&id)?;
+        let live = state.tasks.touched(&id);
+        let session = match &live {
+            Ok(chat) => chat.session.clone(),
+            Err(_) => Some(id.clone()),
+        };
+        let logs = session.as_ref().and_then(|id| state.cache.lock().ok()?.session_files().remove(id)).unwrap_or_default();
+        let past = crate::transcript::referenced_paths(&logs);
+        let chat = match live {
+            Ok(chat) => chat,
+            Err(_) if past.is_empty() => return Ok(Vec::new()),
+            Err(_) => {
+                let cwd = state.cache.lock().map_err(|e| e.to_string())?.meta().get(id.as_str()).map(|m| m.cwd.clone()).ok_or("This chat's folder is unknown.")?;
+                let project = crate::logs::project_name(&cwd);
+                let folder = assistant::project_root(state, &project)?;
+                crate::workspace::Touched { project, folder, files: Vec::new(), refs: Vec::new(), isolated: false, session }
+            }
+        };
         let known = all(state);
         let one = |name: String, role: String, folder: &Path, own: bool, open: bool| ProjectChanges {
             name,
@@ -129,7 +145,8 @@ pub async fn chat_projects(app: AppHandle, id: String) -> Result<Vec<ProjectChan
             changes: crate::actions::git_changes(&folder.to_string_lossy()).ok(),
         };
         let mut out = vec![one(chat.project.clone(), String::new(), &chat.folder, true, !chat.isolated)];
-        for entry in chat.refs.iter().filter_map(|key| known.iter().find(|e| e.key == *key)) {
+        let earlier = known.iter().filter(|e| !chat.refs.contains(&e.key) && past.iter().any(|p| same_folder(p, &e.path)) && !same_folder(&chat.folder.to_string_lossy(), &e.path));
+        for entry in chat.refs.iter().filter_map(|key| known.iter().find(|e| e.key == *key)).chain(earlier) {
             let open = assistant::folder_of(state, &entry.name).is_some_and(|f| same_folder(&f, &entry.path));
             out.push(one(entry.name.clone(), entry.role.clone(), Path::new(&entry.path), false, open));
         }

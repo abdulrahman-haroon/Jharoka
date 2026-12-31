@@ -53,7 +53,7 @@ pub struct Item {
     pub id: String,
 }
 
-const MAX_CALL_CHARS: usize = 1500;
+pub(crate) const MAX_CALL_CHARS: usize = 1500;
 const WITH_OUTPUT: [&str; 4] = ["Bash", "PowerShell", "Grep", "Glob"];
 
 pub(crate) fn tool_item(name: &str, input: &Value, id: &str) -> Item {
@@ -253,6 +253,7 @@ pub struct Touched {
     pub files: Vec<String>,
     pub refs: Vec<String>,
     pub isolated: bool,
+    pub session: Option<String>,
 }
 
 const REMOTE_REQUEST: &str = "jharoka-remote";
@@ -1227,7 +1228,7 @@ impl Tasks {
     }
 
     pub fn touched(&self, id: &str) -> Result<Touched, String> {
-        self.with(id, |e| Touched { project: e.task.project.clone(), folder: e.task.folder().to_path_buf(), files: e.task.files.clone(), refs: e.task.refs.clone(), isolated: e.task.worktree.is_some() })
+        self.with(id, |e| Touched { project: e.task.project.clone(), folder: e.task.folder().to_path_buf(), files: e.task.files.clone(), refs: e.task.refs.clone(), isolated: e.task.worktree.is_some(), session: e.task.session_id.clone().or_else(|| e.task.resumed.clone()) })
     }
 
     pub fn set_worktree(&self, id: &str, copy: crate::isolation::Worktree) -> Result<(), String> {

@@ -6,11 +6,18 @@
 //! - `event_msg`: user_message, task_started / task_complete / turn_aborted (state),
 //!   token_count (per-response usage + the plan's rate limits)
 
-use crate::logs::{self, FileData, PlanLimit, Provider, Request};
+use crate::logs::{self, FileData, PlanLimit, Provider, Request, SubAgent};
 use crate::pricing;
 use crate::turns;
 use jiff::Timestamp;
 use serde_json::Value;
+
+pub struct SubThread {
+    pub id: String,
+    pub parent: String,
+    project: String,
+    own_from: u64,
+}
 
 pub fn ingest(d: &mut FileData, line: &str, fallback: &str) {
     // Cheap skip: most lines are large response items we don't need.
@@ -21,7 +28,30 @@ pub fn ingest(d: &mut FileData, line: &str, fallback: &str) {
     let ts = v["timestamp"].as_str().and_then(|t| t.parse::<Timestamp>().ok());
     let p = &v["payload"];
     let kind = v["type"].as_str().unwrap_or("");
+    if d.thread.is_some() {
+        return sub_agent(d, &v, ts);
+    }
     if kind == "session_meta" {
+        if d.session.as_deref().is_some_and(|s| p["id"].as_str() != Some(s)) {
+            return;
+        }
+        if let Some(thread) = sub_thread(p) {
+            d.session = Some(thread.id.clone());
+            let path = p["agent_path"].as_str().unwrap_or_default();
+            let agent = SubAgent {
+                id: thread.id.clone(),
+                session: thread.parent.clone(),
+                kind: logs::one_line(p["agent_nickname"].as_str().unwrap_or("subagent"), 40),
+                description: logs::one_line(&path.rsplit('/').next().unwrap_or_default().replace('_', " "), 120),
+                background: true,
+                started: ts,
+                last: ts,
+                ..Default::default()
+            };
+            d.agents.insert(thread.id.clone(), agent);
+            d.thread = Some(thread);
+            return;
+        }
         if let Some(id) = p["id"].as_str().filter(|id| !id.is_empty()) {
             d.session = Some(id.to_string());
         }
@@ -68,39 +98,84 @@ pub fn ingest(d: &mut FileData, line: &str, fallback: &str) {
         ("event_msg", "task_complete" | "turn_complete" | "turn_aborted") => m.last_stop = Some("end_turn".into()),
         ("event_msg", "token_count") => {
             let project = if m.cwd.is_empty() { "unknown".to_string() } else { logs::project_name(&m.cwd) };
-            let total = p["info"]["total_token_usage"]["total_tokens"].as_u64();
-            let last = &p["info"]["last_token_usage"];
-            // The same snapshot is often logged twice; the running total tells them apart.
-            if let (Some(ts), Some(total), true) = (ts, total, last.is_object()) {
-                if total != d.total {
-                    d.total = total;
-                    let n = |k: &str| last[k].as_u64().unwrap_or(0);
-                    let (input, cached, output) = (n("input_tokens"), n("cached_input_tokens"), n("output_tokens"));
-                    let model = d.model.clone().unwrap_or_else(|| "unknown".into());
-                    d.push_request(Request {
-                        provider: Provider::Codex,
-                        key: None,
-                        ts,
-                        session,
-                        project,
-                        tokens: input + output, // cached is part of input
-                        output,
-                        cost: pricing::openai_cost(&model, input, cached, output),
-                        cache_saved: pricing::openai_cache_savings(&model, input, cached),
-                        ai_credits: None,
-                        model,
-                    });
-                }
-            }
-            let limits: Vec<PlanLimit> = ["primary", "secondary"].iter().filter_map(|k| limit(&p["rate_limits"][k])).collect();
-            if let (Some(ts), false) = (ts, limits.is_empty()) {
-                if d.limits.as_ref().is_none_or(|(at, _)| ts >= *at) {
-                    d.limits = Some((ts, limits));
-                }
-            }
+            usage(d, ts, p, session, project);
         }
         _ => {}
     }
+}
+
+fn sub_thread(meta: &Value) -> Option<SubThread> {
+    let spawn = &meta["source"]["subagent"];
+    if spawn.is_null() && meta["thread_source"] != "subagent" {
+        return None;
+    }
+    let parent = meta["parent_thread_id"].as_str().or_else(|| spawn["thread_spawn"]["parent_thread_id"].as_str())?;
+    Some(SubThread {
+        id: meta["id"].as_str().filter(|id| !id.is_empty())?.to_string(),
+        parent: parent.to_string(),
+        project: meta["cwd"].as_str().map_or_else(|| "unknown".to_string(), logs::project_name),
+        own_from: meta["subagent_history_start_ordinal"].as_u64().unwrap_or(0),
+    })
+}
+
+fn sub_agent(d: &mut FileData, v: &Value, ts: Option<Timestamp>) {
+    let Some(t) = &d.thread else { return };
+    if v["ordinal"].as_u64().is_some_and(|n| n < t.own_from) {
+        return;
+    }
+    let (id, parent, project) = (t.id.clone(), t.parent.clone(), t.project.clone());
+    let p = &v["payload"];
+    let mut cost = 0.0;
+    match (v["type"].as_str().unwrap_or(""), p["type"].as_str().unwrap_or("")) {
+        ("turn_context", _) => d.model = p["model"].as_str().map(str::to_string).or(d.model.take()),
+        ("event_msg", "token_count") => cost = usage(d, ts, p, parent, project),
+        _ => {}
+    }
+    let model = d.model.clone();
+    let Some(a) = d.agents.get_mut(&id) else { return };
+    a.cost += cost;
+    a.last = ts.or(a.last);
+    a.model = model.map(|m| logs::one_line(&m, 64)).unwrap_or_default();
+    match p["type"].as_str() {
+        Some("task_started" | "turn_started") => a.finished = false,
+        Some("task_complete" | "turn_complete" | "turn_aborted") => a.finished = true,
+        _ => {}
+    }
+}
+
+fn usage(d: &mut FileData, ts: Option<Timestamp>, p: &Value, session: String, project: String) -> f64 {
+    let mut spent = 0.0;
+    let total = p["info"]["total_token_usage"]["total_tokens"].as_u64();
+    let last = &p["info"]["last_token_usage"];
+    // The same snapshot is often logged twice; the running total tells them apart.
+    if let (Some(ts), Some(total), true) = (ts, total, last.is_object()) {
+        if total != d.total {
+            d.total = total;
+            let n = |k: &str| last[k].as_u64().unwrap_or(0);
+            let (input, cached, output) = (n("input_tokens"), n("cached_input_tokens"), n("output_tokens"));
+            let model = d.model.clone().unwrap_or_else(|| "unknown".into());
+            d.push_request(Request {
+                provider: Provider::Codex,
+                key: None,
+                ts,
+                session,
+                project,
+                tokens: input + output, // cached is part of input
+                output,
+                cost: pricing::openai_cost(&model, input, cached, output).inspect(|c| spent = *c),
+                cache_saved: pricing::openai_cache_savings(&model, input, cached),
+                ai_credits: None,
+                model,
+            });
+        }
+    }
+    let limits: Vec<PlanLimit> = ["primary", "secondary"].iter().filter_map(|k| limit(&p["rate_limits"][k])).collect();
+    if let (Some(ts), false) = (ts, limits.is_empty()) {
+        if d.limits.as_ref().is_none_or(|(at, _)| ts >= *at) {
+            d.limits = Some((ts, limits));
+        }
+    }
+    spent
 }
 
 fn command_done(d: &mut FileData, session: &str, item: &Value) {
@@ -236,6 +311,26 @@ mod tests {
         let got = live_limits(reply, "2026-12-27T12:00:00Z".parse().unwrap());
         assert_eq!(got.iter().map(|l| (l.window.as_str(), l.used_percent)).collect::<Vec<_>>(), [("5-hour", 7.0), ("Weekly", 1.0)]);
         assert!(got[0].as_of.is_some() && live_limits("{}", Timestamp::now()).is_empty());
+    }
+
+    #[test]
+    fn a_sub_agent_log_belongs_to_its_parent_chat() {
+        let kid = "0199a1b2-c3d4-4e5f-8a6b-000000000002";
+        let at = |ordinal: u64, line: &str| line.replacen('{', &format!(r#"{{"ordinal":{ordinal},"#), 1);
+        let meta = format!(r#"{{"timestamp":"2026-06-15T12:00:05Z","type":"session_meta","payload":{{"id":"{kid}","parent_thread_id":"{ID}","thread_source":"subagent","agent_nickname":"Noether","agent_path":"/root/check_backend","subagent_history_start_ordinal":10,"cwd":"C:\\code\\web-shop"}}}}"#);
+        let mut lines = vec![at(0, &meta)];
+        lines.extend(base().iter().map(|l| at(1, l)));
+        lines.push(at(10, r#"{"timestamp":"2026-06-15T12:00:06Z","type":"turn_context","payload":{"model":"gpt-5-codex"}}"#));
+        lines.push(at(11, &tokens("2026-06-15T12:00:10Z", 1100, 1000, 400, 100)));
+        let d = feed(&lines);
+        assert!(d.meta.is_empty() && d.titles.is_empty() && d.turns.is_empty());
+        assert_eq!(d.requests[0].session, ID);
+        let a = &d.agents[kid];
+        assert_eq!((a.session.as_str(), a.kind.as_str(), a.description.as_str(), a.finished), (ID, "Noether", "check backend", false));
+        assert!((a.cost - 0.00180).abs() < 1e-9, "{}", a.cost);
+
+        lines.push(at(12, r#"{"timestamp":"2026-06-15T12:00:11Z","type":"event_msg","payload":{"type":"task_complete"}}"#));
+        assert!(feed(&lines).agents[kid].finished);
     }
 
     #[test]

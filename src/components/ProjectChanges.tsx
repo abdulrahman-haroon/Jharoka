@@ -6,10 +6,10 @@ import { openCode } from "../features/code";
 import { ProjectMark } from "./ProjectMark";
 import { ChevronIcon, CodeIcon, PrIcon, RefreshIcon } from "./Icons";
 
-export function useProjectChanges(task: AgentTask | null) {
+export function useProjectChanges(task: AgentTask | null, session = "") {
   const [found, setFound] = useState<{ id: string; list: ProjectSummary[] } | null>(null);
   const [stamp, setStamp] = useState(0);
-  const id = task?.id ?? "";
+  const id = task?.id ?? session;
   useEffect(() => {
     if (!id) return;
     let live = true;

@@ -191,7 +191,7 @@ fn message_of(v: &Value, provider: Provider) -> Option<(&'static str, String, St
             };
             let d = &v["data"];
             // Sub-agent replies, and messages Copilot inserted itself.
-            if d["parentToolCallId"].is_string() || d["source"].as_str().is_some_and(|s| s != "user") {
+            if v["agentId"].is_string() || d["parentToolCallId"].is_string() || d["source"].as_str().is_some_and(|s| s != "user") {
                 return None;
             }
             (role, without_attachment_noise(d["content"].as_str()?))
@@ -220,6 +220,28 @@ pub fn read(files: &[(PathBuf, Provider)]) -> Vec<Message> {
         }
     }
     out.sort_by(|a, b| a.at.cmp(&b.at)); // RFC 3339 in one format per agent; stable for ties
+    out
+}
+
+pub fn referenced_paths(files: &[(PathBuf, Provider)]) -> Vec<String> {
+    let header = crate::refs::HEADER.trim();
+    let mut out: Vec<String> = Vec::new();
+    for (path, provider) in files {
+        let Ok(file) = File::open(path) else { continue };
+        for raw in BufReader::new(file).split(b'\n').map_while(Result::ok) {
+            let Ok(line) = std::str::from_utf8(&raw) else { continue };
+            if !line.contains(header) {
+                continue;
+            }
+            let Some(("you", text, _)) = parse(line.trim_end(), *provider) else { continue };
+            let Some((_, block)) = text.split_once(header) else { continue };
+            for path in block.lines().skip(1).map_while(|l| l.strip_prefix("- ")?.split_once(": ").map(|(_, path)| path.trim())) {
+                if !out.iter().any(|p| p == path) {
+                    out.push(path.to_string());
+                }
+            }
+        }
+    }
     out
 }
 
@@ -252,28 +274,128 @@ fn claude_steps(line: &str) -> Vec<Item> {
         .collect()
 }
 
+fn call_output(text: &str) -> String {
+    text.trim_end().chars().take(crate::workspace::MAX_CALL_CHARS).collect()
+}
+
+fn codex_steps(line: &str) -> Vec<Item> {
+    if !["CommandExecution", "exec_command_end", "FileChange", "patch_apply_end", "McpToolCall"].iter().any(|k| line.contains(k)) {
+        return Vec::new();
+    }
+    let Ok(v) = serde_json::from_str::<Value>(line) else { return Vec::new() };
+    if v["type"] != "event_msg" {
+        return Vec::new();
+    }
+    let p = &v["payload"];
+    let (kind, item) = match p["type"].as_str() {
+        Some("item_completed") => (p["item"]["type"].as_str().unwrap_or(""), &p["item"]),
+        Some(kind) => (kind, p),
+        None => return Vec::new(),
+    };
+    let tool = |name: &str, input: Value| crate::workspace::tool_item(name, &input, "");
+    match kind {
+        "CommandExecution" | "exec_command_end" => {
+            let read: Vec<Item> = item["parsed_cmd"].as_array().into_iter().flatten().filter(|c| c["type"] == "read").map(|c| tool("Read", serde_json::json!({ "path": c["path"] }))).collect();
+            if !read.is_empty() {
+                return read;
+            }
+            let Some(command) = crate::turns::shell_command(&item["command"]) else { return Vec::new() };
+            let program = item["command"][0].as_str().unwrap_or("").to_ascii_lowercase();
+            let name = if program.contains("pwsh") || program.contains("powershell") { "PowerShell" } else { "Bash" };
+            let mut step = tool(name, serde_json::json!({ "command": command }));
+            step.output = call_output(item["aggregated_output"].as_str().unwrap_or(""));
+            vec![step]
+        }
+        "FileChange" | "patch_apply_end" => item["changes"].as_object().into_iter().flatten().map(|(path, _)| tool("Edit", serde_json::json!({ "path": path }))).collect(),
+        "McpToolCall" => vec![tool(&format!("{}: {}", item["server"].as_str().unwrap_or("mcp"), item["tool"].as_str().unwrap_or("tool")), Value::Null)],
+        _ => Vec::new(),
+    }
+}
+
+fn copilot_steps(line: &str) -> Vec<Item> {
+    if !line.contains("\"tool.execution_start\"") {
+        return Vec::new();
+    }
+    let Ok(v) = serde_json::from_str::<Value>(line) else { return Vec::new() };
+    let d = &v["data"];
+    if v["type"] != "tool.execution_start" || v["agentId"].is_string() || d["parentToolCallId"].is_string() {
+        return Vec::new();
+    }
+    let args = &d["arguments"];
+    let id = d["toolCallId"].as_str().unwrap_or("");
+    let tool = |name: &str, input: &Value| crate::workspace::tool_item(name, input, id);
+    let edit = |path: &str| tool("Edit", &serde_json::json!({ "path": path }));
+    match d["toolName"].as_str().unwrap_or("tool") {
+        "report_intent" | "rename_chat" => Vec::new(),
+        "powershell" | "shell" => vec![tool("PowerShell", args)],
+        "bash" => vec![tool("Bash", args)],
+        "rg" | "grep" => vec![tool("Grep", args)],
+        "glob" => vec![tool("Glob", args)],
+        "view" => vec![tool("Read", args)],
+        "edit" | "create" | "str_replace_editor" => vec![tool("Edit", args)],
+        "apply_patch" => args.as_str().unwrap_or("").lines().filter_map(|l| ["*** Add File: ", "*** Update File: ", "*** Delete File: "].iter().find_map(|mark| l.strip_prefix(mark))).map(|path| edit(path.trim())).collect(),
+        name => vec![tool(name, &Value::Null)],
+    }
+}
+
 /// The conversation with what the agent did in between: for Claude, each tool call as one short
 /// line (tool name and the first line of its command or path), plus the command and output of shell
 /// and search calls. File contents read or written are never included.
 pub fn read_thread(files: &[(PathBuf, Provider)]) -> Vec<Entry> {
-    thread_of(files, false)
+    thread_of(files, None)
 }
 
 /// What one sub-agent did: its task, its messages and its tool calls (its log is all side-chain).
-pub fn read_agent_thread(path: &Path) -> Vec<Entry> {
-    thread_of(&[(path.to_path_buf(), Provider::Claude)], true)
+pub fn read_agent_thread(path: &Path, provider: Provider, agent: &str) -> Vec<Entry> {
+    thread_of(&[(path.to_path_buf(), provider)], Some(agent))
 }
 
-fn thread_of(files: &[(PathBuf, Provider)], sidechain: bool) -> Vec<Entry> {
+fn copilot_agent_line(line: &str, agent: &str, own: &mut Option<String>) -> Option<String> {
+    let mut v: Value = serde_json::from_str(line).ok()?;
+    if v["type"] == "subagent.started" && v["data"]["toolCallId"] == agent {
+        *own = v["agentId"].as_str().map(String::from);
+    }
+    let theirs = own.as_deref().is_some_and(|id| v["agentId"] == id) || v["data"]["parentToolCallId"] == agent;
+    if !theirs {
+        return None;
+    }
+    v.as_object_mut()?.remove("agentId");
+    if let Some(data) = v["data"].as_object_mut() {
+        data.remove("parentToolCallId");
+        data.remove("source");
+    }
+    Some(v.to_string())
+}
+
+fn thread_of(files: &[(PathBuf, Provider)], agent: Option<&str>) -> Vec<Entry> {
+    let sidechain = agent.is_some();
     let mut seen = HashSet::new();
     let mut raw: Vec<Entry> = Vec::new();
     let mut wanted: HashSet<String> = HashSet::new();
     let mut outputs: std::collections::HashMap<String, String> = Default::default();
     for (path, provider) in files {
         let Ok(file) = File::open(path) else { continue };
+        let mut own_from = None;
+        let mut own_id = None;
         for bytes in BufReader::new(file).split(b'\n').map_while(Result::ok) {
             let Ok(line) = std::str::from_utf8(&bytes) else { continue };
             let line = line.trim_end();
+            if sidechain && *provider == Provider::Codex {
+                let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
+                let from = *own_from.get_or_insert_with(|| v["payload"]["subagent_history_start_ordinal"].as_u64().unwrap_or(0));
+                if v["ordinal"].as_u64().is_some_and(|n| n < from) {
+                    continue;
+                }
+            }
+            let theirs;
+            let line = match agent.filter(|_| *provider == Provider::Copilot) {
+                Some(agent) => {
+                    let Some(kept) = copilot_agent_line(line, agent, &mut own_id) else { continue };
+                    theirs = kept;
+                    theirs.as_str()
+                }
+                None => line,
+            };
             let flipped;
             let line = if sidechain && line.contains("\"isSidechain\":true") {
                 flipped = line.replace("\"isSidechain\":true", "\"isSidechain\":false");
@@ -281,11 +403,23 @@ fn thread_of(files: &[(PathBuf, Provider)], sidechain: bool) -> Vec<Entry> {
             } else {
                 line
             };
-            let steps = if *provider == Provider::Claude { claude_steps(line) } else { Vec::new() };
+            let steps = match provider {
+                Provider::Claude => claude_steps(line),
+                Provider::Codex => codex_steps(line),
+                Provider::Copilot => copilot_steps(line),
+            };
             wanted.extend(steps.iter().filter(|s| !s.id.is_empty()).map(|s| s.id.clone()));
             if *provider == Provider::Claude && line.contains("\"tool_result\"") {
                 if let Ok(v) = serde_json::from_str::<Value>(line) {
                     outputs.extend(crate::workspace::tool_results(&v).filter(|(id, _)| wanted.contains(*id)).map(|(id, text)| (id.to_string(), text)));
+                }
+            }
+            if *provider == Provider::Copilot && line.contains("\"tool.execution_complete\"") {
+                if let Ok(v) = serde_json::from_str::<Value>(line) {
+                    let d = &v["data"];
+                    if let (Some(id), Some(text)) = (d["toolCallId"].as_str().filter(|id| wanted.contains(*id)), d["result"]["content"].as_str()) {
+                        outputs.insert(id.to_string(), call_output(text));
+                    }
                 }
             }
             // Base64 pictures make these lines big; only parse the ones that can hold one.
@@ -514,6 +648,60 @@ mod tests {
     }
 
     #[test]
+    fn a_copilot_sub_agent_stays_out_of_the_chat_and_opens_on_its_own() {
+        let p = std::env::temp_dir().join(format!("agentpulse-copilot-agent-{}.jsonl", std::process::id()));
+        let lines = [
+            r#"{"type":"user.message","data":{"content":"mine"},"timestamp":"2026-06-15T12:00:01Z"}"#,
+            r#"{"type":"subagent.started","data":{"toolCallId":"t1"},"agentId":"agent-1","timestamp":"2026-06-15T12:00:02Z"}"#,
+            r#"{"type":"user.message","data":{"content":"its task","source":"agent-1"},"agentId":"agent-1","timestamp":"2026-06-15T12:00:03Z"}"#,
+            r#"{"type":"assistant.message","data":{"content":"its answer"},"agentId":"agent-1","timestamp":"2026-06-15T12:00:04Z"}"#,
+            r#"{"type":"assistant.message","data":{"content":"main answer"},"timestamp":"2026-06-15T12:00:05Z"}"#,
+        ];
+        std::fs::write(&p, lines.join("\n")).unwrap();
+        let texts = |t: Vec<Entry>| t.into_iter().map(|e| e.text).collect::<Vec<_>>();
+        assert_eq!(texts(read_thread(&[(p.clone(), Provider::Copilot)])), ["mine", "main answer"]);
+        assert_eq!(texts(read_agent_thread(&p, Provider::Copilot, "t1")), ["its task", "its answer"]);
+        std::fs::remove_file(p).unwrap();
+    }
+
+    #[test]
+    fn codex_and_copilot_threads_show_their_tool_steps() {
+        let dir = std::env::temp_dir().join(format!("agentpulse-steps-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let steps = |name: &str, provider: Provider, lines: &[&str]| {
+            let p = dir.join(name);
+            std::fs::write(&p, lines.join("\n")).unwrap();
+            read_thread(&[(p, provider)]).into_iter().flat_map(|e| e.steps).map(|s| (s.text, s.output)).collect::<Vec<_>>()
+        };
+        let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+        let codex = steps("codex.jsonl", Provider::Codex, &[
+            r#"{"timestamp":"2026-06-15T12:00:01Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","command":["pwsh.exe","-Command","npm test"],"parsed_cmd":[{"type":"unknown"}],"aggregated_output":"ok\n"}}}"#,
+            r#"{"timestamp":"2026-06-15T12:00:02Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","command":["pwsh.exe","-Command","cat a.txt"],"parsed_cmd":[{"type":"read","path":"a.txt"}],"aggregated_output":"secret"}}}"#,
+            r#"{"timestamp":"2026-06-15T12:00:03Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"FileChange","changes":{"b.txt":{"type":"add","content":"x"}}}}}"#,
+        ]);
+        assert_eq!(codex, [pair("PowerShell: npm test", "ok"), pair("Read: a.txt", ""), pair("Edit: b.txt", "")]);
+        let copilot = steps("copilot.jsonl", Provider::Copilot, &[
+            r#"{"type":"tool.execution_start","data":{"toolCallId":"1","toolName":"powershell","arguments":{"command":"npm test"}},"timestamp":"2026-06-15T12:00:01Z"}"#,
+            r#"{"type":"tool.execution_complete","data":{"toolCallId":"1","result":{"content":"ok"}},"timestamp":"2026-06-15T12:00:02Z"}"#,
+            r#"{"type":"tool.execution_start","data":{"toolCallId":"2","toolName":"view","arguments":{"path":"a.txt"}},"timestamp":"2026-06-15T12:00:03Z"}"#,
+            r#"{"type":"tool.execution_complete","data":{"toolCallId":"2","result":{"content":"secret"}},"timestamp":"2026-06-15T12:00:04Z"}"#,
+            r#"{"type":"tool.execution_start","data":{"toolCallId":"3","toolName":"bash","arguments":{"command":"theirs"}},"agentId":"agent-1","timestamp":"2026-06-15T12:00:05Z"}"#,
+        ]);
+        assert_eq!(copilot, [pair("PowerShell: npm test", "ok"), pair("Read: a.txt", "")]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_reopened_chat_still_knows_what_it_referenced() {
+        let p = std::env::temp_dir().join(format!("agentpulse-refs-{}.jsonl", std::process::id()));
+        let line = |role: &str, text: String| serde_json::json!({"type":"event_msg","payload":{"type":role,"message":text}}).to_string();
+        let block = format!("do it{}\n- Billing_BE (backend): C:\\code\\Billing_BE\n- Shop_FE: C:\\code\\Shop_FE\n\nmore", crate::refs::HEADER);
+        std::fs::write(&p, [line("user_message", block.clone()), line("agent_message", block.replace("Shop_FE", "Other"))].join("\n")).unwrap();
+        assert_eq!(referenced_paths(&[(p.clone(), Provider::Codex)]), [r"C:\code\Billing_BE", r"C:\code\Shop_FE"]);
+        std::fs::remove_file(p).unwrap();
+    }
+
+    #[test]
     fn a_sub_agent_thread_shows_its_task_and_steps() {
         let p = log(
             "agent",
@@ -523,7 +711,7 @@ mod tests {
                 r#"{"type":"assistant","isSidechain":true,"timestamp":"2026-12-18T10:00:02Z","message":{"content":[{"type":"text","text":"Done."}]}}"#,
             ],
         );
-        let thread = read_agent_thread(&p);
+        let thread = read_agent_thread(&p, Provider::Claude, "a");
         assert_eq!(thread.len(), 3);
         assert_eq!((thread[0].role.as_str(), thread[0].text.as_str()), ("you", "design a logo"));
         assert_eq!(thread[1].steps[0].text, "Bash: node make.mjs");

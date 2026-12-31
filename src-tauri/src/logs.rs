@@ -195,6 +195,7 @@ pub struct FileData {
     /// Parser state for formats that name the session/model once, not per line (Codex, Copilot).
     pub(crate) session: Option<String>,
     pub(crate) model: Option<String>,
+    pub(crate) thread: Option<crate::codex::SubThread>,
     /// Codex's running token total, so repeated snapshots aren't counted twice.
     pub(crate) total: u64,
     /// Tool call id of a Copilot question nobody has answered yet.
@@ -603,6 +604,11 @@ fn ingest_file(f: &Found, entry: &mut CachedFile, now: Timestamp) {
             m.last_ts = Some(m.last_ts.map_or(f.modified, |t| t.max(f.modified)));
         }
     }
+    if f.provider == Provider::Codex {
+        for a in entry.data.agents.values_mut() {
+            a.last = Some(f.modified);
+        }
+    }
     if f.provider == Provider::Claude {
         if let Some((id, parent)) = claude_subagent(&f.path) {
             update_subagent(&mut entry.data, &f.path, id, parent, f.modified, now);
@@ -712,8 +718,16 @@ impl LogCache {
         self.files.keys().filter(|p| claude_subagent(p).is_some_and(|(_, parent)| parent == session)).cloned().collect()
     }
 
-    pub fn subagent_file(&self, session: &str, agent: &str) -> Option<PathBuf> {
-        self.files.keys().find(|p| claude_subagent(p).is_some_and(|(id, parent)| id == agent && parent == session)).cloned()
+    pub fn subagent_file(&self, session: &str, agent: &str) -> Option<(PathBuf, Provider)> {
+        self.files.iter().find_map(|(p, f)| {
+            if claude_subagent(p).is_some_and(|(id, parent)| id == agent && parent == session) {
+                Some((p.clone(), Provider::Claude))
+            } else if f.data.thread.is_some() {
+                f.data.thread.as_ref().filter(|t| t.id == agent && t.parent == session).map(|_| (p.clone(), Provider::Codex))
+            } else {
+                f.data.agents.get(agent).filter(|a| a.session == session).map(|_| (p.clone(), Provider::Copilot))
+            }
+        })
     }
 
     pub fn agents(&self) -> Vec<&SubAgent> {

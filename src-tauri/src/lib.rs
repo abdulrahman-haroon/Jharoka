@@ -2766,8 +2766,8 @@ async fn project_media(app: AppHandle, project: String, path: String) -> Result<
 #[tauri::command]
 async fn read_agent_thread(app: AppHandle, session: String, agent: String) -> Result<Thread, String> {
     blocking(app, move |state| {
-        let path = state.cache.lock().map_err(|e| e.to_string())?.subagent_file(&session, &agent).ok_or("That agent's log was not found")?;
-        let mut messages = transcript::read_agent_thread(&path);
+        let (path, provider) = state.cache.lock().map_err(|e| e.to_string())?.subagent_file(&session, &agent).ok_or("That agent's log was not found")?;
+        let mut messages = transcript::read_agent_thread(&path, provider, &agent);
         let hidden = messages.len().saturating_sub(MAX_SHOWN_MESSAGES);
         messages.drain(..hidden);
         Ok(Thread { messages, hidden })
