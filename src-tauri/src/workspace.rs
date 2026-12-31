@@ -822,6 +822,7 @@ struct Entry {
     task: Task,
     pid: u32,
     stdin: Writer,
+    alive: bool,
 }
 
 #[derive(Default)]
@@ -864,6 +865,31 @@ impl Tasks {
         tasks.into_iter().map(|(_, t)| t).collect()
     }
 
+    fn release(&self, session: &str) -> Result<(), String> {
+        let pids: Vec<u32> = {
+            let mut inner = self.0.lock().map_err(|e| e.to_string())?;
+            let held: Vec<String> = inner.entries.iter().filter(|(_, e)| e.task.session_id.as_deref().or(e.task.resumed.as_deref()) == Some(session)).map(|(id, _)| id.clone()).collect();
+            if held.iter().any(|id| matches!(inner.entries[id].task.status, Status::Working | Status::Waiting)) {
+                return Err("This chat is already open here and still working.".into());
+            }
+            let mut pids = Vec::new();
+            for id in held {
+                let Some(e) = inner.entries.get(&id) else { continue };
+                if e.alive {
+                    pids.push(e.pid);
+                }
+                if e.task.worktree.is_none() {
+                    inner.entries.remove(&id);
+                }
+            }
+            pids
+        };
+        for pid in pids {
+            let _ = actions::kill_tree(pid);
+        }
+        Ok(())
+    }
+
     fn next_id(&self) -> Result<String, String> {
         let mut inner = self.0.lock().map_err(|e| e.to_string())?;
         let live = inner.entries.values().filter(|e| matches!(e.task.status, Status::Working | Status::Waiting | Status::Idle)).count();
@@ -887,6 +913,9 @@ impl Tasks {
             crate::local::accepts_pictures(name)?;
         }
         let effort = effort.filter(|_| !local);
+        if let Some((session, false)) = resume {
+            self.release(session)?;
+        }
         let id = self.next_id()?;
         let mut task = Task::new(id.clone(), project.to_string(), folder)?;
         task.local = local;
@@ -913,6 +942,9 @@ impl Tasks {
         if prompt.is_empty() {
             return Err("The task must be between 1 and 20,000 characters.".into());
         }
+        if let Some(session) = resume {
+            self.release(session)?;
+        }
         let id = self.next_id()?;
         let mut task = Task::new(id.clone(), project.to_string(), folder)?;
         task.agent = "copilot";
@@ -935,6 +967,9 @@ impl Tasks {
         }
         if model.is_some_and(|m| !actions::valid_model_alias(m)) || effort.is_some_and(|e| !actions::EFFORTS.contains(&e)) {
             return Err("That isn't a model or effort level.".into());
+        }
+        if let Some(session) = resume {
+            self.release(session)?;
         }
         let id = self.next_id()?;
         let mut task = Task::new(id.clone(), project.to_string(), folder)?;
@@ -977,7 +1012,7 @@ impl Tasks {
             let _ = child.kill();
             return Err(e);
         }
-        self.0.lock().map_err(|e| e.to_string())?.entries.insert(id.clone(), Entry { task, pid, stdin: writer.clone() });
+        self.0.lock().map_err(|e| e.to_string())?.entries.insert(id.clone(), Entry { task, pid, stdin: writer.clone(), alive: true });
         self.watch(id.clone(), child, lines, stderr, writer, on_ask);
         Ok(id)
     }
@@ -1012,6 +1047,7 @@ impl Tasks {
                 }
             }
             let _ = child.wait();
+            let _ = tasks.with(&id, |e| e.alive = false);
             tasks.mark_turn(&id, false);
             let stderr = errors.join().unwrap_or_default();
             let _ = tasks.with(&id, |e| e.task.finish(&stderr));
@@ -1264,7 +1300,9 @@ impl Tasks {
         let mut inner = self.0.lock().map_err(|e| e.to_string())?;
         match inner.entries.get(id).map(|e| e.task.status) {
             Some(Status::Error | Status::Stopped) => {
-                inner.entries.remove(id);
+                if let Some(entry) = inner.entries.remove(id).filter(|e| e.alive) {
+                    let _ = actions::kill_tree(entry.pid);
+                }
                 Ok(())
             }
             Some(Status::Idle) => {
@@ -1279,7 +1317,7 @@ impl Tasks {
     }
 
     pub fn stop_all(&self) {
-        let pids: Vec<u32> = self.0.lock().map(|i| i.entries.values().filter(|e| !matches!(e.task.status, Status::Error | Status::Stopped)).map(|e| e.pid).collect()).unwrap_or_default();
+        let pids: Vec<u32> = self.0.lock().map(|i| i.entries.values().filter(|e| e.alive).map(|e| e.pid).collect()).unwrap_or_default();
         for pid in pids {
             let _ = actions::kill_tree(pid);
         }
@@ -1288,6 +1326,25 @@ impl Tasks {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn continuing_a_chat_drops_the_old_holder_but_never_a_working_one() {
+        let tasks = Tasks::default();
+        let folder = std::env::temp_dir();
+        let add = |id: &str, status: Status, session: Option<&str>, resumed: Option<&str>| {
+            let mut t = Task::new(id.into(), "demo".into(), &folder).unwrap();
+            (t.status, t.session_id, t.resumed) = (status, session.map(String::from), resumed.map(String::from));
+            let stdin: Writer = Arc::new(Mutex::new(Box::new(std::io::sink())));
+            tasks.0.lock().unwrap().entries.insert(id.into(), Entry { task: t, pid: 0, stdin, alive: false });
+        };
+        add("t1", Status::Error, Some("a"), None);
+        add("t2", Status::Error, None, Some("a"));
+        add("t3", Status::Working, Some("b"), None);
+        add("t4", Status::Idle, Some("forked"), Some("a"));
+        tasks.release("a").unwrap();
+        assert!(tasks.release("b").is_err());
+        assert_eq!(tasks.list().iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["t3", "t4"]);
+    }
+
     use super::*;
     use crate::acp::Feed;
 
@@ -1596,7 +1653,7 @@ mod tests {
         t.status = Status::Working;
         let (child_stdin, id) = (Arc::new(Mutex::new(Box::new(Vec::<u8>::new()) as Box<dyn Write + Send>)), "t1".to_string());
         let mut inner = tasks.0.lock().unwrap();
-        inner.entries.insert(id.clone(), Entry { task: t, pid: 0, stdin: child_stdin });
+        inner.entries.insert(id.clone(), Entry { task: t, pid: 0, stdin: child_stdin, alive: false });
         drop(inner);
         tasks.queue(&id, " first ", vec![], "", vec![]).unwrap();
         tasks.queue(&id, "second", vec!["a.png".into()], "\n\nFILE", vec![Image { media_type: "image/png", data: "AAAA".into() }]).unwrap();
@@ -1642,7 +1699,7 @@ mod tests {
         let writer: Writer = Arc::new(Mutex::new(Box::new(Vec::<u8>::new())));
         let mut t = task(&dir);
         t.status = Status::Working;
-        tasks.0.lock().unwrap().entries.insert("t1".into(), Entry { task: t, pid: 0, stdin: writer.clone() });
+        tasks.0.lock().unwrap().entries.insert("t1".into(), Entry { task: t, pid: 0, stdin: writer.clone(), alive: false });
         tasks.steer("t1", "  also do this  ", &[]).unwrap();
         assert!(tasks.list()[0].items.last().is_some_and(|i| i.kind == "you" && i.text == "also do this"));
         assert!(tasks.steer("t1", "  ", &[]).is_err());

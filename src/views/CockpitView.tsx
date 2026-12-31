@@ -384,7 +384,8 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
 
   const chatAgent = task ? task.agent : row && resumable && !runningElsewhere ? row.provider : null;
   const chatModel = (task ? task.model : row?.model) ?? "";
-  const chatSession = task ? task.session_id : row?.id;
+  const taskSession = task?.session_id ?? task?.resumed ?? "";
+  const chatSession = task ? taskSession : row?.id;
   const heldTokens = task?.context_tokens || history.find((s) => s.id === chatSession)?.context_tokens || null;
   const copilotWas = task ? copilotRowModel ?? "" : chatModel === "copilot" ? "" : chatModel;
   const lockedEffort = liveTask && chatAgent === "claude";
@@ -568,7 +569,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
             <Composer key={`new-${project}`} choosing={studio.choosing} imageKey={`new:${draftKey ?? project}`} project={newProject} label="The task" placeholder={newProject ? `Ask ${local.name ?? providerName(newAgent)} in ${newProject} to …` : "Add a project first"} canSend={!!newProject} working={false} commands={commands} help={help} voice={voice} sendLabel="Start" autoFocus onError={setError}
               onSend={startNew} />
           )}
-          {task && task.agent !== "claude" && task.context_pct != null && <ContextWarning used={task.context_tokens} pct={task.context_pct} busy={!(task.status === "idle" || ((task.status === "error" || task.status === "stopped") && !!task.session_id))} onCompact={() => (task.status === "idle" ? run(taskSend(task.id, "/compact", []).then(onChange)) : run(startTask(task.project, "/compact", task.session_id, [])))} />}
+          {task && task.agent !== "claude" && task.context_pct != null && <ContextWarning used={task.context_tokens} pct={task.context_pct} busy={!(task.status === "idle" || ((task.status === "error" || task.status === "stopped") && !!taskSession))} onCompact={() => (task.status === "idle" ? run(taskSend(task.id, "/compact", []).then(onChange)) : run(startTask(task.project, "/compact", taskSession, [])))} />}
           {(chatAgent || !!heldTokens) && <SessionStrip busy={task?.status === "working"} model={chatAgent ? modelControl : null} note={modelNote} context={task?.context_pct ?? null} contextTokens={heldTokens} cacheUntil={task?.cache_until} permission={chatAgent ? permission : null}
             changed={<ChangedButton list={projectChanges.list} onReload={projectChanges.reload} onPanel={side ? undefined : () => { setShowChanges((n) => n + 1); if (!inspector) toggleInspector(); }} />}
             onHandoff={chatSession ? () => setBriefFor(briefFor === chatSession ? "" : chatSession) : undefined} onPlugins={chatAgent === "claude" ? () => setPluginsOpen(true) : undefined} />}
@@ -591,8 +592,8 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
           )}
           {task && (
             <Composer key={task.id} choosing={studio.choosing} imageKey={task.id} project={task.project} inChat={task.refs} label="Your next message" voice={voice} commands={commands} help={help} onError={setError}
-              placeholder={task.status === "idle" ? "Reply, or give the next step" : task.status === "waiting" ? `${providerName(task.agent)} is waiting for your answer above` : live ? `${providerName(task.agent)} is working. ${task.agent === "claude" ? "Type your next message. Ctrl+Enter queues it." : "Ctrl+Enter queues a message for later."}` : task.session_id ? "Continue this conversation" : "This task can't be continued"}
-              canSend={task.status === "idle" || ((task.status === "error" || task.status === "stopped") && !!task.session_id)}
+              placeholder={task.status === "idle" ? "Reply, or give the next step" : task.status === "waiting" ? `${providerName(task.agent)} is waiting for your answer above` : live ? `${providerName(task.agent)} is working. ${task.agent === "claude" ? "Type your next message. Ctrl+Enter queues it." : "Ctrl+Enter queues a message for later."}` : taskSession ? "Continue this conversation" : "This task can't be continued"}
+              canSend={task.status === "idle" || ((task.status === "error" || task.status === "stopped") && !!taskSession)}
               working={!!live}
               queued={task.queued}
               onQueue={(text, images, refs) => taskQueue(task.id, text, images, refs).then(onChange)}
@@ -601,7 +602,7 @@ export function CockpitView({ target, data, tasks, projects, rawProjects, groups
               onUnqueue={(i) => run(taskUnqueue(task.id, i))}
               onStop={() => run(taskStop(task.id))}
               onReadAloud={task.items.some((i) => i.kind === "agent") ? () => run(taskReadAloud(task.id)) : undefined}
-              onSend={(text, images, refs) => (task.status === "idle" ? followUp(task, text, images, refs) : task.session_id ? continueChat(task.project, text, task.session_id, images, [...new Set([...task.refs, ...refs])], task.context_tokens) : startTask(task.project, text, null, images, null, false, undefined, undefined, refs))} />
+              onSend={(text, images, refs) => (task.status === "idle" ? followUp(task, text, images, refs) : taskSession ? continueChat(task.project, text, taskSession, images, [...new Set([...task.refs, ...refs])], task.context_tokens) : startTask(task.project, text, null, images, null, false, undefined, undefined, refs))} />
           )}
           {sel.kind === "session" && runningElsewhere && liveSession && liveSession.state !== "needs_you" && isBusy(liveSession) && (
             <div className="ck-working sh-s" role="status" aria-live="polite">

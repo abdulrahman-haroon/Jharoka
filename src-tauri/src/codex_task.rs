@@ -205,7 +205,11 @@ impl Bridge {
             }
         } else if self.thread_request == Some(id) {
             let Some(thread) = v["result"]["thread"]["id"].as_str() else {
-                return self.finish(Some(error.unwrap_or("Codex didn't open a chat.")), step);
+                let why = match error {
+                    Some(e) if e.contains("already has an active writer") => "This conversation is still open in another program, such as Codex in a terminal or VS Code. Close it there and send again, or use Handoff to carry on in a new chat.",
+                    other => other.unwrap_or("Codex didn't open a chat."),
+                };
+                return self.finish(Some(why), step);
             };
             self.thread = Some(thread.to_string());
             step.to_task.push(json!({ "type": "system", "subtype": "init", "session_id": thread, "model": v["result"]["model"].as_str().unwrap_or("codex") }).to_string());
