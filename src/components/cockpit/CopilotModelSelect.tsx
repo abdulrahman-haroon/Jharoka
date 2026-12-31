@@ -69,7 +69,7 @@ export function CopilotModelSelect({ agent = "copilot", value, seen, was, up = t
   const shown = needle ? options.filter((o) => `${o.label} ${o.vendor ?? ""}`.toLowerCase().includes(needle)) : options;
   return (
     <div className="mp" ref={box}>
-      <button type="button" className="mp-btn" aria-haspopup="dialog" aria-expanded={open} aria-label={`${name} model`} onClick={() => { setQuery(""); setOpen((o) => !o); }}>
+      <button type="button" className="mp-btn" aria-haspopup="dialog" aria-expanded={open} aria-label={`${name} model`} title={now.label} onClick={() => { setQuery(""); setOpen((o) => !o); }}>
         <span className="mp-name">{now.label}</span>
         {onEffort && <span className="mp-eff">{effortName(levels.includes(effort) ? effort : "")}</span>}
         <ChevronIcon size={11} />
