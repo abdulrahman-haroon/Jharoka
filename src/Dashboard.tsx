@@ -105,6 +105,7 @@ export default function Dashboard() {
   const [cockpit, setCockpit] = useState<CockpitTarget>({ project: "", task: null, session: null, seq: 0 });
   const [menu, setMenu] = useState(false);
   const [adding, setAdding] = useState<"add" | "clone" | "roots" | null>(null);
+  const newInGrid = useRef<{ grid: string; old?: Pane } | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
   const [voiceSettings, setVoiceSettings] = useState<VoiceSettings | null>(null);
   const voiceView = useVoiceView();
@@ -767,6 +768,7 @@ export default function Dashboard() {
           onLeave={leaveGrid}
           onReplace={replaceInGrid}
           onFocus={setGridProject}
+          onNewProject={(old) => { newInGrid.current = { grid: grid.id, old }; setAdding("add"); }}
           reveal={shownPane}
         />
       )}
@@ -829,8 +831,19 @@ export default function Dashboard() {
       {adding && (
         <AddProjectDialog
           focus={adding}
-          onClose={() => { setAdding(null); loadProjects(); }}
-          onAdded={(name) => { setAdding(null); setGroup(""); loadProjects(); if (name) openCockpit(name); }}
+          onClose={() => { newInGrid.current = null; setAdding(null); loadProjects(); }}
+          onAdded={(name) => {
+            const into = newInGrid.current;
+            newInGrid.current = null;
+            setAdding(null);
+            setGroup("");
+            loadProjects();
+            if (!name) return;
+            if (!into) return openCockpit(name);
+            const chat = { project: name, task: null, session: null, title: "New task" };
+            if (into.old) replaceInGrid(into.old, chat);
+            else intoGrid(into.grid, chat);
+          }}
         />
       )}
       {pluginsOpen && <PluginsModal onClose={() => setPluginsOpen(false)} onSettings={() => { navigate("setup"); setSetupTab("agents"); }} />}

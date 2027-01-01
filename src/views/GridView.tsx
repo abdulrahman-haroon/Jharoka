@@ -20,6 +20,7 @@ type Props = {
   onLeave: (pane: Pane) => void;
   onReplace: (pane: Pane, chat: ChatTab) => void;
   onFocus: (project: string) => void;
+  onNewProject: (old?: Pane) => void;
   reveal: { id: string; seq: number } | null;
 };
 
@@ -72,7 +73,7 @@ function Cell({ pane, shared, maxed, hidden, onUpdate, onLeave, onSwitch, onMax,
 
 const plain = (title: string) => title.replace(/^[#>\s-]+/, "").replace(/\*\*|`/g, "").replace(/\s+/g, " ").trim() || "Untitled";
 
-function AddChat({ grid, title, shared, onPick, onClose }: { grid: Grid; title: string; shared: Shared; onPick: (chat: ChatTab) => void; onClose: () => void }) {
+function AddChat({ grid, title, shared, onPick, onNewProject, onClose }: { grid: Grid; title: string; shared: Shared; onPick: (chat: ChatTab) => void; onNewProject: () => void; onClose: () => void }) {
   const [query, setQuery] = useState("");
   const [past, setPast] = useState<SessionRow[]>([]);
   useEffect(() => { sessionHistory().then(setPast).catch(() => {}); }, []);
@@ -95,14 +96,13 @@ function AddChat({ grid, title, shared, onPick, onClose }: { grid: Grid; title: 
         </header>
         <input className="sh-input" autoFocus value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search chats or projects" aria-label="Search chats or projects" />
         <div className="add-chat-body">
-          {projects.length > 0 && <>
-            <h3>Start a new chat</h3>
-            <div className="add-chat-new">
-              {projects.map((p) => (
-                <button key={p.name} type="button" title={`New task in ${p.name}`} onClick={() => onPick({ project: p.name, task: null, session: null, title: "New task" })}><ProjectMark project={p.name} /><span>{p.name}</span><PlusIcon size={12} /></button>
-              ))}
-            </div>
-          </>}
+          <h3>Start a new chat</h3>
+          <div className="add-chat-new">
+            {projects.map((p) => (
+              <button key={p.name} type="button" title={`New task in ${p.name}`} onClick={() => onPick({ project: p.name, task: null, session: null, title: "New task" })}><ProjectMark project={p.name} /><span>{p.name}</span><PlusIcon size={12} /></button>
+            ))}
+            <button type="button" className="add-chat-project" title="Choose a folder or clone from GitHub" onClick={onNewProject}><PlusIcon size={14} /><span>Add a project</span></button>
+          </div>
           {chats.length > 0 && <>
             <h3>{needle ? "Matching chats" : "Recent chats"}</h3>
             <ul>
@@ -124,7 +124,7 @@ function AddChat({ grid, title, shared, onPick, onClose }: { grid: Grid; title: 
   );
 }
 
-export function GridView({ grid, shared, onChange, onAdd, onLeave, onReplace, onFocus, reveal }: Props) {
+export function GridView({ grid, shared, onChange, onAdd, onLeave, onReplace, onFocus, onNewProject, reveal }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const [area, setArea] = useState<[number, number]>([0, 0]);
   const [maxed, setMaxed] = useState("");
@@ -214,7 +214,7 @@ export function GridView({ grid, shared, onChange, onAdd, onLeave, onReplace, on
           <button key={`empty${i}`} type="button" className="grid-empty" onClick={() => setAdding("add")}><PlusIcon size={18} />Add a chat</button>
         ))}
       </div>
-      {adding && <AddChat grid={grid} title={adding === "add" ? `Add a chat to ${grid.name}` : "Switch this chat"} shared={shared} onClose={() => setAdding("")} onPick={(chat) => { const old = grid.panes.find((p) => p.id === adding); setAdding(""); if (old) onReplace(old, chat); else onAdd(chat); }} />}
+      {adding && <AddChat grid={grid} title={adding === "add" ? `Add a chat to ${grid.name}` : "Switch this chat"} shared={shared} onClose={() => setAdding("")} onNewProject={() => { setAdding(""); onNewProject(grid.panes.find((p) => p.id === adding)); }} onPick={(chat) => { const old = grid.panes.find((p) => p.id === adding); setAdding(""); if (old) onReplace(old, chat); else onAdd(chat); }} />}
     </div>
   );
 }

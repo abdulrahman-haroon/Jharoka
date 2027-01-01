@@ -28,6 +28,7 @@
 .add-chat-new { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px; margin-bottom: 16px; }
 .add-chat button:not(.sh-icon-btn) { display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; border-radius: 8px; color: var(--sh-t1); font: 13px/18px var(--sh-font); text-align: left; cursor: pointer; }
 .add-chat-new button { padding: 8px 10px; border: 1px solid var(--sh-hair2); background: transparent; }
+.add-chat-new .add-chat-project { border-style: dashed; color: var(--sh-t3); }
 .add-chat-new span:nth-child(2) { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .add-chat ul { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; }
 .add-chat li button { padding: 8px 10px; border: 0; background: transparent; }
