@@ -139,7 +139,7 @@ let history: Promise<SessionRow[]> | null = null;
 export const sessionHistory = () => (history ??= invoke<SessionRow[]>("session_history").then((list) => { const rows = list.map(shownAs); publishRows(rows); return rows; }).finally(() => { history = null; }));
 export const lastReply = (id: string) => invoke<string>("last_reply", { id });
 export type ThreadMessage = Message & { steps: TaskItem[]; images: number };
-export type ChatPath = { project: string | null; file: string | null; media: string | null };
+export type ChatPath = { project: string | null; file: string | null; media: string | null; text: string | null; truncated: boolean };
 export const chatMedia = (id: string, path: string) => invoke<ArrayBuffer>("chat_media", { id, path });
 export const projectMedia = (project: string, path: string) => invoke<ArrayBuffer>("project_media", { project, path });
 export const chatPath = (id: string, path: string) => invoke<ChatPath>("chat_path", { id, path });

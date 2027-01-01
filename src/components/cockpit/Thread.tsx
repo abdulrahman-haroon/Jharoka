@@ -80,6 +80,7 @@ function usePaths(id: string) {
     chatPath(id, path).then(async (t) => {
       if (t.media) lightbox.open(blobUrl(await chatMedia(id, path), t.media), path, t.media);
       else if (t.project && t.file) openCode({ project: t.project, path: t.file });
+      else if (t.text !== null) lightbox.open(t.truncated ? `${t.text}\n\n[Only the first 512 KB is shown]` : t.text, path, "text/plain");
     }).catch((e) => setError(String(e)));
   };
   const alert = error && <div className="ck-err" role="alert"><InfoIcon size={16} /><span>{error}</span><button type="button" className="sh-btn sh-ghost" onClick={() => setError("")}>Dismiss</button></div>;

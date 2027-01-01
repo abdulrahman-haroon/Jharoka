@@ -92,9 +92,11 @@ pub struct ChatPath {
     pub project: Option<String>,
     pub file: Option<String>,
     pub media: Option<&'static str>,
+    pub text: Option<String>,
+    pub truncated: bool,
 }
 
-/// A path written in a chat: media anywhere on a local drive, or a file inside the project.
+/// A path written in a chat: any file on a local drive. Never a network share, which would send the user's sign-in to it.
 pub fn chat_file(root: &Path, path: &str) -> Result<PathBuf, String> {
     if path.starts_with(r"\\") || path.starts_with("//") {
         return Err("Network paths aren't opened.".into());
@@ -102,10 +104,6 @@ pub fn chat_file(root: &Path, path: &str) -> Result<PathBuf, String> {
     let real = root.join(path).canonicalize().ok().or_else(|| locate(root, path)).ok_or_else(|| format!("Couldn't find {path} in this project."))?;
     if real.to_string_lossy().starts_with(r"\\?\UNC\") {
         return Err("Network paths aren't opened.".into());
-    }
-    if sniff(&real).is_none() {
-        let relative = real.strip_prefix(root).map_err(|_| "Only pictures, videos, sounds and PDFs can be opened from outside the project.".to_string())?.to_string_lossy().replace('\\', "/");
-        resolve(root, &relative)?;
     }
     Ok(real)
 }
@@ -126,8 +124,16 @@ pub fn chat_path(root: &Path, path: &str) -> Result<ChatPath, String> {
     if let Some(media) = sniff(&real) {
         return Ok(ChatPath { media: Some(media), ..Default::default() });
     }
-    let relative = real.strip_prefix(root).map_err(|e| e.to_string())?.to_string_lossy().replace('\\', "/");
-    Ok(ChatPath { file: Some(relative), ..Default::default() })
+    if let Ok(relative) = real.strip_prefix(root)
+        && !relative.components().any(|c| hidden(&c.as_os_str().to_string_lossy()))
+    {
+        return Ok(ChatPath { file: Some(relative.to_string_lossy().replace('\\', "/")), ..Default::default() });
+    }
+    let view = view(&real, path)?;
+    if view.binary {
+        return Err("This isn't a text file, so there is nothing to show.".into());
+    }
+    Ok(ChatPath { text: Some(view.text), truncated: view.truncated, ..Default::default() })
 }
 
 pub fn list(root: &Path, relative: &str) -> Result<Vec<Entry>, String> {
@@ -264,21 +270,24 @@ pub fn search(root: &Path, query: &str) -> Search {
 }
 
 pub fn read(root: &Path, relative: &str) -> Result<FileView, String> {
-    let file = resolve(root, relative)?;
-    let meta = std::fs::metadata(&file).map_err(|e| e.to_string())?;
+    view(&resolve(root, relative)?, relative)
+}
+
+fn view(file: &Path, shown: &str) -> Result<FileView, String> {
+    let meta = std::fs::metadata(file).map_err(|e| e.to_string())?;
     if !meta.is_file() {
         return Err("That isn't a file.".into());
     }
     let mut bytes = Vec::new();
-    std::fs::File::open(&file).map_err(|e| e.to_string())?.take(MAX_FILE_BYTES).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    std::fs::File::open(file).map_err(|e| e.to_string())?.take(MAX_FILE_BYTES).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
     if meta.len() <= MAX_MEDIA_BYTES
         && let Some(media) = media_type(&bytes)
     {
-        return Ok(FileView { path: relative.to_string(), text: String::new(), truncated: false, binary: true, media: Some(media), size: meta.len() });
+        return Ok(FileView { path: shown.to_string(), text: String::new(), truncated: false, binary: true, media: Some(media), size: meta.len() });
     }
     let binary = bytes.iter().take(BINARY_SNIFF).any(|b| *b == 0);
     let text = if binary { String::new() } else { String::from_utf8_lossy(&bytes).into_owned() };
-    Ok(FileView { path: relative.to_string(), text, truncated: meta.len() > MAX_FILE_BYTES, binary, media: None, size: meta.len() })
+    Ok(FileView { path: shown.to_string(), text, truncated: meta.len() > MAX_FILE_BYTES, binary, media: None, size: meta.len() })
 }
 
 #[cfg(test)]
@@ -309,7 +318,7 @@ mod tests {
         assert_eq!(chat_path(&root, "main.rs").unwrap().file.as_deref(), Some("src/main.rs"));
         assert!(chat_path(&root, "other/main.rs").is_err());
         assert!(chat_path(&root, "ain.rs").is_err());
-        assert!(chat_path(&root, "../outside/passwd").is_err());
+        assert_eq!(chat_path(&root, "../outside/passwd").unwrap().text.as_deref(), Some("root"));
         let _ = std::fs::remove_dir_all(base);
     }
 
@@ -435,7 +444,7 @@ mod chat_path_tests {
     use super::*;
 
     #[test]
-    fn opens_project_files_and_pictures_only() {
+    fn opens_any_local_file_a_chat_names() {
         let base = std::env::temp_dir().join(format!("jharoka-chatpath-{}", std::process::id()));
         std::fs::create_dir_all(base.join("app/brain")).unwrap();
         std::fs::write(base.join("app/brain/plan.md"), "x").unwrap();
@@ -445,8 +454,12 @@ mod chat_path_tests {
         let root = base.join("app").canonicalize().unwrap();
         assert_eq!(chat_path(&root, "brain/plan.md").unwrap().file.as_deref(), Some("brain/plan.md"));
         assert!(chat_path(&root, &base.join("shot.png").to_string_lossy()).unwrap().media == Some("image/png"));
-        assert!(chat_path(&root, "../outside.txt").is_err());
-        assert!(chat_path(&root, ".env").is_err());
+        assert_eq!(chat_path(&root, "../outside.txt").unwrap().text.as_deref(), Some("x"));
+        assert_eq!(chat_path(&root, ".env").unwrap().text.as_deref(), Some("x"));
+        std::fs::write(base.join(".env"), "x").unwrap();
+        std::fs::write(base.join("blob.bin"), [0u8, 1]).unwrap();
+        assert!(chat_path(&root, "../.env").is_ok());
+        assert!(chat_path(&root, "../blob.bin").is_err());
         assert!(chat_path(&root, r"\\server\share\a.png").is_err());
         std::fs::remove_dir_all(&base).unwrap();
     }

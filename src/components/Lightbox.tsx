@@ -18,7 +18,7 @@ function Lightbox({ src, alt, type = "image/", onClose }: Shown & { onClose: () 
   }, [onClose]);
   return (
     <div className="lb" role="dialog" aria-modal="true" aria-label={alt || "Preview"} onClick={onClose}>
-      <div className="lb-body" onClick={(e) => e.stopPropagation()}><Media src={src} type={type} name={alt} /></div>
+      <div className="lb-body" onClick={(e) => e.stopPropagation()}>{type === "text/plain" ? <pre className="lb-text sh-mono" tabIndex={0}>{src}</pre> : <Media src={src} type={type} name={alt} />}</div>
       <button ref={close} type="button" className="lb-close" aria-label="Close" onClick={onClose}><CloseIcon size={16} /></button>
       {alt && <div className="lb-name sh-s">{alt}</div>}
     </div>
