@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { voiceClear, voiceHold, voiceDictation, type Attachment } from "../../api";
-import { AttachmentList, IMAGE_TYPES, MAX_ATTACHMENTS, useAttachments, useImageDrop } from "../Attachments";
+import { AttachmentList, IMAGE_TYPES, useAttachments, useImageDrop } from "../Attachments";
 import { ClipIcon, CloseIcon, SendIcon, SpinIcon, StopIcon, VolumeIcon } from "../Icons";
 import { dropDraft, useDraft } from "../../features/drafts";
 import { imagesFor } from "../../features/sentImages";
@@ -228,7 +228,7 @@ export function Composer({ placeholder, canSend, working, commands, help, voice,
         <span className="sh-grow" />
         {references.button}
         {onReadAloud && <button type="button" className="sh-icon-btn" onClick={onReadAloud} aria-label="Read the last reply aloud" title="Read the last reply aloud"><VolumeIcon size={15} /></button>}
-        <button type="button" className="sh-icon-btn" disabled={busy || attachments.items.length >= MAX_ATTACHMENTS} onClick={() => file.current?.click()} aria-label="Attach files" title="Attach files"><ClipIcon size={15} /></button>
+        <button type="button" className="sh-icon-btn" disabled={busy} onClick={() => file.current?.click()} aria-label="Attach files" title="Attach files"><ClipIcon size={15} /></button>
         <input ref={file} type="file" accept={IMAGE_TYPES} multiple hidden onChange={(e) => { void attachments.add([...(e.target.files ?? [])]); e.target.value = ""; }} />
         {talking && <button type="button" className="sh-btn" onClick={stopSpoken} title={phase === "working" ? "Stop waiting and keep the words shown" : "Stop listening and keep the words"}><StopIcon size={13} />{phase === "working" ? "Stop waiting" : "Stop"}</button>}
         {!talking && working && (onInterrupt ?? onStop) && <button type="button" className="sh-btn" onClick={onInterrupt ?? onStop} title={onInterrupt ? "Stops what it is doing now. The chat stays open." : "Ends the chat's process. You can continue the conversation later from the list."}><StopIcon size={12} />Stop</button>}

@@ -2,11 +2,9 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde::Deserialize;
 
-pub const MAX_IMAGES: usize = 4;
 pub const MAX_IMAGE_BYTES: usize = 5 * 1024 * 1024;
 pub const MAX_TOTAL_BYTES: usize = 12 * 1024 * 1024;
 pub const MAX_DOC_BYTES: usize = 32 * 1024 * 1024;
-pub const MAX_ITEMS: usize = 10;
 
 #[derive(Deserialize, Debug, Clone)]
 pub struct Attachment {
@@ -134,10 +132,7 @@ fn save_copy(dir: &std::path::Path, name: &str, bytes: &[u8]) -> Result<String, 
 }
 
 pub fn prepare(list: Vec<Attachment>, copies: Option<Copies>) -> Result<(Vec<Image>, String), String> {
-    if list.len() > MAX_ITEMS {
-        return Err(format!("Attach at most {MAX_ITEMS} files at a time."));
-    }
-    let (mut total, mut pictures) = (0, 0);
+    let (mut total, mut text_total) = (0usize, 0usize);
     let (mut images, mut files) = (Vec::new(), String::new());
     for item in list {
         let bytes = STANDARD.decode(item.data.as_bytes()).map_err(|_| format!("{} isn't a readable file.", display(&item.name)))?;
@@ -147,10 +142,15 @@ pub fn prepare(list: Vec<Attachment>, copies: Option<Copies>) -> Result<(Vec<Ima
         }
         let pic = doc_from_bytes(&item.name, &bytes)?;
         match pic.text {
-            Some(text) => files.push_str(&marker(&pic.name, &text)),
+            Some(text) => {
+                text_total = text_total.saturating_add(text.len());
+                if text_total > MAX_DOC_BYTES {
+                    return Err("The extracted text together is larger than 32 MB.".into());
+                }
+                files.push_str(&marker(&pic.name, &text));
+            }
             None => {
                 let picture = pic.image.media_type.starts_with("image/");
-                pictures += usize::from(picture);
                 let saved = match copies {
                     Some(c) if !picture || c.pictures => Some(save_copy(c.dir, &item.name, &bytes)?),
                     _ => None,
@@ -164,16 +164,10 @@ pub fn prepare(list: Vec<Attachment>, copies: Option<Copies>) -> Result<(Vec<Ima
             }
         }
     }
-    if pictures > MAX_IMAGES {
-        return Err(format!("Attach at most {MAX_IMAGES} pictures at a time."));
-    }
     Ok((images, files))
 }
 
 pub fn check(list: Vec<Attachment>) -> Result<Vec<Image>, String> {
-    if list.len() > MAX_IMAGES {
-        return Err(format!("Attach at most {MAX_IMAGES} images at a time."));
-    }
     let mut total = 0;
     let mut images = Vec::with_capacity(list.len());
     for item in list {
@@ -279,11 +273,11 @@ mod tests {
     }
 
     #[test]
-    fn size_and_count_limits_apply() {
+    fn image_size_limits_apply() {
         let mut big = PNG.to_vec();
         big.resize(MAX_IMAGE_BYTES + 1, 0);
         assert!(check(vec![attachment(&big)]).unwrap_err().contains("5 MB"));
-        assert!(check((0..=MAX_IMAGES).map(|_| attachment(PNG)).collect()).is_err());
+        assert_eq!(check((0..11).map(|_| attachment(PNG)).collect()).unwrap().len(), 11);
         let mut four_mb = PNG.to_vec();
         four_mb.resize(4 * 1024 * 1024, 0);
         assert!(check(vec![attachment(&four_mb), attachment(&four_mb), attachment(&four_mb), attachment(&four_mb)]).unwrap_err().contains("12 MB"));
@@ -305,9 +299,34 @@ mod tests {
         assert!(prepare(vec![attach("x.bin", &[0, 1, 2, 255])], None).unwrap_err().contains("can't be read"));
         assert!(prepare(vec![attach("e.txt", b"   ")], None).unwrap_err().contains("no text"));
         assert!(prepare(vec![Attachment { name: "bad".into(), data: "***".into() }], None).is_err());
-        assert!(prepare((0..11).map(|i| attach(&format!("{i}.txt"), b"x")).collect(), None).unwrap_err().contains("at most 10"));
-        let png = [&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A][..], &[0u8; 8][..]].concat();
-        assert!(prepare((0..5).map(|i| attach(&format!("{i}.png"), &png)).collect(), None).unwrap_err().contains("at most 4 pictures"));
+    }
+
+    #[test]
+    fn prepare_accepts_more_than_four_pictures_and_ten_files() {
+        let attach = |name: &str, bytes: &[u8]| Attachment { name: name.into(), data: STANDARD.encode(bytes) };
+        let mut files: Vec<_> = (0..11).map(|i| attach(&format!("{i}.png"), PNG)).collect();
+        files.push(attach("notes.txt", b"hello"));
+        let (images, text) = prepare(files, None).unwrap();
+        assert_eq!(images.len(), 11);
+        assert!(text.contains("hello"));
+    }
+
+    #[test]
+    fn extracted_documents_are_bounded_together() {
+        use std::io::Write;
+        let mut buf = std::io::Cursor::new(Vec::new());
+        {
+            let mut zip = zip::ZipWriter::new(&mut buf);
+            let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+            zip.start_file("word/document.xml", options).unwrap();
+            zip.write_all(b"<w:t>").unwrap();
+            zip.write_all(&vec![b'x'; 17 * 1024 * 1024]).unwrap();
+            zip.write_all(b"</w:t>").unwrap();
+            zip.finish().unwrap();
+        }
+        let data = STANDARD.encode(buf.into_inner());
+        let doc = || Attachment { name: "test.docx".into(), data: data.clone() };
+        assert!(prepare(vec![doc(), doc()], None).unwrap_err().contains("extracted text together"));
     }
 
     #[test]

@@ -25,8 +25,6 @@ pub struct Message {
 /// Wrappers Claude Code puts in user lines that the user never typed.
 const INJECTED: &[&str] = &["<ide_", "<command-", "<local-command", "<system-reminder", "<task-notification", "<bash-"];
 
-const MAX_PICTURES: usize = 8;
-
 /// A picture sent with a message, as the log records it.
 enum Source<'a> {
     Data(&'a str),
@@ -34,7 +32,7 @@ enum Source<'a> {
 }
 
 fn sources(v: &Value, provider: Provider) -> Vec<Source<'_>> {
-    let mut out: Vec<Source> = match provider {
+    match provider {
         Provider::Claude if v["type"] == "user" && v["isMeta"] != true && v["isSidechain"] != true => {
             v["message"]["content"].as_array().into_iter().flatten().filter(|b| b["type"] == "image").filter_map(|b| b["source"]["data"].as_str()).map(Source::Data).collect()
         }
@@ -52,9 +50,7 @@ fn sources(v: &Value, provider: Provider) -> Vec<Source<'_>> {
             })
             .collect(),
         _ => Vec::new(),
-    };
-    out.truncate(MAX_PICTURES);
-    out
+    }
 }
 
 /// A drive-letter or rooted path on this machine. A log must not make us open a network share.
@@ -77,6 +73,7 @@ pub fn pictures(files: &[(PathBuf, Provider)], at: &str) -> Vec<String> {
             if v["timestamp"].as_str() != Some(at) {
                 continue;
             }
+            let mut total = 0usize;
             let found: Vec<String> = sources(&v, *provider)
                 .into_iter()
                 .filter_map(|s| {
@@ -85,6 +82,10 @@ pub fn pictures(files: &[(PathBuf, Provider)], at: &str) -> Vec<String> {
                         Source::Path(p) if local_path(p) && std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() <= crate::images::MAX_IMAGE_BYTES as u64) => std::fs::read(p).ok()?,
                         _ => return None,
                     };
+                    total = total.saturating_add(raw.len());
+                    if total > crate::images::MAX_DOC_BYTES {
+                        return None;
+                    }
                     let image = crate::images::pic_from_bytes("image", "image", &raw).ok()?.image;
                     Some(format!("data:{};base64,{}", image.media_type, image.data))
                 })
@@ -830,5 +831,16 @@ mod tests {
         assert!(shown.len() == 1 && shown[0].starts_with("data:image/png;base64,"));
         assert_eq!(without_attachment_noise("keep <reminder>mine</reminder>"), "keep <reminder>mine</reminder>");
         std::fs::remove_file(png).unwrap();
+    }
+
+    #[test]
+    fn reopened_messages_keep_more_than_eight_pictures() {
+        use base64::Engine;
+        let data = base64::engine::general_purpose::STANDARD.encode(b"\x89PNG\r\n\x1a\n0000");
+        let blocks: Vec<_> = (0..11).map(|_| serde_json::json!({ "type": "image", "source": { "data": data } })).collect();
+        let line = serde_json::json!({ "type": "user", "timestamp": "2026-12-21T10:00:00Z", "message": { "content": blocks } }).to_string();
+        let p = log("many-pics", &[&line]);
+        assert_eq!(pictures(&[(p.clone(), Provider::Claude)], "2026-12-21T10:00:00Z").len(), 11);
+        std::fs::remove_file(p).unwrap();
     }
 }

@@ -11,7 +11,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 
-const MAX_REPLY_CHARS: usize = 20_000;
 const MAX_OUTPUT_CHARS: usize = 20_000;
 pub const PERMISSION_MODES: [&str; 3] = ["default", "acceptEdits", "plan"];
 
@@ -1967,8 +1966,8 @@ pub fn start_reply(replies: &Replies, id: &str, cwd: &str, model: Option<&str>, 
         return Err("Invalid session id.".into());
     }
     let message = message.trim();
-    if message.is_empty() || message.chars().count() > MAX_REPLY_CHARS {
-        return Err("Reply must be between 1 and 20,000 characters.".into());
+    if message.is_empty() {
+        return Err("Reply cannot be empty.".into());
     }
     if !PERMISSION_MODES.contains(&mode) {
         return Err("Unknown permission mode.".into());
@@ -2395,6 +2394,7 @@ mod tests {
         assert!(start_reply(&r, id, ".", None, "   ", "default").is_err());
         assert!(start_reply(&r, id, ".", None, "hi", "bypassPermissions").is_err());
         assert!(start_reply(&r, id, "Z:\\definitely\\missing", None, "hi", "default").is_err());
+        assert!(!start_reply(&r, id, "Z:\\definitely\\missing", None, &"x".repeat(20_001), "default").unwrap_err().contains("characters"));
         assert!(open_in_vscode("../../evil", ".", true).is_err());
         assert!(open_in_vscode(id, "Z:\\definitely\\missing", false).is_err());
         assert!(open_in_vscode(id, "", false).is_err());

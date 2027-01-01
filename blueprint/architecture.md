@@ -47,4 +47,6 @@ rust -->|opt-in push| ntfy
 - Home, History and Insights reuse the opt-in GitHub result for locally detected repositories. Account and repository filters affect only GitHub PR/issue activity, not local agent usage.
 - Project architecture diagrams use the existing blueprint data with local zoom, pan and component selection; interaction does not read additional project files or use the network.
 - Cockpit dictation is bound to the composer open when recording starts. Its transcript goes only to that composer, leaving its attachments and explicit Send action intact; the separate voice card handles its own messages.
+- Chat attachments have no fixed item count; the backend validates formats and retains byte limits for memory safety. Reopened chats retrieve pictures subject to the same aggregate budget.
+- Queued and steered chat messages and comparison tasks do not impose an arbitrary character cap; provider limits still apply.
 - Cockpit's editor menu discovers supported local editors on request. It sends a known project name and a discovered editor ID to Rust, which rechecks the installation and opens the project without sending an agent message; executable paths never reach the frontend.

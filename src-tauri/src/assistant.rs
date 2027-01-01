@@ -351,8 +351,6 @@ fn recall(app: &AppHandle, state: &AppState, what: &str, project: Option<&str>) 
     }
 }
 
-const MAX_WAITING: usize = 10;
-
 fn sync_screen(state: &AppState) {
     state.voice.set_screen(state.pics.lock().is_ok_and(|p| p.iter().any(|x| x.kind == "screen")));
 }
@@ -388,9 +386,6 @@ pub fn with_waiting_files<T>(state: &AppState, prompt: &str, send: impl FnOnce(&
 fn add_pic(state: &AppState, pic: crate::images::Pic) -> Result<Vec<crate::images::PicInfo>, String> {
     {
         let mut pics = state.pics.lock().map_err(|e| e.to_string())?;
-        if pics.len() >= MAX_WAITING {
-            return Err(format!("Attach at most {MAX_WAITING} files at a time."));
-        }
         let size = |p: &crate::images::Pic| p.image.data.len() / 4 * 3 + p.text.as_ref().map_or(0, String::len);
         if pics.iter().map(size).sum::<usize>() + size(&pic) > crate::images::MAX_DOC_BYTES {
             return Err("The files together are larger than 32 MB.".into());

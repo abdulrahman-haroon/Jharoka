@@ -3,8 +3,6 @@ import type { Attachment } from "../api";
 import { CloseIcon } from "./Icons";
 import { useLightbox } from "./Lightbox";
 
-const MAX_FILES = 10;
-const MAX_PICTURES = 4;
 const MAX_PICTURE_BYTES = 5 * 1024 * 1024;
 const MAX_FILE_BYTES = 32 * 1024 * 1024;
 const PICTURES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
@@ -14,7 +12,7 @@ const TYPES = [...PICTURES, ...DOCUMENT_EXTENSIONS];
 const isPicture = (f: File) => PICTURES.includes(f.type);
 const isDocument = (f: File) => f.type === "application/pdf" || f.type.startsWith("text/") || DOCUMENT_EXTENSIONS.some((e) => f.name.toLowerCase().endsWith(e));
 
-export type Picked = Attachment & { preview: string };
+export type Picked = Attachment & { preview: string; size: number };
 
 function read(file: File): Promise<Picked> {
   return new Promise((resolve, reject) => {
@@ -22,7 +20,7 @@ function read(file: File): Promise<Picked> {
     reader.onerror = () => reject(new Error(`Couldn't read ${file.name || "that image"}.`));
     reader.onload = () => {
       const url = String(reader.result);
-      resolve({ name: file.name || "pasted image", data: url.slice(url.indexOf(",") + 1), preview: url });
+      resolve({ name: file.name || "pasted image", data: url.slice(url.indexOf(",") + 1), preview: url, size: file.size });
     };
     reader.readAsDataURL(file);
   });
@@ -38,16 +36,13 @@ export function useAttachments() {
     if (accepted.length < files.length) setProblem("Pictures (PNG, JPEG, GIF, WebP), PDF, Word (.docx) and text files can be attached.");
     const tooBig = accepted.find((f) => f.size > (isPicture(f) ? MAX_PICTURE_BYTES : MAX_FILE_BYTES));
     if (tooBig) return setProblem(`${tooBig.name || "That file"} is larger than ${isPicture(tooBig) ? "5" : "32"} MB.`);
+    if (accepted.reduce((sum, f) => sum + f.size, 0) > MAX_FILE_BYTES) return setProblem("The files together are larger than 32 MB.");
     try {
       const read_ = await Promise.all(accepted.map(read));
       setItems((current) => {
         const next = [...current, ...read_];
-        if (next.length > MAX_FILES) {
-          setProblem(`Attach at most ${MAX_FILES} files.`);
-          return current;
-        }
-        if (next.filter((i) => i.preview.startsWith("data:image/")).length > MAX_PICTURES) {
-          setProblem(`Attach at most ${MAX_PICTURES} pictures.`);
+        if (next.reduce((sum, item) => sum + item.size, 0) > MAX_FILE_BYTES) {
+          setProblem("The files together are larger than 32 MB.");
           return current;
         }
         return next;
@@ -66,12 +61,12 @@ type Props = { attachments: ReturnType<typeof useAttachments>; disabled?: boolea
 
 export function AttachmentBar({ attachments, disabled }: Props) {
   const input = useRef<HTMLInputElement>(null);
-  const { items, add } = attachments;
+  const { add } = attachments;
   return (
     <div className="attach">
       <div className="attach-row">
-        <button type="button" className="ghost" disabled={disabled || items.length >= MAX_FILES} onClick={() => input.current?.click()}>Attach a file</button>
-        <span className="field-hint">Or paste or drop files into the box. Pictures (up to 5 MB), PDF, Word and text files (up to 32 MB).</span>
+        <button type="button" className="ghost" disabled={disabled} onClick={() => input.current?.click()}>Attach a file</button>
+        <span className="field-hint">Or paste or drop pictures (up to 5 MB), PDF, Word or text files. Up to 32 MB together.</span>
         <input ref={input} type="file" accept={TYPES.join(",")} multiple hidden onChange={(e) => { void add([...(e.target.files ?? [])]); e.target.value = ""; }} />
       </div>
       <AttachmentList attachments={attachments} />
@@ -110,8 +105,6 @@ export function AttachmentList({ attachments }: { attachments: ReturnType<typeof
 }
 
 export const IMAGE_TYPES = TYPES.join(",");
-export const MAX_ATTACHMENTS = MAX_FILES;
-
 export function useImageDrop(add: (files: File[]) => Promise<void>) {
   const [over, setOver] = useState(false);
   return {

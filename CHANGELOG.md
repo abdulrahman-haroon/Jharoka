@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.25.7
+
+- Attach more than four pictures or ten files to a chat, subject to the existing size limits.
+- Long queued and steered messages, quick replies and comparison tasks are no longer rejected or truncated by Jharoka's previous input limits.
+
 ## 0.19.0
 
 - **Rename and pin chats:** use the icons beside a chat's title, or double-click the title. The name shows in tabs and lists, and pinned chats sort to the top of their project.

@@ -120,7 +120,7 @@ Do not change source code. Do not turn off permission checks. Delete this file (
 
 /// The task file for one bake-off run: the task as data, plus what to do when done.
 pub fn task_brief(task: &str) -> Result<String, String> {
-    let task = plain(task, crate::bakeoff::MAX_TASK);
+    let task: String = task.trim().chars().filter(|c| *c == '\n' || !c.is_control()).collect();
     if task.chars().count() < crate::bakeoff::MIN_TASK {
         return Err("Describe the task in a sentence or two.".into());
     }
@@ -314,6 +314,14 @@ mod tests {
         let mut a = answers();
         a.platforms = vec!["bogus".into()];
         assert!(clean(&a).is_err());
+    }
+
+    #[test]
+    fn comparison_task_keeps_long_instructions() {
+        let task = format!("{}\nImportant ending", "details ".repeat(300));
+        let brief = task_brief(&task).unwrap();
+        assert!(brief.contains(&task));
+        assert!(task_brief("short").is_err());
     }
 
     #[test]

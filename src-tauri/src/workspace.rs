@@ -903,7 +903,7 @@ impl Tasks {
     pub fn start(&self, project: &str, folder: &Path, resume: Option<(&str, bool)>, model: Option<&str>, effort: Option<&str>, lean: bool, prompt: &str, images: &[Image], extra: &[PathBuf], run: Option<packs::Run>, on_ask: OnAsk) -> Result<String, String> {
         let prompt = prompt.trim();
         if prompt.is_empty() {
-            return Err("The task must be between 1 and 20,000 characters.".into());
+            return Err("The task cannot be empty.".into());
         }
         let local = model.is_some_and(|m| crate::local::name_of(m).is_some());
         if local && images.iter().any(|i| i.media_type == "application/pdf") {
@@ -940,7 +940,7 @@ impl Tasks {
     pub fn start_copilot(&self, project: &str, folder: &Path, resume: Option<&str>, prompt: &str, model: Option<&str>, effort: Option<&str>, images: &[Image], run: Option<packs::Run>, on_ask: OnAsk) -> Result<String, String> {
         let prompt = prompt.trim();
         if prompt.is_empty() {
-            return Err("The task must be between 1 and 20,000 characters.".into());
+            return Err("The task cannot be empty.".into());
         }
         if let Some(session) = resume {
             self.release(session)?;
@@ -963,7 +963,7 @@ impl Tasks {
     pub fn start_codex(&self, project: &str, folder: &Path, resume: Option<&str>, prompt: &str, model: Option<&str>, effort: Option<&str>, images: &[Image], run: Option<packs::Run>, on_ask: OnAsk) -> Result<String, String> {
         let prompt = prompt.trim();
         if prompt.is_empty() {
-            return Err("The task must be between 1 and 20,000 characters.".into());
+            return Err("The task cannot be empty.".into());
         }
         if model.is_some_and(|m| !actions::valid_model_alias(m)) || effort.is_some_and(|e| !actions::EFFORTS.contains(&e)) {
             return Err("That isn't a model or effort level.".into());
@@ -1117,8 +1117,8 @@ impl Tasks {
 
     pub fn queue(&self, id: &str, message: &str, files: Vec<String>, body_extra: &str, images: Vec<Image>) -> Result<(), String> {
         let message = message.trim();
-        if message.is_empty() || message.chars().count() > MAX_TEXT_CHARS {
-            return Err("The message must be between 1 and 20,000 characters.".into());
+        if message.is_empty() {
+            return Err("The message cannot be empty.".into());
         }
         self.with(id, |e| {
             if !matches!(e.task.status, Status::Working | Status::Waiting) {
@@ -1142,8 +1142,8 @@ impl Tasks {
 
     pub fn steer(&self, id: &str, message: &str, images: &[Image]) -> Result<(), String> {
         let message = message.trim();
-        if message.is_empty() || message.chars().count() > MAX_TEXT_CHARS {
-            return Err("The message must be between 1 and 20,000 characters.".into());
+        if message.is_empty() {
+            return Err("The message cannot be empty.".into());
         }
         let (line, stdin) = self.with(id, |e| {
             if e.task.status != Status::Working {
@@ -1168,7 +1168,7 @@ impl Tasks {
     pub fn send(&self, id: &str, message: &str, images: &[Image]) -> Result<(), String> {
         let message = message.trim();
         if message.is_empty() {
-            return Err("The message must be between 1 and 20,000 characters.".into());
+            return Err("The message cannot be empty.".into());
         }
         if !images.is_empty() {
             let (local, model) = self.with(id, |e| (e.task.local, e.task.model.clone()))?;
@@ -1710,6 +1710,22 @@ mod tests {
         tasks.steer("t1", "x", &[]).unwrap();
         tasks.interrupt("t1").unwrap();
         assert!(tasks.with("t1", |e| e.task.interrupting).unwrap());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn long_messages_can_be_queued_and_steered() {
+        let dir = sandbox("long-message");
+        let tasks = Tasks::default();
+        let mut t = task(&dir);
+        t.status = Status::Working;
+        let writer: Writer = Arc::new(Mutex::new(Box::new(Vec::<u8>::new())));
+        tasks.0.lock().unwrap().entries.insert("t1".into(), Entry { task: t, pid: 0, stdin: writer, alive: false });
+        let message = format!("{}end", "long text ".repeat(2_100));
+        tasks.queue("t1", &message, vec![], "", vec![]).unwrap();
+        assert_eq!(tasks.list()[0].queued[0].text, message);
+        tasks.steer("t1", &message, &[]).unwrap();
+        assert_eq!(tasks.list()[0].items.last().unwrap().text, message);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

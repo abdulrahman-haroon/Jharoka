@@ -113,7 +113,7 @@ export function CompareView({ prefill }: { prefill: Nav | null }) {
             <SearchSelect label="Project" placeholder="No projects yet" value={project} onChange={setProject} options={options} />
           </label>
           <label className="compare-task">The task
-            <textarea rows={3} maxLength={2000} value={task} onChange={(e) => setTask(e.target.value)} placeholder="One clear task, for example: Add a dark mode toggle to the settings page and remember the choice." />
+            <textarea rows={3} value={task} onChange={(e) => setTask(e.target.value)} placeholder="One clear task, for example: Add a dark mode toggle to the settings page and remember the choice." />
           </label>
           <div role="group" aria-label="Agents to compare">
             <span className="field-label">Agents <span className="muted">pick two or three</span></span>

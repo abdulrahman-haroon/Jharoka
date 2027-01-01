@@ -9,7 +9,6 @@ use std::path::{Path, PathBuf};
 pub const TASK_FILE: &str = "JHAROKA-TASK.md";
 pub const TASK_LAUNCH_LINE: &str = "Read JHAROKA-TASK.md in this folder and do the task it describes. Do not commit that file.";
 pub const MIN_TASK: usize = 10;
-pub const MAX_TASK: usize = 2000;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Run {
