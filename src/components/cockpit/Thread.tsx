@@ -4,7 +4,7 @@ import { AgentIcon, providerName } from "../Agents";
 import { Markdown, OpenPath } from "../../features/Markdown";
 import { openCode } from "../../features/code";
 import { fileFor, imagesFor, splitAttached, splitFiles, withoutPastedPaths } from "../../features/sentImages";
-import { useLightbox } from "../Lightbox";
+import { useLightbox, type Open } from "../Lightbox";
 import { blobUrl } from "../Media";
 import { toolLine } from "../../features/tools";
 import { ChevronIcon, InfoIcon } from "../Icons";
@@ -275,7 +275,7 @@ function SentFiles({ id, names, onOpen }: { id: string; names: string[]; onOpen:
   );
 }
 
-function YouBubble({ taskId, text, sent, onOpen }: { taskId: string; text: string; sent?: Sent; onOpen: (src: string, alt: string, type?: string) => void }) {
+function YouBubble({ taskId, text, sent, onOpen }: { taskId: string; text: string; sent?: Sent; onOpen: Open }) {
   const attached = splitAttached(text);
   const { body, names } = splitFiles(attached.body);
   const { count } = attached;
@@ -285,7 +285,7 @@ function YouBubble({ taskId, text, sent, onOpen }: { taskId: string; text: strin
       {shown.length > 0 && (
         <ul className="ck-you-images" aria-label="Attached images">
           {shown.map((img, i) => (
-            <li key={i}><button type="button" className="attach-open" onClick={() => onOpen(img.src, img.name)} aria-label={`View ${img.name} full size`} title="Click to enlarge"><img src={img.src} alt={img.name} /></button></li>
+            <li key={i}><button type="button" className="attach-open" onClick={() => onOpen(img.src, img.name, undefined, shown)} aria-label={`View ${img.name} full size`} title="Click to enlarge"><img src={img.src} alt={img.name} /></button></li>
           ))}
         </ul>
       )}
@@ -351,7 +351,7 @@ export function TaskThread({ t, onChange, onError, onFix }: { t: AgentTask; onCh
   );
 }
 
-function SentPictures({ id, at, count, onOpen }: { id: string; at: string; count: number; onOpen: (src: string, alt: string) => void }) {
+function SentPictures({ id, at, count, onOpen }: { id: string; at: string; count: number; onOpen: Open }) {
   const [shown, setShown] = useState<string[] | null>(null);
   useEffect(() => {
     let alive = true;
@@ -362,7 +362,7 @@ function SentPictures({ id, at, count, onOpen }: { id: string; at: string; count
   return (
     <ul className="ck-you-images" aria-label="Attached images">
       {shown?.map((src, i) => (
-        <li key={i}><button type="button" className="attach-open" onClick={() => onOpen(src, `Image ${i + 1}`)} aria-label={`View image ${i + 1} full size`} title="Click to enlarge"><img src={src} alt={`Image ${i + 1}`} /></button></li>
+        <li key={i}><button type="button" className="attach-open" onClick={() => onOpen(src, `Image ${i + 1}`, undefined, shown.map((s, n) => ({ src: s, name: `Image ${n + 1}` })))} aria-label={`View image ${i + 1} full size`} title="Click to enlarge"><img src={src} alt={`Image ${i + 1}`} /></button></li>
       ))}
     </ul>
   );

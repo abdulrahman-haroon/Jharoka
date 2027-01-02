@@ -629,7 +629,7 @@ select.sh-input { padding-right: 6px; }
 .attach-open { display: block; padding: 0; border: 0; background: transparent; cursor: zoom-in; border-radius: 8px; }
 .attach-open:focus-visible { outline: 2px solid var(--sh-accent); outline-offset: 2px; }
 .ck-you-images { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 8px; padding: 0; list-style: none; }
-.ck-you-images img { display: block; max-width: 340px; max-height: 240px; border-radius: 6px; border: 1px solid var(--sh-hair2); object-fit: cover; }
+.ck-feed .ck-you .ck-you-images img { display: block; width: 64px; height: 48px; border-radius: 6px; border: 1px solid var(--sh-hair2); object-fit: cover; object-position: top; }
 .ck-you-note { margin-top: 4px; }
 .ck-changed { display: inline-flex; }
 .ck-changed button { gap: 6px; }
@@ -665,6 +665,10 @@ select.sh-input { padding-right: 6px; }
 .lb { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; padding: 32px; background: rgba(0, 0, 0, 0.82); cursor: zoom-out; animation: insp-in 0.12s ease both; }
 .lb img { max-width: 92vw; max-height: 86vh; border-radius: 8px; background: var(--sh-pane); box-shadow: 0 24px 80px rgba(0, 0, 0, 0.6); cursor: default; object-fit: contain; }
 .lb-close { position: fixed; top: 16px; right: 16px; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 1px solid var(--sh-hair2); border-radius: 50%; background: var(--sh-raise); color: var(--sh-t1); }
+.lb-prev, .lb-next { top: 50%; }
+.lb-prev { right: auto; left: 16px; }
+.lb-prev svg { transform: rotate(90deg); }
+.lb-next svg { transform: rotate(-90deg); }
 .lb-name { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); max-width: 80vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--sh-t2); }
 .ck-model { width: auto; min-width: 96px; height: 24px; padding: 0 8px; font-size: 12px; line-height: 16px; }
 
