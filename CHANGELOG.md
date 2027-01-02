@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.25.9
+
+- Queued messages show as cards with larger pictures and the full text behind **Show more**. Many pictures stay on one row, with **+N** opening the rest.
+- **Fixed:** in a chat group, a queued message's picture was squashed into a thin bar.
+
 ## 0.25.8
 
 - Sent pictures show as small tiles; click one to open it large and step through the others.
