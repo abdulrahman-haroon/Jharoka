@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.25.8
+
+- Sent pictures show as small tiles; click one to open it large and step through the others.
+- **Fixed:** after a restart, a pane in a chat group could show another chat, and clicking a chat could open the wrong group.
+
 ## 0.25.7
 
 - Attach more than four pictures or ten files to a chat, subject to the existing size limits.
