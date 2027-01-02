@@ -897,7 +897,7 @@ impl Tasks {
             return Err(format!("{MAX_RUNNING} tasks are already open. Stop or dismiss one first."));
         }
         inner.next += 1;
-        Ok(format!("t{}", inner.next))
+        Ok(format!("t{}-{}", Timestamp::now().as_millisecond(), inner.next))
     }
 
     pub fn start(&self, project: &str, folder: &Path, resume: Option<(&str, bool)>, model: Option<&str>, effort: Option<&str>, lean: bool, prompt: &str, images: &[Image], extra: &[PathBuf], run: Option<packs::Run>, on_ask: OnAsk) -> Result<String, String> {

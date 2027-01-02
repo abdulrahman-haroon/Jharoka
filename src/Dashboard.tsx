@@ -117,9 +117,9 @@ export default function Dashboard() {
   const [target, setTarget] = useState<Nav | null>(null);
   const [gridProject, setGridProject] = useState("");
 
-  const routeChat = useRef((target: { task?: string | null; session?: string | null; fresh?: boolean }): typeof target | null => target);
+  const routeChat = useRef((_project: string, target: { task?: string | null; session?: string | null; fresh?: boolean }): typeof target | null => target);
   const openCockpit = useCallback((name: string, wanted: { task?: string | null; session?: string | null; fresh?: boolean } = {}, stay = false) => {
-    const target = stay ? wanted : routeChat.current(wanted);
+    const target = stay ? wanted : routeChat.current(name, wanted);
     if (!target) return;
     setOpenSessionId(null);
     setMenu(false);
@@ -392,15 +392,15 @@ export default function Dashboard() {
 
   const saveGrids = (next: Grid[]) => setGridsJson(JSON.stringify(next));
   const openGrid = (id: string) => { setMenu(false); setOpenSessionId(null); setGridId(id); setShownPane(null); setPage("grid"); };
-  routeChat.current = (target) => {
+  routeChat.current = (project, target) => {
     const task = agentTasks.find((t) => t.id === target.task) ?? agentTasks.find((t) => !!target.session && (t.session_id === target.session || t.resumed === target.session));
     const ids = [target.session, task?.session_id, task?.resumed].filter(Boolean);
     const same = (t: ChatTab) => (!!target.task && t.task === target.task) || (!!task && t.task === task.id) || (!!t.session && ids.includes(t.session));
-    for (const g of grids) {
-      const pane = g.panes.find(same);
-      if (!pane) continue;
-      openGrid(g.id);
-      setShownPane((last) => ({ id: pane.id, seq: (last?.seq ?? 0) + 1 }));
+    const found = grids.flatMap((g) => g.panes.filter(same).map((pane) => ({ g, pane })));
+    const hit = found.find((f) => f.pane.project === project) ?? found[0];
+    if (hit) {
+      openGrid(hit.g.id);
+      setShownPane((last) => ({ id: hit.pane.id, seq: (last?.seq ?? 0) + 1 }));
       return null;
     }
     return task ? { ...target, task: task.id } : target;
