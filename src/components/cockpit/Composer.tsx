@@ -3,7 +3,7 @@ import { voiceClear, voiceHold, voiceDictation, type Attachment } from "../../ap
 import { AttachmentList, IMAGE_TYPES, useAttachments, useImageDrop } from "../Attachments";
 import { ClipIcon, CloseIcon, SendIcon, SpinIcon, StopIcon, VolumeIcon } from "../Icons";
 import { dropDraft, useDraft } from "../../features/drafts";
-import { imagesFor } from "../../features/sentImages";
+import { QueueList } from "./QueueList";
 import { useLightbox } from "../Lightbox";
 import { useReferences } from "../References";
 import { Level, MicButton, hotkeyLabel, type VoiceInfo } from "../../features/voice";
@@ -179,18 +179,7 @@ export function Composer({ placeholder, canSend, working, commands, help, voice,
         </ul>
       )}
       {queued && queued.length > 0 && (
-        <ul className="ck-queue" aria-label="Messages waiting to be sent">
-          {queued.map((q, i) => (
-            <li key={`${i}-${q.text}`}>
-              <span className="ck-queue-n sh-t3">{i + 1}</span>
-              <span className="ck-queue-text" title={q.text}>{q.text}</span>
-              {imagesFor(imageKey, q.text).map((img, n) => <button key={n} type="button" className="attach-open ck-queue-pic" onClick={() => lightbox.open(img.src, img.name)} aria-label={`View ${img.name}`} title="Click to enlarge"><img src={img.src} alt={img.name} /></button>)}
-              {q.files.length > 0 && imagesFor(imageKey, q.text).length === 0 && <span className="ck-queue-files sh-s sh-t3" title={q.files.join(", ")}>{q.files.length === 1 ? q.files[0] : `${q.files.length} files`}</span>}
-              <button type="button" className="ck-queue-x" aria-label={`Take message ${i + 1} out of the queue`} onClick={() => onUnqueue?.(i)}>×</button>
-            </li>
-          ))}
-          <li className="ck-queue-note sh-s sh-t3">They are sent one by one as soon as the chat is ready.</li>
-        </ul>
+        <QueueList queued={queued} imageKey={imageKey} onOpen={lightbox.open} onUnqueue={onUnqueue} />
       )}
       <div className="ck-attach-row"><AttachmentList attachments={attachments} /></div>
       {choosing && (
