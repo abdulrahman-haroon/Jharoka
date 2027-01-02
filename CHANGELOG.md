@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.25.10
+
+- In Handoff, the choice between the free quick brief and one written by AI is now a clear switch, with each side showing whether it uses tokens.
+
 ## 0.25.9
 
 - Queued messages show as cards with larger pictures and the full text behind **Show more**. Many pictures stay on one row, with **+N** opening the rest.
