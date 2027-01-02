@@ -109,7 +109,7 @@ export function HandoffPanel({ id, from, onStart }: { id: string; from: From; on
       {onStart && <RunPicker label="Continue in" value={next} agents={local ? [...installed, "local"] : installed} onChange={setNext} />}
       <div className="hp-card">
         <div className="hp-tabs" role="tablist" aria-label="Which brief">
-          {([["free", "Quick brief · free"], ["ai", "✦ Written by AI"]] as const).map(([key, name]) => <button key={key} type="button" role="tab" aria-selected={tab === key} className="hp-tab" onClick={() => setTab(key)}>{name}</button>)}
+          {([["free", "Quick brief", "Free"], ["ai", "✦ Written by AI", "Uses tokens"]] as const).map(([key, name, price]) => <button key={key} type="button" role="tab" aria-selected={tab === key} className="hp-tab" onClick={() => setTab(key)}>{name} <span className="hp-price">{price}</span></button>)}
         </div>
         {tab === "ai" && (
           <div className="hp-ai">
